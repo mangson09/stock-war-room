@@ -1,2 +1,9 @@
 # stock-war-room
-股市戰情室儀表板
+股市戰情室儀表板（Target Trend 多週期版）
+
+- 網址：https://mangson09.github.io/stock-war-room/
+- 顯示加權指數、櫃買指數與監控個股在 **15 分 / 1 小時 / 日線** 的 Target Trend 多空狀態，並依「日線定方向、1 小時找進場、15 分微調」給出進場區、停損、停利、避險與倉位建議
+- `tt.js`：Target Trend 計算（與 TradingView「戰情室 Target Trend 多週期通知」同算法）
+- `worker.js`：Cloudflare Worker 資料代理，設定方式見 [SETUP.md](SETUP.md)
+
+⚠️ 所有價位僅供參考，最終交易決策請自行負責。

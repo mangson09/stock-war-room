@@ -47,6 +47,12 @@ Cloudflare Workers 免費方案每天可以用 10 萬次，面板盤中每 30 �
 https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳號.workers.dev
 ```
 
+## 更新 Worker（新增「優質候選」頁之後）
+
+「優質候選」需要讀取證交所和櫃買中心的每日成交資料，所以 Worker 的允許清單多了兩個網站。
+如果你的 Worker 是在這之前建立的：回到 Cloudflare → Workers & Pages → stock-proxy → **Edit code**，
+把程式碼換成最新的 [`worker.js`](worker.js)，再按 **Deploy** 就好。
+
 ## 常見問題
 
 - **出現「不允許的網站」**：代表 Worker 有在運作，但網址不在允許清單裡。正常使用不會出現。

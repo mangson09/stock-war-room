@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>股市戰情室 · 優質候選</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+:root {
+  --bg: #0a0e1a; --bg2: #0f1525; --bg3: #141c30; --card: #111827;
+  --border: #1e2d4a; --border2: #243552; --accent: #3b82f6;
+  --long: #14b8a6; --long-bg: rgba(20,184,166,0.12); --short: #c27a14; --short-bg: rgba(194,122,20,0.14);
+  --red: #ef4444; --green: #10b981; --yellow: #f59e0b;
+  --text: #e2e8f0; --text2: #94a3b8; --text3: #64748b;
+  --mono: 'Space Mono', monospace; --sans: 'Noto Sans TC', sans-serif;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; }
+.container { max-width: 1400px; margin: 0 auto; padding: 0 20px; }
+header { border-bottom: 1px solid var(--border); padding: 14px 0; background: rgba(10,14,26,0.95); position: sticky; top: 0; z-index: 100; }
+.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-badge { background: var(--yellow); color: #2a1a00; font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px; }
+.logo h1 { font-family: var(--mono); font-size: 16px; letter-spacing: 1px; }
+.btn { background: transparent; border: 1px solid var(--border2); color: var(--text2); padding: 5px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; font-family: var(--sans); text-decoration: none; display: inline-block; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { border-color: var(--long); color: var(--long); }
+select { background: var(--bg3); color: var(--text); border: 1px solid var(--border2); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+.notice { margin: 16px 0 0; padding: 10px 14px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg2); font-size: 12.5px; color: var(--text2); line-height: 1.8; }
+.notice b { color: var(--text); }
+.notice.warn { border-color: rgba(245,158,11,.5); color: #fcd34d; }
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; color: var(--text2); }
+.section-header { display: flex; align-items: center; gap: 10px; margin: 24px 0 10px; }
+.section-title { font-family: var(--mono); font-size: 13px; color: var(--text2); letter-spacing: 1px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th { color: var(--text3); font-weight: 500; background: var(--bg2); }
+th:first-child, td:first-child { text-align: left; }
+td.mono, .mono { font-family: var(--mono); }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 11px; font-weight: 700; }
+.pill.long { background: var(--long-bg); color: var(--long); }
+.pill.short { background: var(--short-bg); color: var(--short); }
+.pill.none { color: var(--text3); }
+.sub { color: var(--text3); font-size: 10.5px; }
+.rr-good { color: var(--long); font-weight: 700; }
+.empty { padding: 24px; text-align: center; color: var(--text3); font-size: 12px; }
+.footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="container header-inner">
+    <div class="logo"><span class="logo-badge">CANDIDATES</span><h1>優質候選</h1></div>
+    <div><a class="btn" href="index.html">← 回戰情室</a></div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="notice warn">
+    ⚠️ <b>免責聲明：</b>候選名單是依公式自動篩選的<b>技術面參考</b>，不構成投資建議。最後的交易決定和風險都由你自己負責。進場前請以元大 App 的即時報價再確認一次。
+  </div>
+
+  <div class="notice">
+    <b>篩選方式（每天收盤後掃一次最準）</b><br>
+    ① <b>快篩</b>：上市＋上櫃普通股，股價 10 元以上，取前一交易日<b>成交金額最大</b>的前 N 檔（成交熱絡、好進好出）。<br>
+    ② <b>Target Trend 掃描</b>：<br>
+    　🟢 <b>進場候選</b>＝日線多 ＋ 1 小時<b>剛轉多</b>（最近 10 根小時 K 內出現綠色三角形）＋ 1 小時目標 1 還沒到 ＋ <b>報酬風險比 ≥ 1.5</b><br>
+    　🟡 <b>即將轉多</b>＝日線多、1 小時還是空，但價格離 1 小時翻多門檻不到 2%（先放觀察）<br>
+    ③ 15 分線只用來挑進場時機：15 分也轉多時，時機比較好。<br>
+    <b>報酬風險比</b>＝（1 小時目標 1 − 現價）÷（現價 − 1 小時翻空門檻）。例如 2.0 代表「可能賺的」是「可能賠的」2 倍。
+  </div>
+
+  <div class="controls">
+    快篩檔數
+    <select id="topn"><option value="20">20 檔</option><option value="40" selected>40 檔</option><option value="60">60 檔</option></select>
+    <button class="btn primary" id="scan-btn" onclick="scan()">🔍 開始掃描</button>
+    <span id="progress"></span>
+  </div>
+
+  <div class="section-header"><span class="section-title">// 🟢 進場候選（日線多＋1 小時剛轉多）</span></div>
+  <div id="entry-box"><div class="empty">尚未掃描</div></div>
+
+  <div class="section-header"><span class="section-title">// 🟡 即將轉多（觀察）</span></div>
+  <div id="watch-box"><div class="empty">尚未掃描</div></div>
+
+  <div class="notice" id="meta" style="display:none"></div>
+</div>
+
+<div class="footer">
+  ⚠️ 以上資訊僅供參考，最終交易決策請自行負責<br>
+  資料來源：證交所／櫃買中心 OpenAPI（每日成交資訊）＋ Yahoo Finance（K 線，上市股約延遲 20 分鐘）
+</div>
+
+<script src="tt.js"></script>
+<script src="data.js"></script>
+<script>
+const CORE_WATCH = ['2344', '2351', '2449', '2472', '6451', '3363', '4991'];
+const SCAN_TFS = { d1: { key:'d1', interval:'1d', range:'2y', min:0 }, h1: TFS.find(t => t.key === 'h1'), m15: TFS.find(t => t.key === 'm15') };
+
+const num = v => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/^\+/, '')); return isFinite(x) ? x : null; };
+const fmtPx = v => { const r = TT.roundTick(v, false); return r == null ? '—' : String(r); };
+
+// 先直接抓（有些政府 OpenAPI 允許跨網站讀取），不行再透過代理
+async function getJSON(u) {
+  try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) return await r.json(); } catch (e) { /* 改走代理 */ }
+  return fetchViaProxy(u);
+}
+
+// ① 快篩：成交金額前 N 名的普通股
+async function fetchUniverse(topN) {
+  const out = [];
+  const errs = [];
+  try {
+    const tw = await getJSON('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
+    tw.forEach(r => out.push({ code: String(r.Code).trim(), name: String(r.Name).trim(), mkt: 'tse', close: num(r.ClosingPrice), value: num(r.TradeValue) }));
+  } catch (e) { errs.push('上市資料：' + e.message); }
+  try {
+    const ot = await getJSON('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
+    ot.forEach(r => out.push({
+      code: String(r.SecuritiesCompanyCode || r.Code || '').trim(), name: String(r.CompanyName || r.Name || '').trim(), mkt: 'otc',
+      close: num(r.Close || r.ClosingPrice), value: num(r.TransactionAmount || r.TradeValue),
+    }));
+  } catch (e) { errs.push('上櫃資料：' + e.message); }
+  const list = out.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.value > 0)
+    .sort((a, b) => b.value - a.value).slice(0, topN);
+  return { list, errs };
+}
+
+// 同時最多跑 4 檔，避免被資料來源擋下
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+}
+
+function classify(s, d, h) {
+  if (!d || !h || !d.ready || !h.ready) return null;
+  const price = h.close;
+  if (d.trend === 1 && h.trend === 1 && h.signal && price > h.lower) {
+    const target = h.signal.targets[0];
+    const rr = (target - price) / (price - h.lower);
+    if (h.signal.barsAgo <= 10 && !h.signal.hits[0] && rr >= 1.5) {
+      const dNext = d.signal ? d.signal.targets.find((t, k) => !d.signal.hits[k] && t > price) : null;
+      return { type: 'entry', price, stop: h.lower, target, rr, dNext, since: h.signal.t, barsAgo: h.signal.barsAgo, dLower: d.lower };
+    }
+  }
+  if (d.trend === 1 && h.trend === -1 && h.upper && (h.upper - price) / price <= 0.02 && h.upper >= price) {
+    return { type: 'watch', price, flipAt: h.upper, gap: (h.upper - price) / price, dLower: d.lower };
+  }
+  return null;
+}
+
+async function scan() {
+  const btn = document.getElementById('scan-btn'), prog = document.getElementById('progress');
+  btn.disabled = true;
+  try {
+    prog.textContent = '快篩中...';
+    const topN = parseInt(document.getElementById('topn').value, 10);
+    const { list, errs } = await fetchUniverse(topN);
+    if (!list.length) {
+      prog.innerHTML = `<span style="color:var(--red)">❌ 抓不到每日成交資料（${errs.join('；')}）。請確認 Worker 已更新成最新版本（見 SETUP.md）。</span>`;
+      return;
+    }
+    const found = [];
+    let done = 0;
+    await pool(list, 4, async s => {
+      try {
+        const [db, hb] = await Promise.all([fetchYahoo(makeStock(s), SCAN_TFS.d1), fetchYahoo(makeStock(s), SCAN_TFS.h1)]);
+        const c = classify(s, TT.targetTrend(db, 10), TT.targetTrend(hb, 10));
+        if (c) found.push({ ...s, ...c });
+      } catch (e) { /* 單檔失敗就略過 */ }
+      done++;
+      prog.textContent = `Target Trend 掃描中 ${done}/${list.length}...`;
+    });
+    // ③ 只對入選的再抓 15 分線
+    prog.textContent = '檢查 15 分線時機...';
+    await pool(found, 4, async s => {
+      try { const r = TT.targetTrend(await fetchYahoo(makeStock(s), SCAN_TFS.m15), 10); s.m15 = r.ready ? r.trend : 0; } catch (e) { s.m15 = 0; }
+    });
+    const result = { time: Date.now(), scanned: list.length, rows: found, errs };
+    localStorage.setItem('ttCandidates', JSON.stringify(result));
+    render(result);
+    prog.textContent = `✅ 完成：掃描 ${list.length} 檔，找到 ${found.filter(x => x.type === 'entry').length} 檔進場候選、${found.filter(x => x.type === 'watch').length} 檔觀察`;
+  } catch (e) {
+    prog.innerHTML = `<span style="color:var(--red)">❌ 掃描失敗：${e.message}</span>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function addBtn(s) {
+  const inWatch = CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code);
+  return inWatch ? '<span class="sub">已在戰情室</span>'
+    : `<button class="btn primary" onclick="addToWatch('${s.code}', this)">＋ 加入戰情室</button>`;
+}
+function m15Pill(v) { return v === 1 ? '<span class="pill long">▲ 多</span>' : v === -1 ? '<span class="pill short">▼ 空</span>' : '<span class="pill none">—</span>'; }
+function nameCell(s) { return `<b>${s.name}</b> <span class="sub mono">${s.code} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span>`; }
+const yi = v => (v / 1e8).toFixed(1);
+
+function render(res) {
+  const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  res.rows.forEach(r => { r.name = esc(r.name); });
+  const entry = res.rows.filter(r => r.type === 'entry').sort((a, b) => (b.m15 === 1) - (a.m15 === 1) || b.rr - a.rr);
+  const watch = res.rows.filter(r => r.type === 'watch').sort((a, b) => a.gap - b.gap);
+
+  document.getElementById('entry-box').innerHTML = !entry.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
+    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>1 小時轉多</th><th>15 分</th><th>停損<br><span class="sub">1h 翻空門檻</span></th><th>目標<br><span class="sub">1h 目標 1</span></th><th>報酬風險比</th><th>日線下一目標</th><th></th></tr>` +
+    entry.map(s => `<tr><td>${nameCell(s)}</td><td class="mono">${yi(s.value)}</td><td class="mono">${fmtPx(s.price)}</td>
+      <td class="mono">${fmtTime(s.since)}<br><span class="sub">${s.barsAgo} 根前</span></td><td>${m15Pill(s.m15)}</td>
+      <td class="mono">${fmtPx(s.stop)}<br><span class="sub">${((s.stop - s.price) / s.price * 100).toFixed(1)}%</span></td>
+      <td class="mono">${fmtPx(s.target)}<br><span class="sub">+${((s.target - s.price) / s.price * 100).toFixed(1)}%</span></td>
+      <td class="mono ${s.rr >= 2 ? 'rr-good' : ''}">${s.rr.toFixed(1)}</td><td class="mono">${s.dNext ? fmtPx(s.dNext) : '—'}</td><td>${addBtn(s)}</td></tr>`).join('') +
+    '</table></div>';
+
+  document.getElementById('watch-box').innerHTML = !watch.length ? '<div class="empty">目前沒有</div>' :
+    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>1 小時翻多門檻</th><th>距離</th><th>15 分</th><th>日線翻空門檻</th><th></th></tr>` +
+    watch.map(s => `<tr><td>${nameCell(s)}</td><td class="mono">${yi(s.value)}</td><td class="mono">${fmtPx(s.price)}</td>
+      <td class="mono">${fmtPx(s.flipAt)}</td><td class="mono">+${(s.gap * 100).toFixed(1)}%</td><td>${m15Pill(s.m15)}</td>
+      <td class="mono">${fmtPx(s.dLower)}</td><td>${addBtn(s)}</td></tr>`).join('') +
+    '</table></div>';
+
+  const meta = document.getElementById('meta');
+  meta.style.display = 'block';
+  meta.innerHTML = `上次掃描：${fmtTime(res.time)}（掃描 ${res.scanned} 檔）。現價是 Yahoo 最後一根 1 小時 K 的收盤價（上市股約延遲 20 分鐘）。` +
+    `<br>加入戰情室後，回主畫面就會看到完整的多空與進出場建議；不要了可以在卡片上按「✕ 移出戰情室」。` +
+    (res.errs && res.errs.length ? `<br><span style="color:var(--yellow)">⚠ ${res.errs.join('；')}</span>` : '');
+}
+
+function addToWatch(code, btn) {
+  const res = JSON.parse(localStorage.getItem('ttCandidates') || '{"rows":[]}');
+  const s = res.rows.find(r => r.code === code);
+  if (!s) return;
+  addExtraStock(s);
+  btn.outerHTML = '<span class="sub">✅ 已加入</span>';
+}
+
+// 打開頁面時先顯示上次的掃描結果
+(function () {
+  try { const res = JSON.parse(localStorage.getItem('ttCandidates') || 'null'); if (res) render(res); } catch (e) { /* 沒有舊結果 */ }
+})();
+</script>
+</body>
+</html>

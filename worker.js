@@ -8,6 +8,8 @@ const ALLOWED_HOSTS = [
   'query1.finance.yahoo.com',   // K 線（15 分、1 小時、日線）
   'query2.finance.yahoo.com',
   'mis.twse.com.tw',            // 證交所基本市況報導（即時成交價）
+  'openapi.twse.com.tw',        // 證交所 OpenAPI（優質候選：每日成交資訊）
+  'www.tpex.org.tw',            // 櫃買中心 OpenAPI（優質候選：每日成交資訊）
 ];
 
 export default {
@@ -28,6 +30,7 @@ export default {
     }
 
     const isLive = u.hostname === 'mis.twse.com.tw';
+    const isDaily = u.hostname === 'openapi.twse.com.tw' || u.hostname === 'www.tpex.org.tw';
     const upstream = await fetch(u.toString(), {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
@@ -35,7 +38,7 @@ export default {
         ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
       },
       // 即時價快取 5 秒、K 線快取 60 秒，減少重複抓取
-      cf: { cacheTtl: isLive ? 5 : 60, cacheEverything: true },
+      cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
     });
 
     const body = await upstream.arrayBuffer();

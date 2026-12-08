@@ -72,15 +72,15 @@ async function fetchYahoo(sym, tf) {
   const q = r.indicators.quote[0];
   const bars = [];
   r.timestamp.forEach((ts, i) => {
-    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i], v = (q.volume && q.volume[i]) || 0;
     if (o == null || h == null || l == null || c == null) return;
     const t = ts * 1000;
     const start = barStart(t, tf.min);
     const prev = bars[bars.length - 1];
     if (prev && prev.t === start) {       // 同一根（例如 13:30 收盤競價）合併
-      prev.h = Math.max(prev.h, h); prev.l = Math.min(prev.l, l); prev.c = c;
+      prev.h = Math.max(prev.h, h); prev.l = Math.min(prev.l, l); prev.c = c; prev.v += v;
     } else if (!prev || start > prev.t) {
-      bars.push({ t: start, o, h, l, c });
+      bars.push({ t: start, o, h, l, c, v });
     }
   });
   return bars;

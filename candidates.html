@@ -65,7 +65,7 @@ td.mono, .mono { font-family: var(--mono); }
 
   <div class="notice">
     <b>篩選方式（每天收盤後掃一次最準）</b><br>
-    ① <b>快篩</b>：上市＋上櫃普通股，股價 10 元以上，取前一交易日<b>成交金額最大</b>的前 N 檔（成交熱絡、好進好出）。<br>
+    ① <b>快篩</b>：上市＋上櫃普通股，股價 10 元以上，取前一交易日<b>成交金額最大</b>的前 N 檔（成交熱絡、好進好出）。櫃買中心資料連不上時，改成上市取 60%、上櫃依 Yahoo 股市「上櫃成交金額排行」取 40%。<br>
     ② <b>Target Trend 掃描</b>：<br>
     　🟢 <b>進場候選</b>＝日線多 ＋ 1 小時<b>剛轉多</b>（最近 10 根小時 K 內出現綠色三角形）＋ 1 小時目標 1 還沒到 ＋ <b>報酬風險比 ≥ 1.5</b><br>
     　🟡 <b>即將轉多</b>＝日線多、1 小時還是空，但價格離 1 小時翻多門檻不到 2%（先放觀察）<br>
@@ -117,16 +117,45 @@ async function fetchUniverse(topN) {
     const tw = await getJSON('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
     tw.forEach(r => out.push({ code: String(r.Code).trim(), name: String(r.Name).trim(), mkt: 'tse', close: num(r.ClosingPrice), value: num(r.TradeValue) }));
   } catch (e) { errs.push('上市資料：' + e.message); }
+  let otcOk = false;
   try {
     const ot = await getJSON('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
     ot.forEach(r => out.push({
       code: String(r.SecuritiesCompanyCode || r.Code || '').trim(), name: String(r.CompanyName || r.Name || '').trim(), mkt: 'otc',
       close: num(r.Close || r.ClosingPrice), value: num(r.TransactionAmount || r.TradeValue),
     }));
+    otcOk = out.some(s => s.mkt === 'otc');
+  } catch (e) { /* 櫃買中心常擋國外連線，改用 Yahoo 排行 */ }
+  const clean = arr => arr.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.value > 0).sort((a, b) => b.value - a.value);
+  if (otcOk) return { list: clean(out).slice(0, topN), errs };
+
+  // 備援：上市照成交金額取 60%，上櫃用 Yahoo 股市「上櫃成交金額排行」的順序取 40%
+  const otcN = Math.round(topN * 0.4);
+  const list = clean(out).slice(0, topN - otcN);
+  try {
+    list.push(...await fetchOtcRankYahoo(otcN));
   } catch (e) { errs.push('上櫃資料：' + e.message); }
-  const list = out.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.value > 0)
-    .sort((a, b) => b.value - a.value).slice(0, topN);
   return { list, errs };
+}
+
+// Yahoo 股市的上櫃成交金額排行（網頁），依出現順序取出股票代號和名稱
+async function fetchOtcRankYahoo(limit) {
+  const html = await fetchViaProxy('https://tw.stock.yahoo.com/rank/turnover?exchange=TWO', true);
+  const re = /(\d{4})\.TWO/g, order = [], names = {};
+  let m;
+  while ((m = re.exec(html))) {
+    const code = m[1];
+    if (!/^[1-9]/.test(code)) continue;
+    if (!order.includes(code)) order.push(code);
+    if (!names[code]) {   // 名稱：代號前面最近的一段中文字（同一個代號出現多次時，找到為止）
+      const before = html.slice(Math.max(0, m.index - 300), m.index);
+      const hit = [...before.matchAll(/>([^<>]*[\u4e00-\u9fff][^<>]*)</g)].pop();
+      if (hit) names[code] = hit[1].trim().slice(0, 10);
+    }
+  }
+  const list = order.slice(0, limit).map(code => ({ code, name: names[code] || code, mkt: 'otc', close: null, value: null }));
+  if (!list.length) throw new Error('Yahoo 排行頁讀不到資料');
+  return list;
 }
 
 // 同時最多跑 4 檔，避免被資料來源擋下
@@ -168,6 +197,10 @@ async function scan() {
     await pool(list, 4, async s => {
       try {
         const [db, hb] = await Promise.all([fetchYahoo(makeStock(s), SCAN_TFS.d1), fetchYahoo(makeStock(s), SCAN_TFS.h1)]);
+        const lastD = db[db.length - 1];
+        if (s.close == null && lastD) s.close = lastD.c;                 // Yahoo 排行來的上櫃股，用日 K 補上價格和成交金額
+        if (s.value == null && lastD) s.value = lastD.c * (lastD.v || 0);
+        if (s.close < 10) { done++; return; }
         const c = classify(s, TT.targetTrend(db, 10), TT.targetTrend(hb, 10));
         if (c) found.push({ ...s, ...c });
       } catch (e) { /* 單檔失敗就略過 */ }

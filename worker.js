@@ -1,8 +1,13 @@
-// 戰情室資料代理（Cloudflare Worker，免費方案即可）
+// 戰情室 Worker（Cloudflare Worker，免費方案即可）
 // ------------------------------------------------------------
-// 用途：瀏覽器不能直接讀取 Yahoo 和證交所的資料（對方沒有開放跨網站讀取，也就是 CORS），
-// 所以由這支小程式在 Cloudflare 的伺服器上代抓，再加上「允許讀取」的標頭回傳給戰情室網頁。
-// 安全：只允許轉抓下面清單裡的網站，不會變成任何人都能濫用的公開代理。
+// 這支小程式做兩件事：
+//  1. 資料代理：瀏覽器不能直接讀取 Yahoo 和證交所的資料（對方沒有開放跨網站讀取，也就是 CORS），
+//     所以由它在 Cloudflare 的伺服器上代抓，再加上「允許讀取」的標頭回傳給戰情室網頁。
+//     只允許轉抓下面清單裡的網站，不會變成任何人都能濫用的公開代理。
+//  2. Telegram 推播（排程）：每分鐘由 Cloudflare 自動叫醒一次，不用開網頁，
+//     用 Target Trend 檢查監控股，出現「翻多進場／翻空出場／碰到減碼價／跌破出場價」就推到 Telegram。
+//     需要在 Cloudflare 設定：KV（記憶哪些訊息已經發過）、BOT_TOKEN（機密）、CHAT_ID、排程。設定方法見 SETUP.md。
+//     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 const ALLOWED_HOSTS = [
   'query1.finance.yahoo.com',   // K 線（15 分、1 小時、日線）
@@ -13,16 +18,21 @@ const ALLOWED_HOSTS = [
   'tw.stock.yahoo.com',         // Yahoo 股市上櫃成交金額排行（櫃買 OpenAPI 連不上時的備援）
 ];
 
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const TEXT = { 'Content-Type': 'text/plain; charset=utf-8' };
+
 export default {
-  async fetch(request) {
-    const cors = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    };
+  // ── 1. 網頁來的請求 ──
+  async fetch(request, env, ctx) {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' };
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    const target = new URL(request.url).searchParams.get('url');
-    if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, 'Content-Type': 'text/plain; charset=utf-8' } });
+    const url = new URL(request.url);
+    // 推播測試：瀏覽器打開 https://你的worker網址/test
+    if (url.pathname === '/test') return testPush(env);
+
+    const target = url.searchParams.get('url');
+    if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
 
     let u;
     try { u = new URL(target); } catch (e) { return new Response('網址格式錯誤', { status: 400, headers: cors }); }
@@ -36,7 +46,7 @@ export default {
     try {
       upstream = await fetch(u.toString(), {
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+          'User-Agent': UA,
           'Accept': 'application/json,text/html,text/plain,*/*',
           ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
         },
@@ -45,7 +55,7 @@ export default {
       });
     } catch (e) {
       // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
-      return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, 'Content-Type': 'text/plain; charset=utf-8' } });
+      return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
     }
 
     const body = await upstream.arrayBuffer();
@@ -58,4 +68,331 @@ export default {
       },
     });
   },
+
+  // ── 2. Cloudflare 排程叫醒（每分鐘；收盤後只是很快看一眼就結束） ──
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runCheck(env, event.scheduledTime || Date.now()).catch(e => console.log('排程錯誤', e && e.stack || e)));
+  },
 };
+
+// ══════════════════════════════════════════════
+// 推播設定
+// ══════════════════════════════════════════════
+// 監控名單（跟面板一樣）。指數只看日線，避免太多雜訊。
+const WATCH = [
+  { code: 'TAIEX', name: '加權指數', yf: '^TWII',  index: true },
+  { code: 'TPEx',  name: '櫃買指數', yf: '^TWOII', index: true },
+  { code: '2344', name: '華邦電',   yf: '2344.TW',  mis: 'tse_2344.tw' },
+  { code: '2351', name: '順德',     yf: '2351.TW',  mis: 'tse_2351.tw' },
+  { code: '2449', name: '京元電子', yf: '2449.TW',  mis: 'tse_2449.tw' },
+  { code: '2472', name: '立隆電',   yf: '2472.TW',  mis: 'tse_2472.tw' },
+  { code: '6451', name: '訊芯-KY',  yf: '6451.TW',  mis: 'tse_6451.tw' },
+  { code: '3363', name: '上詮',     yf: '3363.TWO', mis: 'otc_3363.tw' },
+  { code: '4991', name: '環宇-KY',  yf: '4991.TWO', mis: 'otc_4991.tw' },
+];
+const DELAY_MIN = 25;   // Yahoo 上市股 K 線約延遲 20 分鐘：1 小時 K 收完 25 分鐘後才當作「確定收盤」
+const DAILY_CLOSE_MIN = 14 * 60;  // 台北 14:00 之後，當天日 K 才當作確定收盤
+const DISCLAIMER = '⚠️ 僅供參考，最終決策請自行判斷';
+
+// ══════════════════════════════════════════════
+// 台北時間工具（UTC+8）
+// ══════════════════════════════════════════════
+const TW = 8 * 3600 * 1000;
+function twParts(ms) {
+  const d = new Date(ms + TW);
+  return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), dow: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
+}
+function dayStart(ms) { const p = twParts(ms); return Date.UTC(p.y, p.mo, p.d) - TW; }
+function dateKey(ms) { const p = twParts(ms); return `${p.y}-${p.mo + 1}-${p.d}`; }
+function isMarketOpen(ms) { const p = twParts(ms); return p.dow >= 1 && p.dow <= 5 && p.min >= 540 && p.min <= 815; }
+function fmt(ms, withTime) {
+  const p = twParts(ms);
+  const hm = String(Math.floor(p.min / 60)).padStart(2, '0') + ':' + String(p.min % 60).padStart(2, '0');
+  return withTime ? `${p.mo + 1}/${p.d} ${hm}` : `${p.mo + 1}/${p.d}`;
+}
+// 1 小時 K：9:00、10:00 … 13:00 開始（13:30 收盤競價併入最後一根）
+function barStart60(ms) {
+  let m = twParts(ms).min;
+  if (m >= 810) m = 809;
+  if (m < 540) m = 540;
+  return dayStart(ms) + (540 + Math.floor((m - 540) / 60) * 60) * 60000;
+}
+function barEnd60(start) { return Math.min(start + 3600000, dayStart(start) + 810 * 60000); }
+// 今天已經「確定收盤」的 1 小時 K 有幾根（用來判斷要不要重算）
+function confirmed60Count(now) {
+  const m = twParts(now).min;
+  return [600, 660, 720, 780, 810].filter(end => m >= end + DELAY_MIN).length;
+}
+
+// ══════════════════════════════════════════════
+// Target Trend 計算（跟面板 tt.js 同一套算法）
+// ══════════════════════════════════════════════
+function sma(src, n) {
+  const out = new Array(src.length).fill(null);
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < src.length; i++) {
+    sum += src[i]; cnt++;
+    if (cnt > n) { sum -= src[i - n]; cnt = n; }
+    if (cnt === n) out[i] = sum / n;
+  }
+  return out;
+}
+function atrRma(bars, n) {
+  const out = new Array(bars.length).fill(null);
+  let prev = null, seed = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const tr = i === 0 ? b.h - b.l : Math.max(b.h - b.l, Math.abs(b.h - bars[i - 1].c), Math.abs(b.l - bars[i - 1].c));
+    if (i < n) { seed += tr; if (i === n - 1) { prev = seed / n; out[i] = prev; } }
+    else { prev = (prev * (n - 1) + tr) / n; out[i] = prev; }
+  }
+  return out;
+}
+function smaNullable(src, n) {   // 前面是 null 的序列（ATR 還沒算出來）
+  const first = src.findIndex(v => v != null);
+  const out = new Array(src.length).fill(null);
+  if (first < 0) return out;
+  const part = sma(src.slice(first), n);
+  for (let i = 0; i < part.length; i++) out[first + i] = part[i];
+  return out;
+}
+function targetTrend(bars) {
+  const n = bars.length;
+  if (n < 2) return null;
+  const a = smaNullable(atrRma(bars, 200), 200).map(v => (v == null ? null : v * 0.8));
+  const sh = sma(bars.map(b => b.h), 10), sl = sma(bars.map(b => b.l), 10);
+  const up = a.map((v, i) => (v == null || sh[i] == null ? null : sh[i] + v));
+  const dn = a.map((v, i) => (v == null || sl[i] == null ? null : sl[i] - v));
+  let trend = 0, sig = null;
+  for (let i = 1; i < n; i++) {
+    const c = bars[i].c, pc = bars[i - 1].c;
+    const crossUp = up[i] != null && up[i - 1] != null && c > up[i] && pc <= up[i - 1];
+    const crossDn = dn[i] != null && dn[i - 1] != null && c < dn[i] && pc >= dn[i - 1];
+    const t = crossUp ? 1 : crossDn ? -1 : trend;
+    if (t !== trend && t !== 0) sig = { idx: i, dir: t };
+    trend = t;
+  }
+  const last = n - 1;
+  if (a[last] == null) return null;
+  const res = { trend, upper: up[last], lower: dn[last], close: bars[last].c, lastT: bars[last].t };
+  if (sig) {
+    const i = sig.idx, at = a[i], entry = bars[i].c;
+    res.sig = {
+      t: bars[i].t, dir: sig.dir, entry,
+      stop: sig.dir === 1 ? dn[i] : up[i],
+      targets: [5, 10, 15].map(k => entry + sig.dir * at * k),
+      isLast: i === last,
+    };
+  }
+  return res;
+}
+function tick(p) { return p < 10 ? 0.01 : p < 50 ? 0.05 : p < 100 ? 0.1 : p < 500 ? 0.5 : p < 1000 ? 1 : 5; }
+function px(p, isIndex) {
+  if (p == null || !isFinite(p)) return '-';
+  if (isIndex) return (Math.round(p * 100) / 100).toFixed(2);
+  const t = tick(p);
+  return String(Math.round(Math.round(p / t) * t * 100) / 100);
+}
+
+// ══════════════════════════════════════════════
+// 抓資料
+// ══════════════════════════════════════════════
+async function fetchBars(sym, daily) {
+  const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.yf)}?interval=${daily ? '1d' : '60m'}&range=${daily ? '5y' : '1y'}&includePrePost=false`;
+  const r = await fetch(u, { headers: { 'User-Agent': UA } });
+  if (!r.ok) throw new Error(`Yahoo ${sym.yf} HTTP ${r.status}`);
+  const j = await r.json();
+  const res = j && j.chart && j.chart.result && j.chart.result[0];
+  if (!res || !res.timestamp) throw new Error(`Yahoo ${sym.yf} 沒有資料`);
+  const q = res.indicators.quote[0];
+  const bars = [];
+  for (let i = 0; i < res.timestamp.length; i++) {
+    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+    if (o == null || h == null || l == null || c == null) continue;
+    const ms = res.timestamp[i] * 1000;
+    const t = daily ? dayStart(ms) : barStart60(ms);
+    const prev = bars[bars.length - 1];
+    if (prev && prev.t === t) { prev.h = Math.max(prev.h, h); prev.l = Math.min(prev.l, l); prev.c = c; }
+    else if (!prev || t > prev.t) bars.push({ t, o, h, l, c });
+  }
+  return bars;
+}
+// 只留「確定收盤」的 K 棒（還在跑的那根不算，避免訊號出現又消失）
+function confirmedOnly(bars, daily, now) {
+  const today = dayStart(now), afterClose = twParts(now).min >= DAILY_CLOSE_MIN;
+  return bars.filter(b => daily
+    ? (b.t < today || (b.t === today && afterClose))
+    : barEnd60(b.t) + DELAY_MIN * 60000 <= now);
+}
+async function fetchLive(now) {
+  const ex = WATCH.filter(s => s.mis).map(s => s.mis).join('|');
+  const u = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`;
+  const r = await fetch(u, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
+  const j = await r.json();
+  const out = {};
+  for (const m of j.msgArray || []) {
+    const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+    const z = num(m.z);   // 最新成交價（剛好沒成交時是 "-"，就跳過這次）
+    const t = parseInt(m.tlong, 10);
+    if (z == null || !t || dayStart(t) !== dayStart(now)) continue;
+    out[m.c] = { z, h: num(m.h), l: num(m.l), t };
+  }
+  return out;
+}
+async function sendTelegram(env, text) {
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: env.CHAT_ID, text, disable_web_page_preview: true }),
+  });
+  if (!r.ok) throw new Error('Telegram 傳送失敗：HTTP ' + r.status + ' ' + (await r.text()).slice(0, 200));
+}
+// 週線減碼區（選填）：在 Cloudflare 設定變數 ZONES，例如 2472:155-165,2449:200-205
+function parseZones(s) {
+  const out = {};
+  String(s || '').split(/[,，\s]+/).forEach(item => {
+    const m = item.match(/^(\w+):([\d.]+)-([\d.]+)$/);
+    if (m) out[m[1]] = [parseFloat(m[2]), parseFloat(m[3])];
+  });
+  return out;
+}
+
+// ══════════════════════════════════════════════
+// 檢查一輪
+// ══════════════════════════════════════════════
+// 為了不超過免費方案每次 10 毫秒的運算上限，每一輪最多抓 BUDGET 份 K 線；
+// 其餘的下一分鐘再抓（每根 1 小時 K 收盤後，大約 5～8 分鐘內全部檢查完）。
+async function runCheck(env, now, opts = {}) {
+  const budgetMax = parseInt(env.BUDGET, 10) || 2;
+  const state = (await env.KV.get('state', 'json')) || { sym: {}, fired: {} };
+  const before = JSON.stringify(state);
+  const msgs = [], log = [];
+  const today = dateKey(now), hSlot = today + ':' + confirmed60Count(now);
+  const dSlot = today + ':' + (twParts(now).min >= DAILY_CLOSE_MIN ? 'close' : 'pre');
+  let budget = opts.budget || budgetMax;
+  let saved = before, sent = 0;
+  // 先送出訊息、再存檔：就算這一輪中途被 Cloudflare 中斷，已算好的部分也不會重算、重送
+  const flush = async () => {
+    while (sent < msgs.length) {
+      const m = msgs[sent++];
+      if (sent <= 10) { try { await sendTelegram(env, m); } catch (e) { log.push(e.message); } }
+    }
+    const now2 = JSON.stringify(state);
+    if (now2 !== saved) { await env.KV.put('state', now2); saved = now2; }
+  };
+
+  for (const sym of WATCH) {
+    const st = state.sym[sym.code] || (state.sym[sym.code] = {});
+    const budgetBefore = budget;
+    try {
+      // 日線：每天早上算一次（用昨天以前的收盤），14:00 後再算一次（確認今天收盤）
+      if (st.dSlot !== dSlot && budget > 0) {
+        budget--;
+        const r = targetTrend(confirmedOnly(await fetchBars(sym, true), true, now));
+        if (r) {
+          Object.assign(st, { dTrend: r.trend, dUpper: r.upper, dLower: r.lower, dSlot });
+          if (r.sig) {
+            if (st.dSig != null && r.sig.t > st.dSig) msgs.push(dailyMsg(sym, r));
+            else if (st.dSig == null && r.sig.isLast && r.sig.t >= dayStart(now) - 4 * 86400000) msgs.push(dailyMsg(sym, r));
+            st.dSig = r.sig.t;
+          }
+        } else st.dSlot = dSlot;
+      }
+      // 1 小時：每根 1 小時 K 確定收盤後算一次（指數不看 1 小時，避免雜訊）
+      if (!sym.index && st.hSlot !== hSlot && budget > 0) {
+        budget--;
+        const r = targetTrend(confirmedOnly(await fetchBars(sym, false), false, now));
+        if (r) {
+          Object.assign(st, { hTrend: r.trend, hUpper: r.upper, hLower: r.lower, hSlot });
+          if (r.sig) {
+            const fresh = r.sig.isLast && barEnd60(r.sig.t) >= now - 3 * 3600000;
+            if ((st.hSig != null && r.sig.t > st.hSig) || (st.hSig == null && fresh)) msgs.push(hourMsg(sym, r, st));
+            st.hSig = r.sig.t;
+          }
+        } else st.hSlot = hSlot;
+      }
+    } catch (e) { log.push(`${sym.name}：${e.message}`); }
+    if (budget !== budgetBefore) await flush();
+  }
+
+  // 盤中即時價：碰到減碼價／跌破出場價（每檔每種每天只提醒一次）
+  if (isMarketOpen(now)) {
+    try {
+      const live = await fetchLive(now);
+      const zones = parseZones(env.ZONES);
+      for (const sym of WATCH.filter(s => s.mis)) {
+        const lv = live[sym.code], st = state.sym[sym.code];
+        if (!lv || !st) continue;
+        const fire = (type, text) => {
+          const k = sym.code + ':' + type;
+          if (state.fired[k] === today) return;
+          state.fired[k] = today;
+          msgs.push(text);
+        };
+        const head = `${sym.name} ${sym.code} 現價 ${px(lv.z)}`;
+        if (st.hTrend === -1 && st.hUpper && lv.z >= st.hUpper)
+          fire('hUp', `🟠【碰到減碼價】${head}\n已碰到 1 小時翻多價 ${px(st.hUpper)}（日線${st.dTrend === 1 ? '偏多' : '偏空'}）。\n持股可考慮先減碼一半；要等這根 1 小時 K 收在 ${px(st.hUpper)} 之上才算正式翻多。\n${DISCLAIMER}`);
+        const z = zones[sym.code];
+        if (z && lv.z >= z[0])
+          fire('zone', `🟠【進入週線減碼區】${head}\n週線壓力區 ${z[0]}～${z[1]}，反彈到這裡容易遇到賣壓，持股可考慮分批減碼。\n${DISCLAIMER}`);
+        if (st.dTrend === 1 && st.dLower && lv.z <= st.dLower)
+          fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，持股全部出場。\n（以收盤為準，14:00 後會再確認一次）\n${DISCLAIMER}`);
+        if (st.dTrend === -1 && st.dUpper && lv.z >= st.dUpper)
+          fire('dUp', `🟢【盤中站上日線翻多門檻】${head}\n日線翻多門檻 ${px(st.dUpper)}，收盤站穩才算正式轉多。\n${DISCLAIMER}`);
+      }
+    } catch (e) { log.push('即時價：' + e.message); }
+  }
+
+  // 清掉舊的「今天已提醒」紀錄
+  for (const k of Object.keys(state.fired)) if (state.fired[k] !== today) delete state.fired[k];
+
+  await flush();
+  return { msgs, log, state };
+}
+
+function hourMsg(sym, r, st) {
+  const s = r.sig, n = `${sym.name} ${sym.code}`, when = `${fmt(s.t, true)} 那根 1 小時 K 收盤確認`;
+  const tg = s.targets.map(x => px(x)).join(' / ');
+  if (s.dir === 1 && st.dTrend === 1)
+    return `🟢【翻多進場訊號】${n}\n1 小時翻多，日線也偏多（多頭共振）。\n進場參考 ${px(s.entry)}｜停損 ${px(s.stop)}（跌破就出場）\n目標 ${tg}\n${when}\n${DISCLAIMER}`;
+  if (s.dir === 1)
+    return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n持股可在 ${px(s.entry)} 附近先減碼一半；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
+  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}，短線單出場或減碼。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（收盤跌破才全出）。` : '日線也偏空，反彈先減碼。'}\n${when}\n${DISCLAIMER}`;
+}
+function dailyMsg(sym, r) {
+  const s = r.sig, ix = !!sym.index, n = ix ? sym.name : `${sym.name} ${sym.code}`;
+  const when = `${fmt(s.t)} 日 K 收盤確認`;
+  if (ix) {
+    return s.dir === 1
+      ? `🟢【大盤日線翻多】${n} ${px(s.entry, true)}\n大盤轉強，個股進場訊號可信度較高；可解除避險部位。\n${when}\n${DISCLAIMER}`
+      : `🔴【大盤日線翻空】${n} ${px(s.entry, true)}\n大盤轉弱：持股降低${sym.code === 'TAIEX' ? '，可考慮小台指／微台指放空或 00632R 避險' : '，上櫃持股先減碼'}。\n翻多門檻 ${px(s.stop, true)}\n${when}\n${DISCLAIMER}`;
+  }
+  return s.dir === 1
+    ? `🟢【日線翻多】${n} ${px(s.entry)}\n日線轉多，等 1 小時也翻多再進場（會另外通知）。\n日線停損 ${px(s.stop)}｜目標 ${s.targets.map(x => px(x)).join(' / ')}\n${when}\n${DISCLAIMER}`
+    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n日線翻空：依計畫持股全部出場，不攤平。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
+}
+
+// 推播測試：送一則測試訊息，並把目前每檔的狀態顯示在瀏覽器（1 分鐘最多一次）
+async function testPush(env) {
+  if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID) {
+    const miss = [!env.KV && 'KV', !env.BOT_TOKEN && 'BOT_TOKEN', !env.CHAT_ID && 'CHAT_ID'].filter(Boolean).join('、');
+    return new Response('還沒設定完成，缺少：' + miss + '（請照 SETUP.md 的推播設定步驟）', { status: 500, headers: TEXT });
+  }
+  const last = parseInt(await env.KV.get('lastTest'), 10) || 0;
+  if (Date.now() - last < 60000) return new Response('剛剛測試過了，請 1 分鐘後再試', { status: 429, headers: TEXT });
+  await env.KV.put('lastTest', String(Date.now()));
+  const now = Date.now();
+  const { msgs, log, state } = await runCheck(env, now, {});
+  const tr = v => (v === 1 ? '多' : v === -1 ? '空' : '-');
+  const lines = WATCH.map(s => {
+    const st = state.sym[s.code] || {};
+    return s.index
+      ? `${s.name}：日線${tr(st.dTrend)}`
+      : `${s.name}：日線${tr(st.dTrend)}（${st.dTrend === -1 ? '翻多門檻 ' + px(st.dUpper) : '出場價 ' + px(st.dLower)}）／1小時${tr(st.hTrend)}（${st.hTrend === -1 ? '減碼價 ' + px(st.hUpper) : '翻空價 ' + px(st.hLower)}）`;
+  });
+  const pending = WATCH.some(s => { const st = state.sym[s.code] || {}; return st.dTrend == null || (!s.index && st.hTrend == null); });
+  const report = `✅ 戰情室推播連線成功（${fmt(now, true)}）\n\n${lines.join('\n')}\n${pending ? '\n（顯示 - 的還在背景計算，排程每分鐘算幾檔，約 10 分鐘內會全部算完）\n' : ''}\n每分鐘自動檢查，出現訊號才會通知。\n${DISCLAIMER}`;
+  try { await sendTelegram(env, report); }
+  catch (e) { return new Response('Telegram 傳送失敗，請檢查 BOT_TOKEN 和 CHAT_ID：\n' + e.message, { status: 500, headers: TEXT }); }
+  return new Response(report + (msgs.length ? `\n\n這次另外送出 ${msgs.length} 則訊號通知` : '') + (log.length ? '\n\n問題：\n' + log.join('\n') : ''), { headers: TEXT });
+}

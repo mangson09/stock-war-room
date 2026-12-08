@@ -53,6 +53,44 @@ https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳�
 如果你的 Worker 是在這之前建立的：回到 Cloudflare → Workers & Pages → stock-proxy → **Edit code**，
 把程式碼換成最新的 [`worker.js`](worker.js)，再按 **Deploy** 就好。
 
+## Telegram 推播設定（不用開網頁也會通知，約 15 分鐘）
+
+新版 `worker.js` 多了「排程推播」：Cloudflare 每分鐘自動叫醒 Worker 一次，用 Target Trend 檢查監控股，
+出現下面的狀況就推到你的 Telegram（同一個訊號只會發一次）：
+
+| 通知 | 什麼時候 |
+|---|---|
+| 🟢 翻多進場訊號 | 1 小時 K 收盤翻多，而且日線偏多 |
+| 🟠 反彈減碼點 | 1 小時 K 收盤翻多，但日線還是空的（持股減碼一半的時機） |
+| 🟤 1 小時翻空・短線出場 | 1 小時 K 收盤翻空 |
+| 🔴 日線翻空・出場訊號 | 14:00 後確認今天日 K 收盤翻空（持股全部出場） |
+| 🟢 日線翻多 | 14:00 後確認今天日 K 收盤翻多 |
+| 🟠 碰到減碼價 | 盤中即時價碰到 1 小時翻多價（每檔每天最多一次） |
+| 🟠 進入週線減碼區 | 盤中即時價進入你設定的週線壓力區（選填，每天最多一次） |
+| 🔴 盤中跌破日線出場價 | 盤中即時價跌破日線翻空門檻（提醒，以收盤為準） |
+| 🔴/🟢 大盤日線翻空／翻多 | 加權、櫃買指數日 K 收盤翻轉（附避險建議） |
+
+因為 Yahoo 的上市股 K 線延遲約 20 分鐘，1 小時 K 的訊號會在那根 K 收完後約 25～30 分鐘送出；
+「碰到減碼價」「跌破出場價」用證交所即時價，會比較快。
+
+需要在 Cloudflare 設定 5 樣東西，**Bot Token 只放在 Cloudflare 的「機密」欄位，不要貼到聊天或 GitHub**：
+
+1. **KV 儲存空間**（Worker 用來記住哪些訊息已經發過）：Storage & Databases → KV → Create，名稱 `war-room-state`
+2. **綁定 KV**：stock-proxy → Settings → Bindings → Add → KV namespace，變數名稱填 `KV`，選 `war-room-state`
+3. **BOT_TOKEN**（機密）：stock-proxy → Settings → Variables and Secrets → Add，類型選 **Secret**，名稱 `BOT_TOKEN`，值是 @stockswarroom_bot 的 Token
+4. **CHAT_ID**：同一個地方再 Add，類型 Text，名稱 `CHAT_ID`，值是你的 Telegram Chat ID
+5. **排程**：stock-proxy → Settings → Trigger Events（或 Triggers）→ Add → Cron Triggers，填 `* * * * *`（每分鐘）
+6. 把 Worker 程式碼換成最新的 [`worker.js`](worker.js)，按 Deploy
+
+**選填**：週線減碼區。再加一個 Text 變數 `ZONES`，格式是「代號:下緣-上緣」用逗號隔開，例如
+`2472:155-165,2449:200-205,2344:120-128`
+
+**測試**：瀏覽器打開 `https://你的worker網址/test`，Telegram 會收到「✅ 戰情室推播連線成功」和每檔目前的多空。
+第一次測試時有些股票會顯示「-」，那是還在背景計算（每分鐘算 2 份 K 線，避免超過免費方案的運算上限），約 10 分鐘後再測一次就會全部出來。
+
+**免費額度**：Cloudflare 免費方案每次執行有 10 毫秒運算上限，所以每分鐘只抓 2 份 K 線分批算。
+如果 Worker 的 Logs 出現「Exceeded CPU」，加一個 Text 變數 `BUDGET` 值填 `1`。
+
 ## 常見問題
 
 - **出現「不允許的網站」**：代表 Worker 有在運作，但網址不在允許清單裡。正常使用不會出現。

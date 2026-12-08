@@ -10,6 +10,7 @@ const ALLOWED_HOSTS = [
   'mis.twse.com.tw',            // 證交所基本市況報導（即時成交價）
   'openapi.twse.com.tw',        // 證交所 OpenAPI（優質候選：每日成交資訊）
   'www.tpex.org.tw',            // 櫃買中心 OpenAPI（優質候選：每日成交資訊）
+  'tw.stock.yahoo.com',         // Yahoo 股市上櫃成交金額排行（櫃買 OpenAPI 連不上時的備援）
 ];
 
 export default {
@@ -30,16 +31,22 @@ export default {
     }
 
     const isLive = u.hostname === 'mis.twse.com.tw';
-    const isDaily = u.hostname === 'openapi.twse.com.tw' || u.hostname === 'www.tpex.org.tw';
-    const upstream = await fetch(u.toString(), {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-        'Accept': 'application/json,text/plain,*/*',
-        ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
-      },
-      // 即時價快取 5 秒、K 線快取 60 秒，減少重複抓取
-      cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
-    });
+    const isDaily = ['openapi.twse.com.tw', 'www.tpex.org.tw', 'tw.stock.yahoo.com'].includes(u.hostname);
+    let upstream;
+    try {
+      upstream = await fetch(u.toString(), {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+          'Accept': 'application/json,text/html,text/plain,*/*',
+          ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
+        },
+        // 即時價快取 5 秒、K 線快取 60 秒、每日成交資料快取 10 分鐘，減少重複抓取
+        cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
+      });
+    } catch (e) {
+      // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
+      return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
 
     const body = await upstream.arrayBuffer();
     return new Response(body, {

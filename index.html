@@ -150,7 +150,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
   </div>
 
   <div class="section-header">
-    <span class="section-title">// 警報記錄（Google Sheets）</span>
+    <span class="section-title">// 最新 5 筆警報記錄（Google Sheets）</span>
     <button class="btn" onclick="loadAlerts()">重新整理</button>
   </div>
   <div id="table-container"><div class="loading">載入中...</div></div>
@@ -612,8 +612,9 @@ async function loadAlerts() {
     const rows = (json.table.rows || []).map(r => ({
       time: r.c[0] && (r.c[0].f || r.c[0].v) || '', ticker: r.c[1] && r.c[1].v || '',
       price: r.c[2] && r.c[2].v || '', signal: r.c[4] && r.c[4].v || '', analysis: r.c[5] && r.c[5].v || '',
-    })).filter(r => r.ticker || r.signal).reverse().slice(0, 30);
-    if (!rows.length) { box.innerHTML = '<div class="loading">尚無警報記錄</div>'; return; }
+    })).filter(r => (r.ticker || r.signal) && /Target Trend/i.test(r.signal))   // 只留 Target Trend 新制的記錄，舊指標（v5.2H 等）的不顯示
+      .reverse().slice(0, 5);                                                   // 只顯示最新 5 筆
+    if (!rows.length) { box.innerHTML = '<div class="loading">尚無 Target Trend 警報記錄（按卡片上的「送 Claude 分析」後會出現在這裡）</div>'; return; }
     const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     box.innerHTML = `<div class="table-wrap"><table class="log"><tr><th>時間</th><th>股票</th><th>價格</th><th>訊號</th><th>Claude 分析</th></tr>` +
       rows.map(d => `<tr><td class="td-mono">${esc(d.time)}</td><td class="td-mono">${esc(d.ticker)}</td><td class="td-mono">${esc(d.price)}</td><td>${esc(d.signal)}</td><td>${esc(String(d.analysis).slice(0, 200))}${String(d.analysis).length > 200 ? '...' : ''}</td></tr>`).join('') +

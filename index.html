@@ -174,7 +174,9 @@ const WEBHOOK    = 'https://hook.us2.make.com/7giwak8asrrvcpbwqfqpncf16cp8yhmz';
 // 監控名單：mkt = tse(上市) / otc(上櫃)；yf = Yahoo 代號；mis = 證交所即時報價代號；fm = FinMind 代號
 const INDICES = [
   { code:'TAIEX', name:'加權指數', mkt:'tse', isIndex:true, yf:'^TWII',  mis:'tse_t00.tw', fm:'TAIEX' },
-  { code:'TPEx',  name:'櫃買指數', mkt:'otc', isIndex:true, yf:'^TWOII', mis:'otc_o00.tw', fm:'TPEx'  },
+  // Yahoo 沒有櫃買指數的 15 分／1 小時 K 線，改用「元大富櫃50（006201）」的 K 線，依兩者價格比例換算成指數點數
+  { code:'TPEx',  name:'櫃買指數', mkt:'otc', isIndex:true, yf:'^TWOII', mis:'otc_o00.tw', fm:'TPEx',
+    proxyYf:'006201.TWO', proxyMis:'otc_006201.tw', proxyName:'元大富櫃50（006201）' },
 ];
 const STOCKS = [
   { code:'2344', name:'華邦電',   mkt:'tse' },
@@ -295,6 +297,11 @@ async function loadBarsFor(sym) {
   const errs = [];
   await Promise.all(TFS.map(async tf => {
     try {
+      if (tf.min && sym.proxyYf) {
+        rawBars[sym.code][tf.key] = await fetchYahoo({ yf: sym.proxyYf }, tf);
+        rawBars[sym.code][tf.key].scaled = true;
+        return;
+      }
       rawBars[sym.code][tf.key] = await fetchYahoo(sym, tf);
     } catch (e) {
       if (tf.key === 'd1') {
@@ -308,12 +315,13 @@ async function loadBarsFor(sym) {
 
 // 證交所「基本市況報導」：一次抓全部，約 5 秒更新一次，是真正的即時價
 async function loadLive() {
-  const ex = ALL.map(s => s.mis).join('|');
+  const ex = ALL.map(s => s.mis).concat(ALL.filter(s => s.proxyMis).map(s => s.proxyMis)).join('|');
   const u = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`;
   try {
     const j = await fetchViaProxy(u);
     (j.msgArray || []).forEach(m => {
-      const sym = ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
+      const proxyOf = ALL.find(s => s.proxyMis && s.proxyMis.split('_')[1].split('.')[0] === m.c);
+      const sym = proxyOf ? { code: proxyOf.code + ':proxy' } : ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
       if (!sym) return;
       const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
       let z = num(m.z);
@@ -347,13 +355,28 @@ function withLive(bars, tf, lv, now) {
   return out;
 }
 
+// 代用 ETF 的 K 線 × (指數 ÷ ETF) 的價格比例 → 換算成指數點數（多空翻轉的時間點不受比例影響）
+function scaleRatio(sym) {
+  const idxLive = live[sym.code], etfLive = live[sym.code + ':proxy'];
+  if (idxLive && etfLive) return idxLive.z / etfLive.z;
+  const d = rawBars[sym.code] && rawBars[sym.code].d1;
+  const m = rawBars[sym.code] && rawBars[sym.code].m15;
+  if (d && d.length && m && m.length) return d[d.length - 1].c / m[m.length - 1].c;
+  return null;
+}
+
 function compute() {
   const now = Date.now();
   ALL.forEach(sym => {
     results[sym.code] = {};
     TFS.forEach(tf => {
-      const bars = rawBars[sym.code] && rawBars[sym.code][tf.key];
+      let bars = rawBars[sym.code] && rawBars[sym.code][tf.key];
       if (!bars || !bars.length) return;
+      if (bars.scaled) {
+        const k = scaleRatio(sym);
+        if (!k) return;
+        bars = bars.map(b => ({ t: b.t, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
+      }
       results[sym.code][tf.key] = TT.targetTrend(withLive(bars, tf, live[sym.code], now), 10);
     });
   });
@@ -401,6 +424,8 @@ function buildPlan(sym) {
         (sym.mkt === 'tse' ? '，可用小台指／微台指放空或 00632R（台灣 50 反 1）避險' : '，上櫃股優先減碼');
     } else if (iD === 1 && iH === 1 && IR.h1) {
       idxNote = `${idx.name}日線、1 小時都偏多。若${idx.name} 1 小時收盤跌破 <b>${px(idx, IR.h1.lower)}</b>，再啟動減碼／避險`;
+    } else if (iD === 1 && IR.d1) {
+      idxNote = `${idx.name}日線偏多。若${idx.name}日線收盤跌破 <b>${px(idx, IR.d1.lower)}</b>，再啟動減碼／避險`;
     }
   }
 
@@ -507,7 +532,7 @@ function card(sym) {
   const chg = price && prev ? price - prev : 0;
   const chgCls = chg > 0 ? 'up' : chg < 0 ? 'down' : 'flat';
   const chgTxt = price && prev ? `${chg > 0 ? '+' : ''}${px(sym, chg)}（${chg > 0 ? '+' : ''}${(chg / prev * 100).toFixed(2)}%）` : '';
-  const srcTxt = lv ? `即時 ${fmtTime(lv.t, false)}` : '延遲報價';
+  const srcTxt = (lv ? `即時 ${fmtTime(lv.t, false)}` : '延遲報價') + (sym.proxyName ? `<br>15 分／1 小時以 ${sym.proxyName} 換算` : '');
   const plan = buildPlan(sym);
   const errs = (errors[sym.code] || []).length ? `<div class="err">⚠ ${errors[sym.code].join('；')}</div>` : '';
   const mktTxt = sym.isIndex ? '指數' : sym.mkt === 'otc' ? '上櫃' : '上市';

@@ -30,6 +30,8 @@ export default {
     const url = new URL(request.url);
     // 推播測試：瀏覽器打開 https://你的worker網址/test
     if (url.pathname === '/test') return testPush(env);
+    // 富果即時 K 線：API Key 只在這裡加上去，不會出現在網頁或 GitHub
+    if (url.pathname === '/fugle') return fugleCandles(request, url, env, cors);
 
     const target = url.searchParams.get('url');
     if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
@@ -76,6 +78,33 @@ export default {
 };
 
 // ══════════════════════════════════════════════
+// 富果（Fugle）即時 K 線轉接
+// ══════════════════════════════════════════════
+// 只給你自己的戰情室網頁用：其他網站的網頁不能呼叫（富果的資料不能轉給別人用）。
+// 免費方案每分鐘 60 次，所以同一份資料快取 20 秒，多開幾個分頁也不會超過。
+const PAGE_ORIGINS = ['https://mangson09.github.io'];
+async function fugleCandles(request, url, env, cors) {
+  const json = { ...cors, 'Content-Type': 'application/json; charset=utf-8' };
+  const origin = request.headers.get('Origin');
+  if (origin && !PAGE_ORIGINS.includes(origin)) return new Response('{"error":"不允許的網站"}', { status: 403, headers: json });
+  if (!env.FUGLE_KEY) return new Response('{"error":"還沒設定 FUGLE_KEY"}', { status: 501, headers: json });
+  const symbol = url.searchParams.get('symbol') || '';
+  const tf = url.searchParams.get('tf') || '';
+  if (!/^(\d{4,6}[A-Z]?|IX\d{4})$/.test(symbol) || !['1', '5', '15', '60'].includes(tf)) {
+    return new Response('{"error":"參數錯誤"}', { status: 400, headers: json });
+  }
+  try {
+    const r = await fetch(`https://api.fugle.tw/marketdata/v1.0/stock/intraday/candles/${symbol}?timeframe=${tf}`, {
+      headers: { 'X-API-KEY': env.FUGLE_KEY },
+      cf: { cacheTtl: 20, cacheEverything: true },
+    });
+    return new Response(await r.arrayBuffer(), { status: r.status, headers: { ...json, 'Cache-Control': 'public, max-age=20' } });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: '富果連線失敗：' + e.message }), { status: 502, headers: json });
+  }
+}
+
+// ══════════════════════════════════════════════
 // 推播設定
 // ══════════════════════════════════════════════
 // 監控名單（跟面板一樣）。指數只看日線，避免太多雜訊。
@@ -91,6 +120,7 @@ const WATCH = [
   { code: '4991', name: '環宇-KY',  yf: '4991.TWO', mis: 'otc_4991.tw' },
 ];
 const DELAY_MIN = 25;   // Yahoo 上市股 K 線約延遲 20 分鐘：1 小時 K 收完 25 分鐘後才當作「確定收盤」
+const DELAY_FUGLE = 2;  // 有設定富果 FUGLE_KEY 時，今天的 1 小時 K 用富果即時資料，收完 2 分鐘就能確認
 const DAILY_CLOSE_MIN = 14 * 60;  // 台北 14:00 之後，當天日 K 才當作確定收盤
 const DISCLAIMER = '⚠️ 僅供參考，最終決策請自行判斷';
 
@@ -119,9 +149,9 @@ function barStart60(ms) {
 }
 function barEnd60(start) { return Math.min(start + 3600000, dayStart(start) + 810 * 60000); }
 // 今天已經「確定收盤」的 1 小時 K 有幾根（用來判斷要不要重算）
-function confirmed60Count(now) {
+function confirmed60Count(now, delay = DELAY_MIN) {
   const m = twParts(now).min;
-  return [600, 660, 720, 780, 810].filter(end => m >= end + DELAY_MIN).length;
+  return [600, 660, 720, 780, 810].filter(end => m >= end + delay).length;
 }
 
 // ══════════════════════════════════════════════
@@ -217,12 +247,26 @@ async function fetchBars(sym, daily) {
   }
   return bars;
 }
+// 富果今天的 1 小時 K（即時）
+async function fetchFugle60(env, code) {
+  const r = await fetch(`https://api.fugle.tw/marketdata/v1.0/stock/intraday/candles/${code}?timeframe=60`, { headers: { 'X-API-KEY': env.FUGLE_KEY } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  const bars = [];
+  for (const d of j.data || []) {
+    const t = barStart60(Date.parse(d.date));
+    const prev = bars[bars.length - 1];
+    if (prev && prev.t === t) { prev.h = Math.max(prev.h, d.high); prev.l = Math.min(prev.l, d.low); prev.c = d.close; }
+    else if (!prev || t > prev.t) bars.push({ t, o: d.open, h: d.high, l: d.low, c: d.close });
+  }
+  return bars;
+}
 // 只留「確定收盤」的 K 棒（還在跑的那根不算，避免訊號出現又消失）
-function confirmedOnly(bars, daily, now) {
+function confirmedOnly(bars, daily, now, delay = DELAY_MIN) {
   const today = dayStart(now), afterClose = twParts(now).min >= DAILY_CLOSE_MIN;
   return bars.filter(b => daily
     ? (b.t < today || (b.t === today && afterClose))
-    : barEnd60(b.t) + DELAY_MIN * 60000 <= now);
+    : barEnd60(b.t) + delay * 60000 <= now);
 }
 async function fetchLive(now) {
   const ex = WATCH.filter(s => s.mis).map(s => s.mis).join('|');
@@ -267,7 +311,8 @@ async function runCheck(env, now, opts = {}) {
   const state = (await env.KV.get('state', 'json')) || { sym: {}, fired: {} };
   const before = JSON.stringify(state);
   const msgs = [], log = [];
-  const today = dateKey(now), hSlot = today + ':' + confirmed60Count(now);
+  const today = dateKey(now), useFugle = !!env.FUGLE_KEY;
+  const hSlot = today + ':' + confirmed60Count(now, useFugle ? DELAY_FUGLE : DELAY_MIN);
   const dSlot = today + ':' + (twParts(now).min >= DAILY_CLOSE_MIN ? 'close' : 'pre');
   let budget = opts.budget || budgetMax;
   let saved = before, sent = 0;
@@ -301,15 +346,25 @@ async function runCheck(env, now, opts = {}) {
       // 1 小時：每根 1 小時 K 確定收盤後算一次（指數不看 1 小時，避免雜訊）
       if (!sym.index && st.hSlot !== hSlot && budget > 0) {
         budget--;
-        const r = targetTrend(confirmedOnly(await fetchBars(sym, false), false, now));
+        // 富果抓不到時，這一輪改用 Yahoo（剛收完的那根要等下一根收完才會確認）
+        let bars = await fetchBars(sym, false), delay = DELAY_MIN;
+        const slot = hSlot;
+        if (useFugle) {
+          try {
+            const td = await fetchFugle60(env, sym.code);
+            if (td.length) { const first = td[0].t; bars = bars.filter(b => b.t < first).concat(td); }
+            delay = DELAY_FUGLE;
+          } catch (e) { log.push(`${sym.name} 富果：${e.message}（這次改用 Yahoo）`); }
+        }
+        const r = targetTrend(confirmedOnly(bars, false, now, delay));
         if (r) {
-          Object.assign(st, { hTrend: r.trend, hUpper: r.upper, hLower: r.lower, hSlot });
+          Object.assign(st, { hTrend: r.trend, hUpper: r.upper, hLower: r.lower, hSlot: slot });
           if (r.sig) {
             const fresh = r.sig.isLast && barEnd60(r.sig.t) >= now - 3 * 3600000;
             if ((st.hSig != null && r.sig.t > st.hSig) || (st.hSig == null && fresh)) msgs.push(hourMsg(sym, r, st));
             st.hSig = r.sig.t;
           }
-        } else st.hSlot = hSlot;
+        } else st.hSlot = slot;
       }
     } catch (e) { log.push(`${sym.name}：${e.message}`); }
     if (budget !== budgetBefore) await flush();

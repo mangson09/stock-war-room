@@ -201,6 +201,7 @@ const live = {};       // live[code] = 證交所即時報價
 const results = {};    // results[code][tf] = Target Trend 計算結果
 const errors = {};
 let lastBarsLoad = 0;
+let fugleErr = '';
 let liveOk = false;
 
 async function loadBarsFor(sym) {
@@ -213,7 +214,14 @@ async function loadBarsFor(sym) {
         rawBars[sym.code][tf.key].scaled = true;
         return;
       }
-      rawBars[sym.code][tf.key] = await fetchYahoo(sym, tf);
+      let bars = await fetchYahoo(sym, tf);
+      if (tf.min && !sym.isIndex) {
+        try {
+          const today = await fetchFugleToday(sym.code, tf);
+          if (today && today.length) { bars = mergeToday(bars, today); bars.fugle = true; }
+        } catch (e) { fugleErr = e.message; }
+      }
+      rawBars[sym.code][tf.key] = bars;
     } catch (e) {
       if (tf.key === 'd1') {
         try { rawBars[sym.code][tf.key] = await fetchFinMindDaily(sym); return; } catch (e2) { /* fallthrough */ }
@@ -493,8 +501,11 @@ function render() {
     st.innerHTML = '⚠️ 抓不到 K 線資料。多半是代理網址連不上，請到右上角「⚙ 資料設定」貼上你的 Cloudflare Worker 網址（做法見 SETUP.md）。';
   } else {
     st.className = 'notice';
-    st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（Yahoo，上市股約延遲 20 分鐘）；即時價 ${liveOk ? '✅ 證交所即時' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
-      (isMarketOpen() ? '盤中每 30 秒更新即時價、每 1 分鐘重抓 K 線（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）。' : '目前休市，按「↻ 更新」可手動重抓。');
+    const fugleOn = STOCKS.some(s => rawBars[s.code] && rawBars[s.code].m15 && rawBars[s.code].m15.fugle);
+    const kSrc = fugleOn ? '個股今天的 15 分、1 小時 K：✅ 富果即時；歷史 K 線：Yahoo'
+      : `Yahoo，上市股約延遲 20 分鐘${fugleErr ? '（富果抓不到：' + fugleErr + '）' : ''}`;
+    st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（${kSrc}）；即時價 ${liveOk ? '✅ 證交所即時' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
+      (isMarketOpen() ? `盤中每 30 秒更新即時價、每 1 分鐘重抓 K 線${fugleOn ? '' : '（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）'}。` : '目前休市，按「↻ 更新」可手動重抓。');
   }
 }
 
@@ -597,7 +608,7 @@ async function loadAll(force) {
   try {
     const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 60000);
     const jobs = [loadLive()];
-    if (needBars) jobs.push(...ALL.map(loadBarsFor));
+    if (needBars) { fugleErr = ''; jobs.push(...ALL.map(loadBarsFor)); }
     await Promise.all(jobs);
     if (needBars) lastBarsLoad = Date.now();
     compute();

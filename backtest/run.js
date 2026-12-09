@@ -65,7 +65,9 @@ async function getJson(u) {
 }
 
 async function yahoo(sym, interval, range, tfMin) {
-  const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}&includePrePost=false`;
+  // range='all'：用 period1=0 抓上市以來全部（range=max 會被 Yahoo 自動降成粗的週期）
+  const span = range === 'all' ? `period1=0&period2=${Math.floor(Date.now() / 1000)}` : `range=${range}`;
+  const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&${span}&includePrePost=false`;
   const j = await getJson(u);
   const r = j && j.chart && j.chart.result && j.chart.result[0];
   if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
@@ -102,10 +104,12 @@ for (const [k, v] of Object.entries({ ...DAILY })) DAILY[k + 'W'] = { ...v, week
       const d10 = await yahoo(s.yf, '1d', '10y', 0); await sleep(800);
       const h1 = await yahoo(s.yf, '60m', '730d', 60); await sleep(800);
       // Yahoo 的週 K 只給約 6 年，不夠算 ATR(200)+200 均線（要 400 週），所以用「全部日 K」自己合成週 K
-      const dMax = await yahoo(s.yf, '1d', 'max', 0); await sleep(800);
+      const dMax = await yahoo(s.yf, '1d', 'all', 0); await sleep(800);
       const w1 = toWeekly(dMax);
       const gate = E.weeklyGate(w1);
       rec.weeklyBars = w1.length;
+      rec.weeklyReadyFrom = (() => { const W = E.series(w1); const i = W.atrS.findIndex(v => v != null); return i >= 0 ? w1[i].t : null; })();
+      rec.weeklyNow = E.series(w1).trend[w1.length - 1];
       rec.dailyBars = d10.length; rec.h1Bars = h1.length;
       rec.bh2y = null;
       rec.hourly = {};

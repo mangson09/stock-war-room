@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09T16:49:07.817Z",
+ "generated": "2026-12-09T16:51:50.053Z",
  "variants": {
   "A": {
    "label": "日線多＋1小時翻多進場，日線翻空才出場",
@@ -67331,7 +67331,7 @@
    "code": "6669",
    "name": "緯穎",
    "hold": false,
-   "weeklyBars": 475,
+   "weeklyBars": 474,
    "dailyBars": 2204,
    "h1Bars": 3620,
    "bh2y": null,

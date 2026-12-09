@@ -196,13 +196,48 @@ const ALL = [...INDICES, ...STOCKS];
 // ══════════════════════════════════════════════
 // 狀態
 // ══════════════════════════════════════════════
-const rawBars = {};    // rawBars[code][tf] = Yahoo / FinMind 抓到的 K 線
-const live = {};       // live[code] = 證交所即時報價
+const rawBars = {};    // rawBars[code][tf] = Yahoo / FinMind 抓到的 K 線（有富果時，今天這段換成富果）
+const yahooBars = {};  // yahooBars[code][tf] = Yahoo 原始 K 線（歷史）
+const fugleBars = {};  // fugleBars[code][tf] = 富果今天的即時 K 線
+const fugleAt = { m15: 0, h1: 0 };   // 上次抓富果的時間
+const live = {};       // live[code] = 即時報價（個股優先用富果，抓不到用證交所）
 const results = {};    // results[code][tf] = Target Trend 計算結果
 const errors = {};
 let lastBarsLoad = 0;
 let fugleErr = '';
 let liveOk = false;
+
+// 富果今天的 K 棒接在 Yahoo 歷史 K 線後面
+function withFugle(sym, tf, bars) {
+  const today = fugleBars[sym.code] && fugleBars[sym.code][tf.key];
+  if (!tf.min || !today || !today.length) return bars;
+  const out = mergeToday(bars, today);
+  out.fugle = true;
+  return out;
+}
+// 富果免費方案每分鐘 60 次：15 分 K 每 15 秒抓一次（7 檔 × 4 = 28 次），1 小時 K 每 60 秒（7 次）
+async function loadFugle(tf) {
+  await Promise.all(STOCKS.map(async sym => {
+    try {
+      const today = await fetchFugleToday(sym.code, tf);
+      if (!today) return;
+      (fugleBars[sym.code] = fugleBars[sym.code] || {})[tf.key] = today;
+      const y = yahooBars[sym.code] && yahooBars[sym.code][tf.key];
+      if (y) rawBars[sym.code][tf.key] = withFugle(sym, tf, y);
+    } catch (e) { fugleErr = e.message; }
+  }));
+}
+// 個股即時價：用富果 15 分 K 最後一根的收盤價（就是最新成交價），只在今天、盤中有效
+function fugleQuote(sym, now) {
+  const b = fugleBars[sym.code] && fugleBars[sym.code].m15;
+  if (!b || !b.length || twDayStart(b[b.length - 1].t) !== twDayStart(now)) return null;
+  const mis = live[sym.code];
+  return {
+    z: b[b.length - 1].c, o: b[0].o,
+    h: Math.max(...b.map(x => x.h)), l: Math.min(...b.map(x => x.l)),
+    y: mis && mis.y, t: fugleAt.m15, src: 'fugle',
+  };
+}
 
 async function loadBarsFor(sym) {
   rawBars[sym.code] = rawBars[sym.code] || {};
@@ -214,14 +249,9 @@ async function loadBarsFor(sym) {
         rawBars[sym.code][tf.key].scaled = true;
         return;
       }
-      let bars = await fetchYahoo(sym, tf);
-      if (tf.min && !sym.isIndex) {
-        try {
-          const today = await fetchFugleToday(sym.code, tf);
-          if (today && today.length) { bars = mergeToday(bars, today); bars.fugle = true; }
-        } catch (e) { fugleErr = e.message; }
-      }
-      rawBars[sym.code][tf.key] = bars;
+      const bars = await fetchYahoo(sym, tf);
+      (yahooBars[sym.code] = yahooBars[sym.code] || {})[tf.key] = bars;
+      rawBars[sym.code][tf.key] = withFugle(sym, tf, bars);
     } catch (e) {
       if (tf.key === 'd1') {
         try { rawBars[sym.code][tf.key] = await fetchFinMindDaily(sym); return; } catch (e2) { /* fallthrough */ }
@@ -464,7 +494,7 @@ function card(sym) {
   const chg = price && prev ? price - prev : 0;
   const chgCls = chg > 0 ? 'up' : chg < 0 ? 'down' : 'flat';
   const chgTxt = price && prev ? `${chg > 0 ? '+' : ''}${px(sym, chg)}（${chg > 0 ? '+' : ''}${(chg / prev * 100).toFixed(2)}%）` : '';
-  const srcTxt = (lv ? `即時 ${fmtTime(lv.t, false)}` : '延遲報價') + (sym.proxyName ? `<br>15 分／1 小時以 ${sym.proxyName} 換算` : '');
+  const srcTxt = (lv ? `即時（${lv.src === 'fugle' ? '富果' : '證交所'}）${fmtTime(lv.t, false)}` : '延遲報價') + (sym.proxyName ? `<br>15 分／1 小時以 ${sym.proxyName} 換算` : '');
   const plan = buildPlan(sym);
   const errs = (errors[sym.code] || []).length ? `<div class="err">⚠ ${errors[sym.code].join('；')}</div>` : '';
   const mktTxt = sym.isIndex ? '指數' : sym.mkt === 'otc' ? '上櫃' : '上市';
@@ -502,10 +532,10 @@ function render() {
   } else {
     st.className = 'notice';
     const fugleOn = STOCKS.some(s => rawBars[s.code] && rawBars[s.code].m15 && rawBars[s.code].m15.fugle);
-    const kSrc = fugleOn ? '個股今天的 15 分、1 小時 K：✅ 富果即時；歷史 K 線：Yahoo'
+    const kSrc = fugleOn ? '個股報價和今天的 15 分、1 小時 K：✅ 富果即時；歷史 K 線：Yahoo'
       : `Yahoo，上市股約延遲 20 分鐘${fugleErr ? '（富果抓不到：' + fugleErr + '）' : ''}`;
-    st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（${kSrc}）；即時價 ${liveOk ? '✅ 證交所即時' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
-      (isMarketOpen() ? `盤中每 10 秒更新即時價、每 30 秒重抓 K 線${fugleOn ? '' : '（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）'}。` : '目前休市，按「↻ 更新」可手動重抓。');
+    st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（${kSrc}）；指數即時價 ${liveOk ? '✅ 證交所' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
+      (isMarketOpen() ? (fugleOn ? '盤中個股報價和 15 分 K 每 15 秒更新（富果）、1 小時 K 每 60 秒、指數每 10 秒（證交所）。' : '盤中每 10 秒更新即時價（證交所）、每 30 秒重抓 K 線（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）。') : '目前休市，按「↻ 更新」可手動重抓。');
   }
 }
 
@@ -606,11 +636,22 @@ async function loadAll(force) {
   const btn = document.getElementById('refresh-btn');
   btn.disabled = true; btn.textContent = '載入中...';
   try {
-    const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 30000);
+    const now = Date.now(), open = isMarketOpen();
+    const fugleOn = getProxy() && !fugleOff;
+    // 有富果時，Yahoo 只用來補歷史，每 5 分鐘抓一次；沒有富果時每 30 秒抓一次
+    const needBars = force || !lastBarsLoad || (open && now - lastBarsLoad > (fugleOn ? 300000 : 30000));
     const jobs = [loadLive()];
     if (needBars) { fugleErr = ''; jobs.push(...ALL.map(loadBarsFor)); }
     await Promise.all(jobs);
-    if (needBars) lastBarsLoad = Date.now();
+    if (needBars) lastBarsLoad = now;
+    if (getProxy() && !fugleOff) {
+      const fj = [];
+      if (force || now - fugleAt.m15 >= 14000) { fugleAt.m15 = now; fj.push(loadFugle(TFS[0])); }
+      if (force || now - fugleAt.h1 >= 59000) { fugleAt.h1 = now; fj.push(loadFugle(TFS[1])); }
+      await Promise.all(fj);
+    }
+    // 個股即時價改用富果（抓不到時保留證交所的）
+    STOCKS.forEach(sym => { const q = fugleQuote(sym, now); if (q) live[sym.code] = q; });
     compute();
     render();
   } finally {
@@ -626,7 +667,7 @@ async function loadAll(force) {
 
 loadAll(true);
 loadAlerts();
-setInterval(() => { if (isMarketOpen()) loadAll(false); }, 10000);   // 即時價每 10 秒、K 線每 30 秒
+setInterval(() => { if (isMarketOpen()) loadAll(false); }, 5000);   // 每 5 秒檢查：證交所 10 秒內的快取、富果 15 分 K 每 15 秒、1 小時 K 每 60 秒
 </script>
 </body>
 </html>

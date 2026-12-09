@@ -1,0 +1,911 @@
+{
+ "generated": "2026-12-09T17:08:09.118Z",
+ "source": "Yahoo（約 60 天）",
+ "variants": {
+  "N1": {
+   "label": "1 小時「這一根」剛翻多",
+   "within": 1
+  },
+  "N3": {
+   "label": "1 小時翻多後 3 根以內",
+   "within": 3
+  },
+  "N5": {
+   "label": "1 小時翻多後 5 根以內",
+   "within": 5
+  },
+  "ANY": {
+   "label": "1 小時只要是多就好",
+   "within": null
+  }
+ },
+ "stocks": [
+  {
+   "code": "2472",
+   "name": "立隆電",
+   "m15Bars": 1056,
+   "h1Bars": 3620,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794445200000,
+       "entry": 178,
+       "exitT": 1794452400000,
+       "exitPx": 173.5,
+       "ret": -0.02951489352391934,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 158.5,
+       "exitT": 1796346000000,
+       "exitPx": 157.5,
+       "ret": -0.012113967879683107,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 2,
+      "winRate": 0,
+      "avgWin": null,
+      "avgLoss": -0.020814430701801223,
+      "expectancy": -0.020814430701801223,
+      "profitFactor": 0,
+      "totalCompound": -0.04127131893148139,
+      "maxDrawdown": -0.04127131893148139,
+      "worst": -0.02951489352391934,
+      "best": -0.012113967879683107,
+      "maxLosingStreak": 2,
+      "avgDays": 0.5
+     }
+    }
+   },
+   "bh": -0.3996316612463603
+  },
+  {
+   "code": "2449",
+   "name": "京元電子",
+   "m15Bars": 1062,
+   "h1Bars": 3614,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [
+      {
+       "entryT": 1794287700000,
+       "entry": 227.5,
+       "exitT": 1794453300000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 1,
+      "winRate": 0,
+      "avgWin": null,
+      "avgLoss": -0.014581529013463546,
+      "expectancy": -0.014581529013463546,
+      "profitFactor": 0,
+      "totalCompound": -0.014581529013463546,
+      "maxDrawdown": -0.014581529013463546,
+      "worst": -0.014581529013463546,
+      "best": -0.014581529013463546,
+      "maxLosingStreak": 1,
+      "avgDays": 2
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794287700000,
+       "entry": 227.5,
+       "exitT": 1794453300000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1795577400000,
+       "entry": 177,
+       "exitT": 1795743000000,
+       "exitPx": 182.5,
+       "ret": 0.02505024972183012,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1796000400000,
+       "entry": 193,
+       "exitT": 1796177700000,
+       "exitPx": 195.5,
+       "ret": 0.00703602289017935,
+       "sameDay": false,
+       "days": 2,
+       "bars": 41
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 3,
+      "winRate": 0.6666666666666666,
+      "avgWin": 0.016043136306004735,
+      "avgLoss": -0.014581529013463546,
+      "expectancy": 0.005834914532848641,
+      "profitFactor": 2.2004738036994125,
+      "totalCompound": 0.01721056075925076,
+      "maxDrawdown": -0.014581529013463546,
+      "worst": -0.014581529013463546,
+      "best": 0.02505024972183012,
+      "maxLosingStreak": 1,
+      "avgDays": 2
+     }
+    }
+   },
+   "bh": -0.3630891315628405
+  },
+  {
+   "code": "2344",
+   "name": "華邦電",
+   "m15Bars": 1062,
+   "h1Bars": 3620,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1793062800000,
+       "entry": 160,
+       "exitT": 1793243700000,
+       "exitPx": 168.5,
+       "ret": 0.04697298537084649,
+       "sameDay": false,
+       "days": 2,
+       "bars": 45
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 1,
+      "winRate": 1,
+      "avgWin": 0.04697298537084649,
+      "avgLoss": null,
+      "expectancy": 0.04697298537084649,
+      "profitFactor": null,
+      "totalCompound": 0.04697298537084649,
+      "maxDrawdown": 0,
+      "worst": 0.04697298537084649,
+      "best": 0.04697298537084649,
+      "maxLosingStreak": 0,
+      "avgDays": 2
+     }
+    }
+   },
+   "bh": -0.341256794174684
+  },
+  {
+   "code": "2351",
+   "name": "順德",
+   "m15Bars": 1056,
+   "h1Bars": 3620,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794362400000,
+       "entry": 155,
+       "exitT": 1794448800000,
+       "exitPx": 154,
+       "ret": -0.012255600285722035,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 1,
+      "winRate": 0,
+      "avgWin": null,
+      "avgLoss": -0.012255600285722035,
+      "expectancy": -0.012255600285722035,
+      "profitFactor": 0,
+      "totalCompound": -0.012255600285722035,
+      "maxDrawdown": -0.012255600285722035,
+      "worst": -0.012255600285722035,
+      "best": -0.012255600285722035,
+      "maxLosingStreak": 1,
+      "avgDays": 1
+     }
+    }
+   },
+   "bh": -0.440485773955688
+  },
+  {
+   "code": "6451",
+   "name": "訊芯-KY",
+   "m15Bars": 1058,
+   "h1Bars": 3618,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794445200000,
+       "entry": 297.5,
+       "exitT": 1794454200000,
+       "exitPx": 288,
+       "ret": -0.036137873278477395,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1794531600000,
+       "entry": 288,
+       "exitT": 1794541500000,
+       "exitPx": 281.5,
+       "ret": -0.02681521713502688,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1795579200000,
+       "entry": 190.5,
+       "exitT": 1796177700000,
+       "exitPx": 228,
+       "ret": 0.18985878194439043,
+       "sameDay": false,
+       "days": 7,
+       "bars": 83
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 240,
+       "exitT": 1796351400000,
+       "exitPx": 249.5,
+       "ret": 0.033510424728095733,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 4,
+      "winRate": 0.5,
+      "avgWin": 0.11168460333624308,
+      "avgLoss": -0.03147654520675214,
+      "expectancy": 0.04010402906474547,
+      "profitFactor": 3.548184929529218,
+      "totalCompound": 0.15350772463494988,
+      "maxDrawdown": -0.06198404549474379,
+      "worst": -0.036137873278477395,
+      "best": 0.18985878194439043,
+      "maxLosingStreak": 2,
+      "avgDays": 2
+     }
+    }
+   },
+   "bh": -0.4043154605231025
+  },
+  {
+   "code": "3363",
+   "name": "上詮",
+   "m15Bars": 1059,
+   "h1Bars": 3615,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794368700000,
+       "entry": 407,
+       "exitT": 1794451500000,
+       "exitPx": 401,
+       "ret": -0.020497572286273358,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 311,
+       "exitT": 1796349600000,
+       "exitPx": 312.5,
+       "ret": -0.0010466997711540138,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 2,
+      "winRate": 0,
+      "avgWin": null,
+      "avgLoss": -0.010772136028713686,
+      "expectancy": -0.010772136028713686,
+      "profitFactor": 0,
+      "totalCompound": -0.02152281725320615,
+      "maxDrawdown": -0.02152281725320615,
+      "worst": -0.020497572286273358,
+      "best": -0.0010466997711540138,
+      "maxLosingStreak": 2,
+      "avgDays": 1
+     }
+    }
+   },
+   "bh": -0.4841276747742218
+  },
+  {
+   "code": "4991",
+   "name": "環宇-KY",
+   "m15Bars": 1047,
+   "h1Bars": 3523,
+   "res": {
+    "N1": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N3": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "N5": {
+     "trades": [],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 0,
+      "winRate": null,
+      "avgWin": null,
+      "avgLoss": null,
+      "expectancy": null,
+      "profitFactor": null,
+      "totalCompound": 0,
+      "maxDrawdown": 0,
+      "worst": null,
+      "best": null,
+      "maxLosingStreak": 0,
+      "avgDays": null
+     }
+    },
+    "ANY": {
+     "trades": [
+      {
+       "entryT": 1794368700000,
+       "entry": 359.5,
+       "exitT": 1794456900000,
+       "exitPx": 355.5,
+       "ret": -0.0169032425039104,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1794532500000,
+       "entry": 364,
+       "exitT": 1794790800000,
+       "exitPx": 341.5,
+       "ret": -0.06729376983951729,
+       "sameDay": false,
+       "days": 3,
+       "bars": 17
+      },
+      {
+       "entryT": 1795654800000,
+       "entry": 265,
+       "exitT": 1795746600000,
+       "exitPx": 247,
+       "ret": -0.07336941085368454,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1796000400000,
+       "entry": 268.5,
+       "exitT": 1796176800000,
+       "exitPx": 291,
+       "ret": 0.07746768118001701,
+       "sameDay": false,
+       "days": 2,
+       "bars": 40
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 293.5,
+       "exitT": 1796350500000,
+       "exitPx": 294.5,
+       "ret": -0.0024544240811187334,
+       "sameDay": false,
+       "days": 1,
+       "bars": 23
+      }
+     ],
+     "open": null,
+     "from": 1792114200000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 5,
+      "winRate": 0.2,
+      "avgWin": 0.07746768118001701,
+      "avgLoss": -0.04000521181955774,
+      "expectancy": -0.01651063321964279,
+      "profitFactor": 0.48410993003507,
+      "totalCompound": -0.08676031989937572,
+      "maxDrawdown": -0.15033491154624168,
+      "worst": -0.07336941085368454,
+      "best": 0.07746768118001701,
+      "maxLosingStreak": 3,
+      "avgDays": 1.6
+     }
+    }
+   },
+   "bh": -0.4139581242143816
+  }
+ ],
+ "summary": {
+  "N1": {
+   "n": 0,
+   "winRate": null,
+   "avgWin": null,
+   "avgLoss": null,
+   "expectancy": null,
+   "profitFactor": null,
+   "totalCompound": 0,
+   "maxDrawdown": 0,
+   "worst": null,
+   "best": null,
+   "maxLosingStreak": 0,
+   "avgDays": null,
+   "sameDayShare": null,
+   "avgBars": null
+  },
+  "N3": {
+   "n": 0,
+   "winRate": null,
+   "avgWin": null,
+   "avgLoss": null,
+   "expectancy": null,
+   "profitFactor": null,
+   "totalCompound": 0,
+   "maxDrawdown": 0,
+   "worst": null,
+   "best": null,
+   "maxLosingStreak": 0,
+   "avgDays": null,
+   "sameDayShare": null,
+   "avgBars": null
+  },
+  "N5": {
+   "n": 1,
+   "winRate": 0,
+   "avgWin": null,
+   "avgLoss": -0.014581529013463546,
+   "expectancy": -0.014581529013463546,
+   "profitFactor": 0,
+   "totalCompound": -0.014581529013463546,
+   "maxDrawdown": 0,
+   "worst": -0.014581529013463546,
+   "best": -0.014581529013463546,
+   "maxLosingStreak": 1,
+   "avgDays": 2,
+   "sameDayShare": 0,
+   "avgBars": 28
+  },
+  "ANY": {
+   "n": 18,
+   "winRate": 0.3333333333333333,
+   "avgWin": 0.06331602430589318,
+   "avgLoss": -0.02608201670432922,
+   "expectancy": 0.00371733029907825,
+   "profitFactor": 1.2137869748274428,
+   "totalCompound": 0.03954337565379373,
+   "maxDrawdown": -0.02152281725320615,
+   "worst": -0.07336941085368454,
+   "best": 0.18985878194439043,
+   "maxLosingStreak": 8,
+   "avgDays": 1.5555555555555556,
+   "sameDayShare": 0.16666666666666666,
+   "avgBars": 26.333333333333332
+  }
+ }
+}

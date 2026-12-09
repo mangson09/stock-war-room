@@ -257,8 +257,17 @@ function withLive(bars, tf, lv, now) {
       else if (start > last.t) out.push({ t: start, o, h, l, c: lv.z, live: true });
     } else if (last.t === start) {
       last.c = lv.z; last.h = Math.max(last.h, lv.z); last.l = Math.min(last.l, lv.z);
-    } else if (start > last.t) {
+    } else if (start === last.t + tf.min * 60000) {
       out.push({ t: start, o: lv.z, h: lv.z, l: lv.z, c: lv.z, live: true });
+    } else if (start > last.t) {
+      // Yahoo 的 K 線延遲（上市股約 20 分鐘），中間缺了好幾根：
+      // 不能用即時價硬接一根假 K 棒（會算出 TradingView 上沒有的翻多/翻空），
+      // 改成只用「確定收完」的 K 棒計算，並標示資料截至幾點。
+      if (out.length > 1 && barEnd(last.t, tf.min) + 22 * 60000 > now) out.pop();   // 最後一根可能還沒收齊
+      const l2 = out[out.length - 1];
+      l2.forming = false;
+      out.delayedTo = barEnd(l2.t, tf.min);
+      return out;
     }
   }
   const last = out[out.length - 1];
@@ -288,7 +297,10 @@ function compute() {
         if (!k) return;
         bars = bars.map(b => ({ t: b.t, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
       }
-      results[sym.code][tf.key] = TT.targetTrend(withLive(bars, tf, live[sym.code], now), 10);
+      const used = withLive(bars, tf, live[sym.code], now);
+      const r = TT.targetTrend(used, 10);
+      if (used.delayedTo) r.delayedTo = used.delayedTo;
+      results[sym.code][tf.key] = r;
     });
   });
 }
@@ -406,7 +418,8 @@ function tfBox(sym, tf, r) {
   const st = r.trend === 1 ? '▲ 多' : '▼ 空';
   const since = r.signal ? (tf.min ? fmtTime(r.signal.t) : fmtDate(r.signal.t)) : '';
   const flip = r.trend === 1 ? `翻空 ${px(sym, r.lower)}` : `翻多 ${px(sym, r.upper)}`;
-  const tent = r.signal && r.signal.onLiveBar ? '<div class="tentative">盤中暫定</div>' : '';
+  const tent = r.delayedTo ? `<div class="tentative">延遲：算到 ${fmtTime(r.delayedTo, false)}</div>`
+    : r.signal && r.signal.onLiveBar ? '<div class="tentative">盤中暫定</div>' : '';
   return `<div class="tf ${cls}"><div class="tf-name">${tf.label}</div><div class="tf-state">${st}</div>
     <div class="tf-meta">自 ${since} @${r.signal ? px(sym, r.signal.entry) : '—'}<br>${flip}</div>${tent}</div>`;
 }
@@ -481,7 +494,7 @@ function render() {
   } else {
     st.className = 'notice';
     st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（Yahoo，上市股約延遲 20 分鐘）；即時價 ${liveOk ? '✅ 證交所即時' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
-      (isMarketOpen() ? '盤中每 30 秒更新即時價、每 5 分鐘重抓 K 線。' : '目前休市，按「↻ 更新」可手動重抓。');
+      (isMarketOpen() ? '盤中每 30 秒更新即時價、每 1 分鐘重抓 K 線（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）。' : '目前休市，按「↻ 更新」可手動重抓。');
   }
 }
 
@@ -582,7 +595,7 @@ async function loadAll(force) {
   const btn = document.getElementById('refresh-btn');
   btn.disabled = true; btn.textContent = '載入中...';
   try {
-    const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 5 * 60000);
+    const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 60000);
     const jobs = [loadLive()];
     if (needBars) jobs.push(...ALL.map(loadBarsFor));
     await Promise.all(jobs);

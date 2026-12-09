@@ -179,9 +179,12 @@ function runIntraday(m15, h1, v = {}) {
   const trades = [];
   let hk = -1, pos = null;
   let lastFlip = -1;   // 最近一次 1 小時翻多的 index
+  let hFlipNow = false, lastMFlip = -1, lastHFlipJ = -1;
   for (let j = 1; j < m15.length; j++) {
     const b = m15[j], bEnd = end(b, 15);
-    while (hk + 1 < h1.length && end(h1[hk + 1], 60) <= bEnd) { hk++; if (H.flipUp(hk)) lastFlip = hk; }
+    hFlipNow = false;
+    while (hk + 1 < h1.length && end(h1[hk + 1], 60) <= bEnd) { hk++; if (H.flipUp(hk)) { lastFlip = hk; hFlipNow = true; lastHFlipJ = j; } }
+    if (M.flipUp(j)) lastMFlip = j;
     if (M.atrS[j] == null || hk < 0) continue;
     if (pos) {
       if (M.flipDn(j)) {
@@ -192,6 +195,11 @@ function runIntraday(m15, h1, v = {}) {
           days: Math.max(0, Math.round((dayOf(b.t) - dayOf(pos.t)) / 86400000)), bars: j - pos.j });
         pos = null;
       }
+    } else if (v.sync != null) {
+      // 兩個都翻多、先後相差不超過 v.sync 根 15 分 K：在「後翻的那一根」收盤進場
+      const bothLong = M.trend[j] === 1 && H.trend[hk] === 1;
+      const ok = bothLong && ((M.flipUp(j) && lastHFlipJ >= 0 && j - lastHFlipJ <= v.sync) || (hFlipNow && lastMFlip >= 0 && j - lastMFlip <= v.sync));
+      if (ok) pos = { t: b.t, px: b.c, j };
     } else if (M.flipUp(j) && H.trend[hk] === 1 && lastFlip >= 0 && hk - lastFlip < within) {
       pos = { t: b.t, px: b.c, j };
     }

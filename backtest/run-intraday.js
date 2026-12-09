@@ -68,6 +68,9 @@ const VARIANTS = {
   N1: { label: '1 小時「這一根」剛翻多', within: 1 },
   N3: { label: '1 小時翻多後 3 根以內', within: 3 },
   N5: { label: '1 小時翻多後 5 根以內', within: 5 },
+  N10: { label: '1 小時翻多後 10 根以內（約 2 天）', within: 10 },
+  N20: { label: '1 小時翻多後 20 根以內（約 4 天）', within: 20 },
+  SYNC: { label: '1 小時和 15 分先後翻多（相差 20 根 15 分 K 以內，誰先翻都可以）', sync: 20 },
   ANY: { label: '1 小時只要是多就好', within: Infinity },
 };
 

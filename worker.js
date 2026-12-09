@@ -213,6 +213,8 @@ function targetTrend(bars) {
       targets: [5, 10, 15].map(k => entry + sig.dir * at * k),
       isLast: i === last,
     };
+    // 訊號之後的 K 棒已經碰到哪幾個目標
+    res.sig.hits = res.sig.targets.map(tg => bars.slice(i + 1).some(b => (sig.dir === 1 ? b.h >= tg : b.l <= tg)));
   }
   return res;
 }
@@ -340,6 +342,7 @@ async function runCheck(env, now, opts = {}) {
             if (st.dSig != null && r.sig.t > st.dSig) msgs.push(dailyMsg(sym, r));
             else if (st.dSig == null && r.sig.isLast && r.sig.t >= dayStart(now) - 4 * 86400000) msgs.push(dailyMsg(sym, r));
             st.dSig = r.sig.t;
+            keepTargets(st, 'd', r.sig);
           }
         } else st.dSlot = dSlot;
       }
@@ -363,6 +366,7 @@ async function runCheck(env, now, opts = {}) {
             const fresh = r.sig.isLast && barEnd60(r.sig.t) >= now - 3 * 3600000;
             if ((st.hSig != null && r.sig.t > st.hSig) || (st.hSig == null && fresh)) msgs.push(hourMsg(sym, r, st));
             st.hSig = r.sig.t;
+            keepTargets(st, 'h', r.sig);
           }
         } else st.hSlot = slot;
       }
@@ -394,6 +398,20 @@ async function runCheck(env, now, opts = {}) {
           fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，持股全部出場。\n（以收盤為準，14:00 後會再確認一次）\n${DISCLAIMER}`);
         if (st.dTrend === -1 && st.dUpper && lv.z >= st.dUpper)
           fire('dUp', `🟢【盤中站上日線翻多門檻】${head}\n日線翻多門檻 ${px(st.dUpper)}，收盤站穩才算正式轉多。\n${DISCLAIMER}`);
+        if (st.hTrend === 1 && st.hLower && lv.z <= st.hLower)
+          fire('hDn', `🟤【盤中跌破 1 小時翻空價】${head}\n1 小時翻空價 ${px(st.hLower)}，這根 1 小時 K 收在下面就正式翻空，短線單先出場或減碼。\n${DISCLAIMER}`);
+        // 到達 Target Trend 目標價（多方訊號的 T1／T2／T3，每個目標只提醒一次）
+        for (const [tf, label] of [['h', '1 小時'], ['d', '日線']]) {
+          const tg = st[tf + 'Tg'], hit = st[tf + 'Hit'];
+          if (!tg || !hit) continue;
+          let k = -1;   // 一次跳過好幾個目標時，只通知最高的那個
+          for (let j = 0; j < 3; j++) if (!hit[j] && lv.z >= tg[j]) k = j;
+          if (k < 0) continue;
+          for (let j = 0; j <= k; j++) hit[j] = true;
+          {
+            msgs.push(`🎯【到達 ${label}目標 T${k + 1}】${head}\n${label}多方訊號（${fmt(st[tf + 'Sig'], tf === 'h')} 進場 ${px(st[tf + 'Entry'])}）的目標 T${k + 1} ${px(tg[k])} 已到。\n${k < 2 ? `可先分批停利；下一個目標 T${k + 2} ${px(tg[k + 1])}。` : '三個目標都到了，剩下的部位改用移動停利。'}\n${DISCLAIMER}`);
+          }
+        }
       }
     } catch (e) { log.push('即時價：' + e.message); }
   }
@@ -403,6 +421,16 @@ async function runCheck(env, now, opts = {}) {
 
   await flush();
   return { msgs, log, state };
+}
+
+// 記住最新多方訊號的目標價和已到達的目標（換了新訊號才重設）
+function keepTargets(st, tf, sig) {
+  if (sig.dir !== 1) { delete st[tf + 'Tg']; delete st[tf + 'Hit']; return; }
+  const same = st[tf + 'TgT'] === sig.t && Array.isArray(st[tf + 'Hit']);
+  st[tf + 'Tg'] = sig.targets;
+  st[tf + 'Entry'] = sig.entry;
+  st[tf + 'TgT'] = sig.t;
+  st[tf + 'Hit'] = sig.hits.map((h, k) => h || (same && st[tf + 'Hit'][k]));
 }
 
 function hourMsg(sym, r, st) {

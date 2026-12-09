@@ -93,7 +93,8 @@ async function fetchFugleToday(code, tf) {
   const w = getProxy();
   if (!w || fugleOff || !/^\d{4,6}[A-Z]?$/.test(code)) return null;
   const r = await fetch(`${w}/fugle?symbol=${code}&tf=${tf.min}`, { cache: 'no-store' });
-  if (r.status === 501 || r.status === 404) { fugleOff = true; return null; }
+  if (r.status === 501) { fugleOff = true; return null; }   // Worker 還沒設定 FUGLE_KEY 或是舊版
+  if (r.status === 404 && w && !(await r.clone().text()).includes('{')) { fugleOff = true; return null; }   // 舊版 Worker 沒有 /fugle
   if (!r.ok) throw new Error('富果 HTTP ' + r.status);
   const j = await r.json();
   const bars = [];

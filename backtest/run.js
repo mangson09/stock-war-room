@@ -111,6 +111,16 @@ const VARIANTS = {
     out.summary.daily[k] = { all: E.stats(ok.flatMap(s => s.daily[k].trades)), hold: E.stats(ok.filter(s => s.hold).flatMap(s => s.daily[k].trades)) };
     ok.forEach(s => { s.daily[k].stats = E.stats(s.daily[k].trades); });
   }
+  // 全部股票的交易混在一起算「最大回撤」沒有意義（同時持有很多檔），改用各股最大回撤的中位數
+  const med = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+  for (const k of Object.keys(VARIANTS)) {
+    out.summary.hourly[k].all.maxDrawdown = med(ok.map(s => s.hourly[k].stats.maxDrawdown));
+    out.summary.hourly[k].hold.maxDrawdown = med(ok.filter(s => s.hold).map(s => s.hourly[k].stats.maxDrawdown));
+  }
+  for (const k of ['plain', 'halfT1']) {
+    out.summary.daily[k].all.maxDrawdown = med(ok.map(s => s.daily[k].stats.maxDrawdown));
+    out.summary.daily[k].hold.maxDrawdown = med(ok.filter(s => s.hold).map(s => s.daily[k].stats.maxDrawdown));
+  }
   const dir = path.join(__dirname, 'output');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(out, null, 1));

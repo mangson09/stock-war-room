@@ -4,7 +4,7 @@ const pct = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
 const num = v => v == null ? '—' : v === Infinity ? '∞' : v.toFixed(2);
 const d = ms => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
 const row = (name, s) => `| ${name} | ${s.n} | ${pct(s.winRate)} | ${pct(s.avgWin)} | ${pct(s.avgLoss)} | ${pct(s.expectancy)} | ${num(s.profitFactor)} | ${pct(s.maxDrawdown)} | ${pct(s.worst)} | ${s.avgDays == null ? '—' : s.avgDays.toFixed(1)} |`;
-const head = '| 項目 | 交易數 | 勝率 | 平均賺 | 平均賠 | 每筆平均 | 獲利因子 | 最大回撤 | 最慘一筆 | 平均持有天數 |\n|---|---|---|---|---|---|---|---|---|---|';
+const head = '| 項目 | 交易數 | 勝率 | 平均賺 | 平均賠 | 每筆平均 | 獲利因子 | 最大回撤(各股中位數) | 最慘一筆 | 平均持有天數 |\n|---|---|---|---|---|---|---|---|---|---|';
 module.exports = out => {
   const ok = out.stocks.filter(s => !s.error);
   let md = `# Target Trend 回測摘要（自動產生 ${out.generated}）\n\n`;

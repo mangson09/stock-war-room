@@ -505,7 +505,7 @@ function render() {
     const kSrc = fugleOn ? '個股今天的 15 分、1 小時 K：✅ 富果即時；歷史 K 線：Yahoo'
       : `Yahoo，上市股約延遲 20 分鐘${fugleErr ? '（富果抓不到：' + fugleErr + '）' : ''}`;
     st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（${kSrc}）；即時價 ${liveOk ? '✅ 證交所即時' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
-      (isMarketOpen() ? `盤中每 30 秒更新即時價、每 1 分鐘重抓 K 線${fugleOn ? '' : '（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）'}。` : '目前休市，按「↻ 更新」可手動重抓。');
+      (isMarketOpen() ? `盤中每 10 秒更新即時價、每 30 秒重抓 K 線${fugleOn ? '' : '（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）'}。` : '目前休市，按「↻ 更新」可手動重抓。');
   }
 }
 
@@ -606,7 +606,7 @@ async function loadAll(force) {
   const btn = document.getElementById('refresh-btn');
   btn.disabled = true; btn.textContent = '載入中...';
   try {
-    const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 60000);
+    const needBars = force || !lastBarsLoad || (isMarketOpen() && Date.now() - lastBarsLoad > 30000);
     const jobs = [loadLive()];
     if (needBars) { fugleErr = ''; jobs.push(...ALL.map(loadBarsFor)); }
     await Promise.all(jobs);
@@ -626,7 +626,7 @@ async function loadAll(force) {
 
 loadAll(true);
 loadAlerts();
-setInterval(() => { if (isMarketOpen()) loadAll(false); }, 30000);
+setInterval(() => { if (isMarketOpen()) loadAll(false); }, 10000);   // 即時價每 10 秒、K 線每 30 秒
 </script>
 </body>
 </html>

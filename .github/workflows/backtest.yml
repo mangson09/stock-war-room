@@ -1,0 +1,28 @@
+# 戰情室回測：在 GitHub 的免費主機上抓 Yahoo 歷史 K 線並跑回測，結果存回同一個分支的 backtest/output/
+name: 戰情室回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest/*.js', 'tt.js', '.github/workflows/backtest.yml']
+permissions:
+  contents: write
+concurrency: backtest-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 跑回測
+        run: node backtest/run.js
+      - name: 把結果存回分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add backtest/output
+          git commit -m "回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git push

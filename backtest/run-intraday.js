@@ -87,7 +87,7 @@ const VARIANTS = {
       const r0 = rec.res.ANY;
       const f = m15.find(b => b.t >= r0.from);
       rec.bh = f ? E.netReturn(f.c, [{ px: m15[m15.length - 1].c, w: 1 }]) : null;
-      console.log(code, name, '15分', m15.length, '根', Object.entries(rec.res).map(([k, r]) => `${k}:${r.trades.length}`).join(' '));
+      console.log(code, name, source, '15分', m15.length, '根', Object.entries(rec.res).map(([k, r]) => `${k}:${r.trades.length}`).join(' '));
     } catch (e) { rec.error = String(e.message || e); console.log(code, '失敗', rec.error); }
     out.stocks.push(rec);
     await sleep(800);

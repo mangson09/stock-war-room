@@ -35,6 +35,19 @@ function barStart(ms, tfMin) {
   return day + (540 + Math.floor((m - 540) / tfMin) * tfMin) * 60000;
 }
 
+// 日 K 合成週 K（週一開始，跟 TradingView 週線一樣）
+function toWeekly(d) {
+  const out = [];
+  for (const b of d) {
+    const dow = new Date(b.t + TW_OFFSET).getUTCDay();
+    const wk = b.t - ((dow + 6) % 7) * 86400e3;
+    const p = out[out.length - 1];
+    if (p && p.t === wk) { p.h = Math.max(p.h, b.h); p.l = Math.min(p.l, b.l); p.c = b.c; }
+    else out.push({ t: wk, o: b.o, h: b.h, l: b.l, c: b.c });
+  }
+  return out;
+}
+
 async function getJson(u) {
   const tries = [u, PROXY + '/?url=' + encodeURIComponent(u)];
   let last;
@@ -88,7 +101,9 @@ for (const [k, v] of Object.entries({ ...DAILY })) DAILY[k + 'W'] = { ...v, week
     try {
       const d10 = await yahoo(s.yf, '1d', '10y', 0); await sleep(800);
       const h1 = await yahoo(s.yf, '60m', '730d', 60); await sleep(800);
-      const w1 = await yahoo(s.yf, '1wk', 'max', 0); await sleep(800);
+      // Yahoo 的週 K 只給約 6 年，不夠算 ATR(200)+200 均線（要 400 週），所以用「全部日 K」自己合成週 K
+      const dMax = await yahoo(s.yf, '1d', 'max', 0); await sleep(800);
+      const w1 = toWeekly(dMax);
       const gate = E.weeklyGate(w1);
       rec.weeklyBars = w1.length;
       rec.dailyBars = d10.length; rec.h1Bars = h1.length;

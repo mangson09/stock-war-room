@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09T17:11:30.718Z",
+ "generated": "2026-12-09T17:13:06.895Z",
  "source": "富果（約 1 年）",
  "variants": {
   "N1": {
@@ -13,6 +13,18 @@
   "N5": {
    "label": "1 小時翻多後 5 根以內",
    "within": 5
+  },
+  "N10": {
+   "label": "1 小時翻多後 10 根以內（約 2 天）",
+   "within": 10
+  },
+  "N20": {
+   "label": "1 小時翻多後 20 根以內（約 4 天）",
+   "within": 20
+  },
+  "SYNC": {
+   "label": "1 小時和 15 分先後翻多（相差 20 根 15 分 K 以內，誰先翻都可以）",
+   "sync": 20
   },
   "ANY": {
    "label": "1 小時只要是多就好",
@@ -136,6 +148,599 @@
       "best": -0.01650289088718826,
       "maxLosingStreak": 4,
       "avgDays": 1.5
+     }
+    },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1768266900000,
+       "entry": 113,
+       "exitT": 1768440600000,
+       "exitPx": 119,
+       "ret": 0.0469454920543535,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1773364500000,
+       "entry": 108,
+       "exitT": 1773893700000,
+       "exitPx": 127,
+       "ret": 0.16905654812262894,
+       "sameDay": false,
+       "days": 6,
+       "bars": 84
+      },
+      {
+       "entryT": 1774582200000,
+       "entry": 129.5,
+       "exitT": 1774832400000,
+       "exitPx": 126,
+       "ret": -0.03271081951462418,
+       "sameDay": false,
+       "days": 3,
+       "bars": 8
+      },
+      {
+       "entryT": 1775005200000,
+       "entry": 131,
+       "exitT": 1775016000000,
+       "exitPx": 133,
+       "ret": 0.01085704779086738,
+       "sameDay": true,
+       "days": 0,
+       "bars": 12
+      },
+      {
+       "entryT": 1776736800000,
+       "entry": 186.5,
+       "exitT": 1776833100000,
+       "exitPx": 184.5,
+       "ret": -0.01650289088718826,
+       "sameDay": false,
+       "days": 1,
+       "bars": 29
+      },
+      {
+       "entryT": 1780636500000,
+       "entry": 363.5,
+       "exitT": 1780880400000,
+       "exitPx": 332,
+       "ret": -0.0919929471891826,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1781057700000,
+       "entry": 393,
+       "exitT": 1781064000000,
+       "exitPx": 365,
+       "ret": -0.07528114675772768,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1781485200000,
+       "entry": 400,
+       "exitT": 1781494200000,
+       "exitPx": 386,
+       "ret": -0.03919177671817664,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1782446400000,
+       "entry": 392,
+       "exitT": 1782450900000,
+       "exitPx": 376,
+       "ret": -0.044982838231030886,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1784088000000,
+       "entry": 336,
+       "exitT": 1784250000000,
+       "exitPx": 296,
+       "ret": -0.12419385708698427,
+       "sameDay": false,
+       "days": 2,
+       "bars": 24
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 10,
+      "winRate": 0.3,
+      "avgWin": 0.07561969598928327,
+      "avgLoss": -0.0606937537692735,
+      "expectancy": -0.01979971884170647,
+      "profitFactor": 0.5339666625574769,
+      "totalCompound": -0.20579327605206266,
+      "maxDrawdown": -0.3511056846644587,
+      "worst": -0.12419385708698427,
+      "best": 0.16905654812262894,
+      "maxLosingStreak": 6,
+      "avgDays": 1.7
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1763004600000,
+       "entry": 108.5,
+       "exitT": 1763089200000,
+       "exitPx": 106,
+       "ret": -0.028748549446071525,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1768266900000,
+       "entry": 113,
+       "exitT": 1768440600000,
+       "exitPx": 119,
+       "ret": 0.0469454920543535,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1773364500000,
+       "entry": 108,
+       "exitT": 1773893700000,
+       "exitPx": 127,
+       "ret": 0.16905654812262894,
+       "sameDay": false,
+       "days": 6,
+       "bars": 84
+      },
+      {
+       "entryT": 1774582200000,
+       "entry": 129.5,
+       "exitT": 1774832400000,
+       "exitPx": 126,
+       "ret": -0.03271081951462418,
+       "sameDay": false,
+       "days": 3,
+       "bars": 8
+      },
+      {
+       "entryT": 1775005200000,
+       "entry": 131,
+       "exitT": 1775016000000,
+       "exitPx": 133,
+       "ret": 0.01085704779086738,
+       "sameDay": true,
+       "days": 0,
+       "bars": 12
+      },
+      {
+       "entryT": 1775092500000,
+       "entry": 136.5,
+       "exitT": 1775101500000,
+       "exitPx": 131.5,
+       "ret": -0.04081473277868408,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1776736800000,
+       "entry": 186.5,
+       "exitT": 1776833100000,
+       "exitPx": 184.5,
+       "ret": -0.01650289088718826,
+       "sameDay": false,
+       "days": 1,
+       "bars": 29
+      },
+      {
+       "entryT": 1777858200000,
+       "entry": 186.5,
+       "exitT": 1778031900000,
+       "exitPx": 185,
+       "ret": -0.013837587068454171,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1780636500000,
+       "entry": 363.5,
+       "exitT": 1780880400000,
+       "exitPx": 332,
+       "ret": -0.0919929471891826,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1781057700000,
+       "entry": 393,
+       "exitT": 1781064000000,
+       "exitPx": 365,
+       "ret": -0.07528114675772768,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1781485200000,
+       "entry": 400,
+       "exitT": 1781494200000,
+       "exitPx": 386,
+       "ret": -0.03919177671817664,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1782446400000,
+       "entry": 392,
+       "exitT": 1782450900000,
+       "exitPx": 376,
+       "ret": -0.044982838231030886,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1784088000000,
+       "entry": 336,
+       "exitT": 1784250000000,
+       "exitPx": 296,
+       "ret": -0.12419385708698427,
+       "sameDay": false,
+       "days": 2,
+       "bars": 24
+      },
+      {
+       "entryT": 1794445200000,
+       "entry": 178,
+       "exitT": 1794452400000,
+       "exitPx": 173.5,
+       "ret": -0.02951489352391934,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 158.5,
+       "exitT": 1796346000000,
+       "exitPx": 157.5,
+       "ret": -0.012113967879683107,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 15,
+      "winRate": 0.2,
+      "avgWin": 0.07561969598928327,
+      "avgLoss": -0.04582383392347723,
+      "expectancy": -0.021535127940925127,
+      "profitFactor": 0.4125565754469779,
+      "totalCompound": -0.30046104336650103,
+      "maxDrawdown": -0.4115350041592528,
+      "worst": -0.12419385708698427,
+      "best": 0.16905654812262894,
+      "maxLosingStreak": 10,
+      "avgDays": 1.4
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1764726300000,
+       "entry": 107.5,
+       "exitT": 1764810000000,
+       "exitPx": 105.5,
+       "ret": -0.02433764443807107,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1765170900000,
+       "entry": 105.5,
+       "exitT": 1765414800000,
+       "exitPx": 109.5,
+       "ret": 0.03185153099960503,
+       "sameDay": false,
+       "days": 3,
+       "bars": 37
+      },
+      {
+       "entryT": 1766025900000,
+       "entry": 104.5,
+       "exitT": 1766970900000,
+       "exitPx": 105,
+       "ret": -0.001084937218052695,
+       "sameDay": false,
+       "days": 11,
+       "bars": 102
+      },
+      {
+       "entryT": 1767318300000,
+       "entry": 112,
+       "exitT": 1767574800000,
+       "exitPx": 114.5,
+       "ret": 0.016349358414259774,
+       "sameDay": false,
+       "days": 3,
+       "bars": 15
+      },
+      {
+       "entryT": 1767930300000,
+       "entry": 111,
+       "exitT": 1768192200000,
+       "exitPx": 111,
+       "ret": -0.005841675612252573,
+       "sameDay": false,
+       "days": 3,
+       "bars": 21
+      },
+      {
+       "entryT": 1770608700000,
+       "entry": 108.5,
+       "exitT": 1771981200000,
+       "exitPx": 118,
+       "ret": 0.08120444495625989,
+       "sameDay": false,
+       "days": 16,
+       "bars": 79
+      },
+      {
+       "entryT": 1773193500000,
+       "entry": 108,
+       "exitT": 1773277200000,
+       "exitPx": 105.5,
+       "ret": -0.02885459978789484,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1774845900000,
+       "entry": 132,
+       "exitT": 1774927800000,
+       "exitPx": 128,
+       "ret": -0.035967685442184205,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      },
+      {
+       "entryT": 1775612700000,
+       "entry": 140.5,
+       "exitT": 1776301200000,
+       "exitPx": 173.5,
+       "ret": 0.22766170306956712,
+       "sameDay": false,
+       "days": 8,
+       "bars": 105
+      },
+      {
+       "entryT": 1776393900000,
+       "entry": 188.5,
+       "exitT": 1776399300000,
+       "exitPx": 183.5,
+       "ret": -0.030753788583364083,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1777351500000,
+       "entry": 175,
+       "exitT": 1777523400000,
+       "exitPx": 175,
+       "ret": -0.005841675612252573,
+       "sameDay": false,
+       "days": 2,
+       "bars": 35
+      },
+      {
+       "entryT": 1778636700000,
+       "entry": 232.5,
+       "exitT": 1778729400000,
+       "exitPx": 230,
+       "ret": -0.01653155006803475,
+       "sameDay": false,
+       "days": 1,
+       "bars": 25
+      },
+      {
+       "entryT": 1779072300000,
+       "entry": 230.5,
+       "exitT": 1779426900000,
+       "exitPx": 260,
+       "ret": 0.12139333770418359,
+       "sameDay": false,
+       "days": 4,
+       "bars": 82
+      },
+      {
+       "entryT": 1780627500000,
+       "entry": 365,
+       "exitT": 1780632000000,
+       "exitPx": 339,
+       "ret": -0.07526726469575384,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1780636500000,
+       "entry": 363.5,
+       "exitT": 1780880400000,
+       "exitPx": 332,
+       "ret": -0.0919929471891826,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1780969500000,
+       "entry": 366,
+       "exitT": 1781056800000,
+       "exitPx": 375,
+       "ret": 0.018604840561216696,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1781057700000,
+       "entry": 393,
+       "exitT": 1781064000000,
+       "exitPx": 365,
+       "ret": -0.07528114675772768,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1781228700000,
+       "entry": 369.5,
+       "exitT": 1781239500000,
+       "exitPx": 363,
+       "ret": -0.02185873628050261,
+       "sameDay": true,
+       "days": 0,
+       "bars": 12
+      },
+      {
+       "entryT": 1781485200000,
+       "entry": 400,
+       "exitT": 1781494200000,
+       "exitPx": 386,
+       "ret": -0.03919177671817664,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1781673300000,
+       "entry": 365.5,
+       "exitT": 1782090000000,
+       "exitPx": 394,
+       "ret": 0.07167819373125162,
+       "sameDay": false,
+       "days": 5,
+       "bars": 19
+      },
+      {
+       "entryT": 1782351900000,
+       "entry": 397,
+       "exitT": 1782441000000,
+       "exitPx": 382,
+       "ret": -0.04340433270498867,
+       "sameDay": false,
+       "days": 1,
+       "bars": 21
+      },
+      {
+       "entryT": 1782697500000,
+       "entry": 409.5,
+       "exitT": 1782875700000,
+       "exitPx": 447,
+       "ret": 0.08519846398369513,
+       "sameDay": false,
+       "days": 2,
+       "bars": 42
+      },
+      {
+       "entryT": 1783568700000,
+       "entry": 379,
+       "exitT": 1783905300000,
+       "exitPx": 358,
+       "ret": -0.06092696535405395,
+       "sameDay": false,
+       "days": 4,
+       "bars": 8
+      },
+      {
+       "entryT": 1784684700000,
+       "entry": 282,
+       "exitT": 1784768400000,
+       "exitPx": 275.5,
+       "ret": -0.02875667245097735,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1788489900000,
+       "entry": 226,
+       "exitT": 1788829200000,
+       "exitPx": 220,
+       "ret": -0.0322352594455555,
+       "sameDay": false,
+       "days": 4,
+       "bars": 29
+      },
+      {
+       "entryT": 1791942300000,
+       "entry": 252,
+       "exitT": 1792026000000,
+       "exitPx": 233.5,
+       "ret": -0.07882552085500394,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1794188700000,
+       "entry": 165.5,
+       "exitT": 1794281400000,
+       "exitPx": 170.5,
+       "ret": 0.024193319082241427,
+       "sameDay": false,
+       "days": 1,
+       "bars": 25
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 137.5,
+       "exitT": 1795570200000,
+       "exitPx": 130.5,
+       "ret": -0.05645337212653789,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 28,
+      "winRate": 0.32142857142857145,
+      "avgWin": 0.07534835472247559,
+      "avgLoss": -0.039653029017924606,
+      "expectancy": -0.0026882985299388285,
+      "profitFactor": 0.9000907825992026,
+      "totalCompound": -0.12811355353872544,
+      "maxDrawdown": -0.35025105478278573,
+      "worst": -0.0919929471891826,
+      "best": 0.22766170306956712,
+      "maxLosingStreak": 4,
+      "avgDays": 2.7857142857142856
      }
     },
     "ANY": {
@@ -569,6 +1174,609 @@
       "avgDays": 3.6
      }
     },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1763010900000,
+       "entry": 215.5,
+       "exitT": 1763082000000,
+       "exitPx": 210,
+       "ret": -0.031214625886649805,
+       "sameDay": false,
+       "days": 1,
+       "bars": 1
+      },
+      {
+       "entryT": 1763341200000,
+       "entry": 214,
+       "exitT": 1763355600000,
+       "exitPx": 213.5,
+       "ret": -0.0066701095798299415,
+       "sameDay": true,
+       "days": 0,
+       "bars": 16
+      },
+      {
+       "entryT": 1770685200000,
+       "entry": 299,
+       "exitT": 1771816500000,
+       "exitPx": 319.5,
+       "ret": 0.0623196810765394,
+       "sameDay": false,
+       "days": 13,
+       "bars": 45
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 300.5,
+       "exitT": 1773282600000,
+       "exitPx": 297.5,
+       "ret": -0.015766717120283436,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1776919500000,
+       "entry": 282.5,
+       "exitT": 1776996900000,
+       "exitPx": 275,
+       "ret": -0.03223525944555561,
+       "sameDay": false,
+       "days": 1,
+       "bars": 8
+      },
+      {
+       "entryT": 1791779400000,
+       "entry": 300.5,
+       "exitT": 1791853200000,
+       "exitPx": 292.5,
+       "ret": -0.032308452967001244,
+       "sameDay": false,
+       "days": 1,
+       "bars": 4
+      },
+      {
+       "entryT": 1791857700000,
+       "entry": 302,
+       "exitT": 1791939600000,
+       "exitPx": 297,
+       "ret": -0.022301250519334403,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      },
+      {
+       "entryT": 1794287700000,
+       "entry": 227.5,
+       "exitT": 1794453300000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1795577400000,
+       "entry": 177,
+       "exitT": 1795743000000,
+       "exitPx": 182.5,
+       "ret": 0.02505024972183012,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 9,
+      "winRate": 0.2222222222222222,
+      "avgWin": 0.04368496539918476,
+      "avgLoss": -0.022153992076016853,
+      "expectancy": -0.0075231126370831625,
+      "profitFactor": 0.5633936602781994,
+      "totalCompound": -0.0694236549168934,
+      "maxDrawdown": -0.11196404943498495,
+      "worst": -0.032308452967001244,
+      "best": 0.0623196810765394,
+      "maxLosingStreak": 5,
+      "avgDays": 2.4444444444444446
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1763010900000,
+       "entry": 215.5,
+       "exitT": 1763082000000,
+       "exitPx": 210,
+       "ret": -0.031214625886649805,
+       "sameDay": false,
+       "days": 1,
+       "bars": 1
+      },
+      {
+       "entryT": 1763341200000,
+       "entry": 214,
+       "exitT": 1763355600000,
+       "exitPx": 213.5,
+       "ret": -0.0066701095798299415,
+       "sameDay": true,
+       "days": 0,
+       "bars": 16
+      },
+      {
+       "entryT": 1764034200000,
+       "entry": 210,
+       "exitT": 1764550800000,
+       "exitPx": 221,
+       "ret": 0.046233284236629535,
+       "sameDay": false,
+       "days": 6,
+       "bars": 70
+      },
+      {
+       "entryT": 1766970000000,
+       "entry": 228,
+       "exitT": 1767068100000,
+       "exitPx": 244.5,
+       "ret": 0.06610399260001842,
+       "sameDay": false,
+       "days": 1,
+       "bars": 31
+      },
+      {
+       "entryT": 1770685200000,
+       "entry": 299,
+       "exitT": 1771816500000,
+       "exitPx": 319.5,
+       "ret": 0.0623196810765394,
+       "sameDay": false,
+       "days": 13,
+       "bars": 45
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 300.5,
+       "exitT": 1773282600000,
+       "exitPx": 297.5,
+       "ret": -0.015766717120283436,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1776042000000,
+       "entry": 281,
+       "exitT": 1776215700000,
+       "exitPx": 296,
+       "ret": 0.047227274088161186,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1776919500000,
+       "entry": 282.5,
+       "exitT": 1776996900000,
+       "exitPx": 275,
+       "ret": -0.03223525944555561,
+       "sameDay": false,
+       "days": 1,
+       "bars": 8
+      },
+      {
+       "entryT": 1782960300000,
+       "entry": 334,
+       "exitT": 1783040400000,
+       "exitPx": 328.5,
+       "ret": -0.022212546223428165,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      },
+      {
+       "entryT": 1783299600000,
+       "entry": 351.5,
+       "exitT": 1783314900000,
+       "exitPx": 351,
+       "ret": -0.00576010621564127,
+       "sameDay": true,
+       "days": 0,
+       "bars": 17
+      },
+      {
+       "entryT": 1785807900000,
+       "entry": 238.5,
+       "exitT": 1785906900000,
+       "exitPx": 247,
+       "ret": 0.029589543495906145,
+       "sameDay": false,
+       "days": 1,
+       "bars": 32
+      },
+      {
+       "entryT": 1788153300000,
+       "entry": 257,
+       "exitT": 1788312600000,
+       "exitPx": 273.5,
+       "ret": 0.05798560980563794,
+       "sameDay": false,
+       "days": 2,
+       "bars": 21
+      },
+      {
+       "entryT": 1791779400000,
+       "entry": 300.5,
+       "exitT": 1791853200000,
+       "exitPx": 292.5,
+       "ret": -0.032308452967001244,
+       "sameDay": false,
+       "days": 1,
+       "bars": 4
+      },
+      {
+       "entryT": 1791857700000,
+       "entry": 302,
+       "exitT": 1791939600000,
+       "exitPx": 297,
+       "ret": -0.022301250519334403,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      },
+      {
+       "entryT": 1794287700000,
+       "entry": 227.5,
+       "exitT": 1794453300000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1795577400000,
+       "entry": 177,
+       "exitT": 1795743000000,
+       "exitPx": 182.5,
+       "ret": 0.02505024972183012,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1796000400000,
+       "entry": 193,
+       "exitT": 1796177700000,
+       "exitPx": 195.5,
+       "ret": 0.00703602289017935,
+       "sameDay": false,
+       "days": 2,
+       "bars": 41
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 17,
+      "winRate": 0.47058823529411764,
+      "avgWin": 0.04269320723936276,
+      "avgLoss": -0.020338955219020825,
+      "expectancy": 0.00932323887904204,
+      "profitFactor": 1.8658538325808474,
+      "totalCompound": 0.15916588452207314,
+      "maxDrawdown": -0.06768492688778338,
+      "worst": -0.032308452967001244,
+      "best": 0.06610399260001842,
+      "maxLosingStreak": 3,
+      "avgDays": 2.176470588235294
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1763010900000,
+       "entry": 215.5,
+       "exitT": 1763082000000,
+       "exitPx": 210,
+       "ret": -0.031214625886649805,
+       "sameDay": false,
+       "days": 1,
+       "bars": 1
+      },
+      {
+       "entryT": 1763603100000,
+       "entry": 208.5,
+       "exitT": 1763686800000,
+       "exitPx": 198.5,
+       "ret": -0.05352313001933873,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1765161900000,
+       "entry": 225.5,
+       "exitT": 1765417500000,
+       "exitPx": 226,
+       "ret": -0.0036373334295746185,
+       "sameDay": false,
+       "days": 3,
+       "bars": 50
+      },
+      {
+       "entryT": 1765516500000,
+       "entry": 230,
+       "exitT": 1765760400000,
+       "exitPx": 221.5,
+       "ret": -0.04258230933962592,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1768182300000,
+       "entry": 267.5,
+       "exitT": 1768438800000,
+       "exitPx": 266.5,
+       "ret": -0.009558155329589924,
+       "sameDay": false,
+       "days": 3,
+       "bars": 51
+      },
+      {
+       "entryT": 1770601500000,
+       "entry": 297.5,
+       "exitT": 1770614100000,
+       "exitPx": 291.5,
+       "ret": -0.024424271044014456,
+       "sameDay": true,
+       "days": 0,
+       "bars": 14
+      },
+      {
+       "entryT": 1770685200000,
+       "entry": 299,
+       "exitT": 1771816500000,
+       "exitPx": 319.5,
+       "ret": 0.0623196810765394,
+       "sameDay": false,
+       "days": 13,
+       "bars": 45
+      },
+      {
+       "entryT": 1773107100000,
+       "entry": 298.5,
+       "exitT": 1773112500000,
+       "exitPx": 291.5,
+       "ret": -0.027692531442526924,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 300.5,
+       "exitT": 1773282600000,
+       "exitPx": 297.5,
+       "ret": -0.015766717120283436,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1773798300000,
+       "entry": 310,
+       "exitT": 1773893700000,
+       "exitPx": 317.5,
+       "ret": 0.01821054191325744,
+       "sameDay": false,
+       "days": 1,
+       "bars": 28
+      },
+      {
+       "entryT": 1775007900000,
+       "entry": 279.5,
+       "exitT": 1775092500000,
+       "exitPx": 274.5,
+       "ret": -0.023626261021693518,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1776822300000,
+       "entry": 285,
+       "exitT": 1776909600000,
+       "exitPx": 279,
+       "ret": -0.026771324546731368,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1777513500000,
+       "entry": 305.5,
+       "exitT": 1778030100000,
+       "exitPx": 348,
+       "ret": 0.13246185560371893,
+       "sameDay": false,
+       "days": 6,
+       "bars": 52
+      },
+      {
+       "entryT": 1780454700000,
+       "entry": 322.5,
+       "exitT": 1780550100000,
+       "exitPx": 322,
+       "ret": -0.007383006347737364,
+       "sameDay": false,
+       "days": 1,
+       "bars": 28
+      },
+      {
+       "entryT": 1781228700000,
+       "entry": 283.5,
+       "exitT": 1782178200000,
+       "exitPx": 334.5,
+       "ret": 0.17300162083845327,
+       "sameDay": false,
+       "days": 11,
+       "bars": 107
+      },
+      {
+       "entryT": 1782783900000,
+       "entry": 338,
+       "exitT": 1782869400000,
+       "exitPx": 330.5,
+       "ret": -0.027901401745116794,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1784169900000,
+       "entry": 316.5,
+       "exitT": 1784250000000,
+       "exitPx": 293.5,
+       "ret": -0.07808698828497984,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      },
+      {
+       "entryT": 1785462300000,
+       "entry": 223.5,
+       "exitT": 1785805200000,
+       "exitPx": 227,
+       "ret": 0.009726799266302821,
+       "sameDay": false,
+       "days": 4,
+       "bars": 33
+      },
+      {
+       "entryT": 1787712300000,
+       "entry": 245.5,
+       "exitT": 1788138000000,
+       "exitPx": 255,
+       "ret": 0.03262880944552182,
+       "sameDay": false,
+       "days": 5,
+       "bars": 47
+      },
+      {
+       "entryT": 1788745500000,
+       "entry": 274.5,
+       "exitT": 1789088400000,
+       "exitPx": 263,
+       "ret": -0.0474912957596445,
+       "sameDay": false,
+       "days": 4,
+       "bars": 69
+      },
+      {
+       "entryT": 1789609500000,
+       "entry": 269.5,
+       "exitT": 1790052300000,
+       "exitPx": 318,
+       "ret": 0.17306993378591362,
+       "sameDay": false,
+       "days": 5,
+       "bars": 66
+      },
+      {
+       "entryT": 1791434700000,
+       "entry": 306.5,
+       "exitT": 1791771300000,
+       "exitPx": 295,
+       "ret": -0.04314288517329368,
+       "sameDay": false,
+       "days": 4,
+       "bars": 8
+      },
+      {
+       "entryT": 1791779400000,
+       "entry": 300.5,
+       "exitT": 1791853200000,
+       "exitPx": 292.5,
+       "ret": -0.032308452967001244,
+       "sameDay": false,
+       "days": 1,
+       "bars": 4
+      },
+      {
+       "entryT": 1792547100000,
+       "entry": 271,
+       "exitT": 1792634400000,
+       "exitPx": 269.5,
+       "ret": -0.011344396964952264,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1794287700000,
+       "entry": 227.5,
+       "exitT": 1794453300000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1794977100000,
+       "entry": 194,
+       "exitT": 1795050000000,
+       "exitPx": 183,
+       "ret": -0.062211477510526914,
+       "sameDay": false,
+       "days": 1,
+       "bars": 3
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 172.5,
+       "exitT": 1795571100000,
+       "exitPx": 167.5,
+       "ret": -0.03465785892783935,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1796262300000,
+       "entry": 207.5,
+       "exitT": 1796350500000,
+       "exitPx": 207,
+       "ret": -0.00823723783969299,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 28,
+      "winRate": 0.25,
+      "avgWin": 0.08591703456138676,
+      "avgLoss": -0.02981634236734653,
+      "expectancy": -0.0008829981351632099,
+      "profitFactor": 0.9605139076960144,
+      "totalCompound": -0.0730404212252288,
+      "maxDrawdown": -0.19007697665600354,
+      "worst": -0.07808698828497984,
+      "best": 0.17306993378591362,
+      "maxLosingStreak": 7,
+      "avgDays": 2.75
+     }
+    },
     "ANY": {
      "trades": [
       {
@@ -918,6 +2126,659 @@
       "best": 0.05459348088548288,
       "maxLosingStreak": 1,
       "avgDays": 1.5
+     }
+    },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1764562500000,
+       "entry": 58.8,
+       "exitT": 1764638100000,
+       "exitPx": 56.6,
+       "ret": -0.043038075504311046,
+       "sameDay": false,
+       "days": 1,
+       "bars": 6
+      },
+      {
+       "entryT": 1770771600000,
+       "entry": 106,
+       "exitT": 1771894800000,
+       "exitPx": 114,
+       "ret": 0.06918914132267173,
+       "sameDay": false,
+       "days": 13,
+       "bars": 36
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 111.5,
+       "exitT": 1773282600000,
+       "exitPx": 111,
+       "ret": -0.010299784690224523,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1775782800000,
+       "entry": 97,
+       "exitT": 1776142800000,
+       "exitPx": 93.8,
+       "ret": -0.03863865126215771,
+       "sameDay": false,
+       "days": 4,
+       "bars": 52
+      },
+      {
+       "entryT": 1776906000000,
+       "entry": 92.6,
+       "exitT": 1776909600000,
+       "exitPx": 86.5,
+       "ret": -0.06993239277657848,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1779676200000,
+       "entry": 127,
+       "exitT": 1779938100000,
+       "exitPx": 148.5,
+       "ret": 0.16246071788646055,
+       "sameDay": false,
+       "days": 3,
+       "bars": 57
+      },
+      {
+       "entryT": 1780362000000,
+       "entry": 184.5,
+       "exitT": 1780450200000,
+       "exitPx": 181,
+       "ret": -0.02470104761960823,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1784005200000,
+       "entry": 164.5,
+       "exitT": 1784163600000,
+       "exitPx": 174.5,
+       "ret": 0.05459348088548288,
+       "sameDay": false,
+       "days": 2,
+       "bars": 20
+      },
+      {
+       "entryT": 1786496400000,
+       "entry": 185,
+       "exitT": 1786504500000,
+       "exitPx": 178,
+       "ret": -0.0420172875274355,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1789693200000,
+       "entry": 176.5,
+       "exitT": 1790049600000,
+       "exitPx": 171.5,
+       "ret": -0.03400480094901592,
+       "sameDay": false,
+       "days": 4,
+       "bars": 48
+      },
+      {
+       "entryT": 1793062800000,
+       "entry": 160,
+       "exitT": 1793322000000,
+       "exitPx": 159.5,
+       "ret": -0.008948420375964439,
+       "sameDay": false,
+       "days": 3,
+       "bars": 54
+      }
+     ],
+     "open": null,
+     "from": 1763343000000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 11,
+      "winRate": 0.2727272727272727,
+      "avgWin": 0.09541444669820505,
+      "avgLoss": -0.03394755758816198,
+      "expectancy": 0.001332989035392665,
+      "profitFactor": 1.0539909217004777,
+      "totalCompound": -0.007149033093377666,
+      "maxDrawdown": -0.11507830799492447,
+      "worst": -0.06993239277657848,
+      "best": 0.16246071788646055,
+      "maxLosingStreak": 3,
+      "avgDays": 2.909090909090909
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1764562500000,
+       "entry": 58.8,
+       "exitT": 1764638100000,
+       "exitPx": 56.6,
+       "ret": -0.043038075504311046,
+       "sameDay": false,
+       "days": 1,
+       "bars": 6
+      },
+      {
+       "entryT": 1764724500000,
+       "entry": 58.3,
+       "exitT": 1764730800000,
+       "exitPx": 56.3,
+       "ret": -0.03850011161196487,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1769658300000,
+       "entry": 132.5,
+       "exitT": 1769750100000,
+       "exitPx": 128.5,
+       "ret": -0.03585400238622238,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1770771600000,
+       "entry": 106,
+       "exitT": 1771894800000,
+       "exitPx": 114,
+       "ret": 0.06918914132267173,
+       "sameDay": false,
+       "days": 13,
+       "bars": 36
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 111.5,
+       "exitT": 1773282600000,
+       "exitPx": 111,
+       "ret": -0.010299784690224523,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1773364500000,
+       "entry": 113.5,
+       "exitT": 1773882900000,
+       "exitPx": 122,
+       "ret": 0.06861070991458318,
+       "sameDay": false,
+       "days": 6,
+       "bars": 72
+      },
+      {
+       "entryT": 1775782800000,
+       "entry": 97,
+       "exitT": 1776142800000,
+       "exitPx": 93.8,
+       "ret": -0.03863865126215771,
+       "sameDay": false,
+       "days": 4,
+       "bars": 52
+      },
+      {
+       "entryT": 1776906000000,
+       "entry": 92.6,
+       "exitT": 1776909600000,
+       "exitPx": 86.5,
+       "ret": -0.06993239277657848,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1778649300000,
+       "entry": 122,
+       "exitT": 1778807700000,
+       "exitPx": 130,
+       "ret": 0.05934903418366533,
+       "sameDay": false,
+       "days": 2,
+       "bars": 20
+      },
+      {
+       "entryT": 1779676200000,
+       "entry": 127,
+       "exitT": 1779938100000,
+       "exitPx": 148.5,
+       "ret": 0.16246071788646055,
+       "sameDay": false,
+       "days": 3,
+       "bars": 57
+      },
+      {
+       "entryT": 1780362000000,
+       "entry": 184.5,
+       "exitT": 1780450200000,
+       "exitPx": 181,
+       "ret": -0.02470104761960823,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1781673300000,
+       "entry": 199,
+       "exitT": 1782104400000,
+       "exitPx": 220.5,
+       "ret": 0.10156738958541855,
+       "sameDay": false,
+       "days": 5,
+       "bars": 35
+      },
+      {
+       "entryT": 1784005200000,
+       "entry": 164.5,
+       "exitT": 1784163600000,
+       "exitPx": 174.5,
+       "ret": 0.05459348088548288,
+       "sameDay": false,
+       "days": 2,
+       "bars": 20
+      },
+      {
+       "entryT": 1786496400000,
+       "entry": 185,
+       "exitT": 1786504500000,
+       "exitPx": 178,
+       "ret": -0.0420172875274355,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1786583700000,
+       "entry": 181,
+       "exitT": 1786679100000,
+       "exitPx": 180.5,
+       "ret": -0.008587969326030787,
+       "sameDay": false,
+       "days": 1,
+       "bars": 28
+      },
+      {
+       "entryT": 1788150600000,
+       "entry": 184.5,
+       "exitT": 1788224400000,
+       "exitPx": 179,
+       "ret": -0.03547783162381146,
+       "sameDay": false,
+       "days": 1,
+       "bars": 4
+      },
+      {
+       "entryT": 1789693200000,
+       "entry": 176.5,
+       "exitT": 1790049600000,
+       "exitPx": 171.5,
+       "ret": -0.03400480094901592,
+       "sameDay": false,
+       "days": 4,
+       "bars": 48
+      },
+      {
+       "entryT": 1793062800000,
+       "entry": 160,
+       "exitT": 1793322000000,
+       "exitPx": 159.5,
+       "ret": -0.008948420375964439,
+       "sameDay": false,
+       "days": 3,
+       "bars": 54
+      }
+     ],
+     "open": null,
+     "from": 1763343000000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 18,
+      "winRate": 0.3333333333333333,
+      "avgWin": 0.0859617456297137,
+      "avgLoss": -0.03250003130444378,
+      "expectancy": 0.006987227673608715,
+      "profitFactor": 1.3224871204656352,
+      "totalCompound": 0.09751931171917994,
+      "maxDrawdown": -0.12300867670865023,
+      "worst": -0.06993239277657848,
+      "best": 0.16246071788646055,
+      "maxLosingStreak": 5,
+      "avgDays": 2.6666666666666665
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1763961300000,
+       "entry": 54.6,
+       "exitT": 1764120600000,
+       "exitPx": 55,
+       "ret": 0.0014415355554233678,
+       "sameDay": false,
+       "days": 2,
+       "bars": 21
+      },
+      {
+       "entryT": 1764218700000,
+       "entry": 56.4,
+       "exitT": 1764550800000,
+       "exitPx": 56.7,
+       "ret": -0.000553599418700701,
+       "sameDay": false,
+       "days": 4,
+       "bars": 21
+      },
+      {
+       "entryT": 1765503900000,
+       "entry": 72.8,
+       "exitT": 1765760400000,
+       "exitPx": 71.1,
+       "ret": -0.02905691120921916,
+       "sameDay": false,
+       "days": 3,
+       "bars": 15
+      },
+      {
+       "entryT": 1765939500000,
+       "entry": 73.6,
+       "exitT": 1766028600000,
+       "exitPx": 74.5,
+       "ret": 0.006315151724010759,
+       "sameDay": false,
+       "days": 1,
+       "bars": 21
+      },
+      {
+       "entryT": 1768527900000,
+       "entry": 103.5,
+       "exitT": 1768870800000,
+       "exitPx": 111.5,
+       "ret": 0.07100147989597927,
+       "sameDay": false,
+       "days": 4,
+       "bars": 33
+      },
+      {
+       "entryT": 1769053500000,
+       "entry": 111.5,
+       "exitT": 1769054400000,
+       "exitPx": 109,
+       "ret": -0.02666793988969307,
+       "sameDay": true,
+       "days": 0,
+       "bars": 1
+      },
+      {
+       "entryT": 1769391900000,
+       "entry": 111.5,
+       "exitT": 1769650200000,
+       "exitPx": 125,
+       "ret": 0.11452726949299019,
+       "sameDay": false,
+       "days": 3,
+       "bars": 53
+      },
+      {
+       "entryT": 1770601500000,
+       "entry": 105,
+       "exitT": 1770687000000,
+       "exitPx": 104.5,
+       "ret": -0.010575762871241845,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1772675100000,
+       "entry": 111.5,
+       "exitT": 1772766000000,
+       "exitPx": 107.5,
+       "ret": -0.041506548236028395,
+       "sameDay": false,
+       "days": 1,
+       "bars": 23
+      },
+      {
+       "entryT": 1773107100000,
+       "entry": 107,
+       "exitT": 1773113400000,
+       "exitPx": 102.5,
+       "ret": -0.04621720123590234,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 111.5,
+       "exitT": 1773282600000,
+       "exitPx": 111,
+       "ret": -0.010299784690224523,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1775623500000,
+       "entry": 95.3,
+       "exitT": 1775710800000,
+       "exitPx": 90.3,
+       "ret": -0.05800108402713966,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1776743100000,
+       "entry": 92.1,
+       "exitT": 1776819600000,
+       "exitPx": 89.3,
+       "ret": -0.03606581576736312,
+       "sameDay": false,
+       "days": 1,
+       "bars": 7
+      },
+      {
+       "entryT": 1777254300000,
+       "entry": 91.6,
+       "exitT": 1777427100000,
+       "exitPx": 93.7,
+       "ret": 0.016950163702313725,
+       "sameDay": false,
+       "days": 2,
+       "bars": 36
+      },
+      {
+       "entryT": 1777866300000,
+       "entry": 96.9,
+       "exitT": 1778203800000,
+       "exitPx": 108.5,
+       "ret": 0.11317005362301957,
+       "sameDay": false,
+       "days": 4,
+       "bars": 63
+      },
+      {
+       "entryT": 1778463900000,
+       "entry": 117,
+       "exitT": 1778634000000,
+       "exitPx": 117,
+       "ret": -0.005841675612252573,
+       "sameDay": false,
+       "days": 2,
+       "bars": 33
+      },
+      {
+       "entryT": 1780019100000,
+       "entry": 157,
+       "exitT": 1780284600000,
+       "exitPx": 167,
+       "ret": 0.0574805106544829,
+       "sameDay": false,
+       "days": 3,
+       "bars": 25
+      },
+      {
+       "entryT": 1781228700000,
+       "entry": 171.5,
+       "exitT": 1781658000000,
+       "exitPx": 192.5,
+       "ret": 0.11589199676175754,
+       "sameDay": false,
+       "days": 5,
+       "bars": 51
+      },
+      {
+       "entryT": 1782355500000,
+       "entry": 218,
+       "exitT": 1782441900000,
+       "exitPx": 213,
+       "ret": -0.028643472043164198,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1783302300000,
+       "entry": 192.5,
+       "exitT": 1783314900000,
+       "exitPx": 183,
+       "ret": -0.05348008957365624,
+       "sameDay": true,
+       "days": 0,
+       "bars": 14
+      },
+      {
+       "entryT": 1783561500000,
+       "entry": 179,
+       "exitT": 1783906200000,
+       "exitPx": 173.5,
+       "ret": -0.03638843976941808,
+       "sameDay": false,
+       "days": 4,
+       "bars": 17
+      },
+      {
+       "entryT": 1784684700000,
+       "entry": 171,
+       "exitT": 1784771100000,
+       "exitPx": 166,
+       "ret": -0.03491063246569548,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1786326300000,
+       "entry": 179.5,
+       "exitT": 1786411800000,
+       "exitPx": 174,
+       "ret": -0.0363033512898715,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1787712300000,
+       "entry": 181.5,
+       "exitT": 1787881500000,
+       "exitPx": 181.5,
+       "ret": -0.005841675612252462,
+       "sameDay": false,
+       "days": 2,
+       "bars": 32
+      },
+      {
+       "entryT": 1788745500000,
+       "entry": 181.5,
+       "exitT": 1788916500000,
+       "exitPx": 185,
+       "ret": 0.013329421552249476,
+       "sameDay": false,
+       "days": 2,
+       "bars": 34
+      },
+      {
+       "entryT": 1789530300000,
+       "entry": 167.5,
+       "exitT": 1789622100000,
+       "exitPx": 170,
+       "ret": 0.008996508333833253,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1792547100000,
+       "entry": 160.5,
+       "exitT": 1792646100000,
+       "exitPx": 154.5,
+       "ret": -0.043006472785626304,
+       "sameDay": false,
+       "days": 1,
+       "bars": 32
+      },
+      {
+       "entryT": 1794188700000,
+       "entry": 132.5,
+       "exitT": 1794278700000,
+       "exitPx": 135,
+       "ret": 0.012916028621478448,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 105,
+       "exitT": 1795568400000,
+       "exitPx": 98.2,
+       "ret": -0.07022526233450666,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1795668300000,
+       "entry": 103.5,
+       "exitT": 1796102100000,
+       "exitPx": 122,
+       "ret": 0.17185812150053326,
+       "sameDay": false,
+       "days": 5,
+       "bars": 56
+      }
+     ],
+     "open": null,
+     "from": 1763343000000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 30,
+      "winRate": 0.4,
+      "avgWin": 0.05865652011817265,
+      "avgLoss": -0.031865873268442015,
+      "expectancy": 0.004343084086203848,
+      "profitFactor": 1.2271544048402072,
+      "totalCompound": 0.08502060280052826,
+      "maxDrawdown": -0.24512619800026325,
+      "worst": -0.07022526233450666,
+      "best": 0.17185812150053326,
+      "maxLosingStreak": 6,
+      "avgDays": 1.9333333333333333
      }
     },
     "ANY": {
@@ -1393,6 +3254,699 @@
       "avgDays": 1.25
      }
     },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1766538000000,
+       "entry": 77.6,
+       "exitT": 1766546100000,
+       "exitPx": 76,
+       "ret": -0.024872803677439825,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1768442400000,
+       "entry": 76.2,
+       "exitT": 1769130900000,
+       "exitPx": 87.4,
+       "ret": 0.14028133269670762,
+       "sameDay": false,
+       "days": 8,
+       "bars": 105
+      },
+      {
+       "entryT": 1769478300000,
+       "entry": 89.6,
+       "exitT": 1769648400000,
+       "exitPx": 94.4,
+       "ret": 0.04741680605137688,
+       "sameDay": false,
+       "days": 2,
+       "bars": 33
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 83,
+       "exitT": 1773363600000,
+       "exitPx": 85.7,
+       "ret": 0.026498414458192343,
+       "sameDay": false,
+       "days": 2,
+       "bars": 36
+      },
+      {
+       "entryT": 1775524500000,
+       "entry": 103.5,
+       "exitT": 1775696400000,
+       "exitPx": 116,
+       "ret": 0.11422575486935949,
+       "sameDay": false,
+       "days": 2,
+       "bars": 35
+      },
+      {
+       "entryT": 1776738600000,
+       "entry": 147,
+       "exitT": 1776907800000,
+       "exitPx": 162.5,
+       "ret": 0.09898454226536701,
+       "sameDay": false,
+       "days": 2,
+       "bars": 32
+      },
+      {
+       "entryT": 1782350100000,
+       "entry": 221.5,
+       "exitT": 1782356400000,
+       "exitPx": 211,
+       "ret": -0.051541959028925555,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1782955800000,
+       "entry": 213,
+       "exitT": 1783040400000,
+       "exitPx": 203.5,
+       "ret": -0.05018207036194078,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1784856600000,
+       "entry": 167,
+       "exitT": 1784860200000,
+       "exitPx": 159.5,
+       "ret": -0.049058908420769765,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1788317100000,
+       "entry": 233,
+       "exitT": 1788399900000,
+       "exitPx": 224.5,
+       "ret": -0.04210925396974552,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1788488100000,
+       "entry": 237,
+       "exitT": 1788744600000,
+       "exitPx": 232,
+       "ret": -0.02681547992423039,
+       "sameDay": false,
+       "days": 3,
+       "bars": 15
+      },
+      {
+       "entryT": 1791334800000,
+       "entry": 222.5,
+       "exitT": 1791767700000,
+       "exitPx": 213.5,
+       "ret": -0.046054821317824346,
+       "sameDay": false,
+       "days": 5,
+       "bars": 37
+      },
+      {
+       "entryT": 1794362400000,
+       "entry": 155,
+       "exitT": 1794448800000,
+       "exitPx": 154,
+       "ret": -0.012255600285722035,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 13,
+      "winRate": 0.38461538461538464,
+      "avgWin": 0.08548137006820067,
+      "avgLoss": -0.03786136212332478,
+      "expectancy": 0.009578150258031163,
+      "profitFactor": 1.4110917647020422,
+      "totalCompound": 0.10155743257290828,
+      "maxDrawdown": -0.24752640650515634,
+      "worst": -0.051541959028925555,
+      "best": 0.14028133269670762,
+      "maxLosingStreak": 7,
+      "avgDays": 2.076923076923077
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1766538000000,
+       "entry": 77.6,
+       "exitT": 1766546100000,
+       "exitPx": 76,
+       "ret": -0.024872803677439825,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1766970000000,
+       "entry": 76.7,
+       "exitT": 1767056400000,
+       "exitPx": 77.2,
+       "ret": 0.0006391478844081089,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1768442400000,
+       "entry": 76.2,
+       "exitT": 1769130900000,
+       "exitPx": 87.4,
+       "ret": 0.14028133269670762,
+       "sameDay": false,
+       "days": 8,
+       "bars": 105
+      },
+      {
+       "entryT": 1769478300000,
+       "entry": 89.6,
+       "exitT": 1769648400000,
+       "exitPx": 94.4,
+       "ret": 0.04741680605137688,
+       "sameDay": false,
+       "days": 2,
+       "bars": 33
+      },
+      {
+       "entryT": 1771907400000,
+       "entry": 88.5,
+       "exitT": 1772068500000,
+       "exitPx": 86,
+       "ret": -0.03392524409778219,
+       "sameDay": false,
+       "days": 2,
+       "bars": 23
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 83,
+       "exitT": 1773363600000,
+       "exitPx": 85.7,
+       "ret": 0.026498414458192343,
+       "sameDay": false,
+       "days": 2,
+       "bars": 36
+      },
+      {
+       "entryT": 1773366300000,
+       "entry": 88.8,
+       "exitT": 1773882000000,
+       "exitPx": 94.8,
+       "ret": 0.06133118414367633,
+       "sameDay": false,
+       "days": 6,
+       "bars": 69
+      },
+      {
+       "entryT": 1775524500000,
+       "entry": 103.5,
+       "exitT": 1775696400000,
+       "exitPx": 116,
+       "ret": 0.11422575486935949,
+       "sameDay": false,
+       "days": 2,
+       "bars": 35
+      },
+      {
+       "entryT": 1776738600000,
+       "entry": 147,
+       "exitT": 1776907800000,
+       "exitPx": 162.5,
+       "ret": 0.09898454226536701,
+       "sameDay": false,
+       "days": 2,
+       "bars": 32
+      },
+      {
+       "entryT": 1777950900000,
+       "entry": 160,
+       "exitT": 1778030100000,
+       "exitPx": 156.5,
+       "ret": -0.027588888958234525,
+       "sameDay": false,
+       "days": 1,
+       "bars": 10
+      },
+      {
+       "entryT": 1779670800000,
+       "entry": 189.5,
+       "exitT": 1779933600000,
+       "exitPx": 223,
+       "ret": 0.16990662975444693,
+       "sameDay": false,
+       "days": 3,
+       "bars": 58
+      },
+      {
+       "entryT": 1782350100000,
+       "entry": 221.5,
+       "exitT": 1782356400000,
+       "exitPx": 211,
+       "ret": -0.051541959028925555,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1782955800000,
+       "entry": 213,
+       "exitT": 1783040400000,
+       "exitPx": 203.5,
+       "ret": -0.05018207036194078,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1783299600000,
+       "entry": 228,
+       "exitT": 1783386000000,
+       "exitPx": 221,
+       "ret": -0.036364080308367686,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1784856600000,
+       "entry": 167,
+       "exitT": 1784860200000,
+       "exitPx": 159.5,
+       "ret": -0.049058908420769765,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1788317100000,
+       "entry": 233,
+       "exitT": 1788399900000,
+       "exitPx": 224.5,
+       "ret": -0.04210925396974552,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1788488100000,
+       "entry": 237,
+       "exitT": 1788744600000,
+       "exitPx": 232,
+       "ret": -0.02681547992423039,
+       "sameDay": false,
+       "days": 3,
+       "bars": 15
+      },
+      {
+       "entryT": 1788748200000,
+       "entry": 239,
+       "exitT": 1788756300000,
+       "exitPx": 233.5,
+       "ret": -0.027256400215467047,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1789347600000,
+       "entry": 240,
+       "exitT": 1789434900000,
+       "exitPx": 249,
+       "ret": 0.031439261552288045,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1791334800000,
+       "entry": 222.5,
+       "exitT": 1791767700000,
+       "exitPx": 213.5,
+       "ret": -0.046054821317824346,
+       "sameDay": false,
+       "days": 5,
+       "bars": 37
+      },
+      {
+       "entryT": 1794362400000,
+       "entry": 155,
+       "exitT": 1794448800000,
+       "exitPx": 154,
+       "ret": -0.012255600285722035,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 21,
+      "winRate": 0.42857142857142855,
+      "avgWin": 0.07674700818620253,
+      "avgLoss": -0.03566879254720414,
+      "expectancy": 0.012509407767113003,
+      "profitFactor": 1.6137427714570534,
+      "totalCompound": 0.24308958872173947,
+      "maxDrawdown": -0.27247774222037635,
+      "worst": -0.051541959028925555,
+      "best": 0.16990662975444693,
+      "maxLosingStreak": 7,
+      "avgDays": 2
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1764035100000,
+       "entry": 80.4,
+       "exitT": 1764651600000,
+       "exitPx": 81.1,
+       "ret": 0.002813931689630733,
+       "sameDay": false,
+       "days": 7,
+       "bars": 103
+      },
+      {
+       "entryT": 1766367900000,
+       "entry": 76.3,
+       "exitT": 1766457900000,
+       "exitPx": 75.9,
+       "ret": -0.011053514796460884,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      },
+      {
+       "entryT": 1767753900000,
+       "entry": 77.2,
+       "exitT": 1767836700000,
+       "exitPx": 75.8,
+       "ret": -0.02387045351565731,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1768355100000,
+       "entry": 75.1,
+       "exitT": 1768439700000,
+       "exitPx": 74.5,
+       "ret": -0.013784351972207731,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1768442400000,
+       "entry": 76.2,
+       "exitT": 1769130900000,
+       "exitPx": 87.4,
+       "ret": 0.14028133269670762,
+       "sameDay": false,
+       "days": 8,
+       "bars": 105
+      },
+      {
+       "entryT": 1769402700000,
+       "entry": 88.7,
+       "exitT": 1769475600000,
+       "exitPx": 87.7,
+       "ret": -0.017049773970626236,
+       "sameDay": false,
+       "days": 1,
+       "bars": 3
+      },
+      {
+       "entryT": 1769478300000,
+       "entry": 89.6,
+       "exitT": 1769648400000,
+       "exitPx": 94.4,
+       "ret": 0.04741680605137688,
+       "sameDay": false,
+       "days": 2,
+       "bars": 33
+      },
+      {
+       "entryT": 1770777900000,
+       "entry": 86.7,
+       "exitT": 1771901100000,
+       "exitPx": 86.6,
+       "ret": -0.006988340346263944,
+       "sameDay": false,
+       "days": 13,
+       "bars": 36
+      },
+      {
+       "entryT": 1773107100000,
+       "entry": 83.1,
+       "exitT": 1773113400000,
+       "exitPx": 81.6,
+       "ret": -0.02231594346287602,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 83,
+       "exitT": 1773363600000,
+       "exitPx": 85.7,
+       "ret": 0.026498414458192343,
+       "sameDay": false,
+       "days": 2,
+       "bars": 36
+      },
+      {
+       "entryT": 1774586700000,
+       "entry": 104.5,
+       "exitT": 1774832400000,
+       "exitPx": 98.8,
+       "ret": -0.06006849330612962,
+       "sameDay": false,
+       "days": 3,
+       "bars": 3
+      },
+      {
+       "entryT": 1775007900000,
+       "entry": 101,
+       "exitT": 1775093400000,
+       "exitPx": 102.5,
+       "ret": 0.008923051977664409,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1776390300000,
+       "entry": 127,
+       "exitT": 1776733200000,
+       "exitPx": 139.5,
+       "ret": 0.09200855316606904,
+       "sameDay": false,
+       "days": 4,
+       "bars": 33
+      },
+      {
+       "entryT": 1777427100000,
+       "entry": 150.5,
+       "exitT": 1777943700000,
+       "exitPx": 154.5,
+       "ret": 0.02058113699605979,
+       "sameDay": false,
+       "days": 6,
+       "bars": 52
+      },
+      {
+       "entryT": 1778118300000,
+       "entry": 161.5,
+       "exitT": 1778547600000,
+       "exitPx": 186,
+       "ret": 0.1449749122979629,
+       "sameDay": false,
+       "days": 5,
+       "bars": 51
+      },
+      {
+       "entryT": 1779241500000,
+       "entry": 180,
+       "exitT": 1779412500000,
+       "exitPx": 189,
+       "ret": 0.04386624060713484,
+       "sameDay": false,
+       "days": 2,
+       "bars": 34
+      },
+      {
+       "entryT": 1780451100000,
+       "entry": 207,
+       "exitT": 1780621200000,
+       "exitPx": 201,
+       "ret": -0.03465785892783935,
+       "sameDay": false,
+       "days": 2,
+       "bars": 33
+      },
+      {
+       "entryT": 1780980300000,
+       "entry": 192,
+       "exitT": 1781053200000,
+       "exitPx": 183,
+       "ret": -0.05244284706792812,
+       "sameDay": false,
+       "days": 1,
+       "bars": 3
+      },
+      {
+       "entryT": 1781228700000,
+       "entry": 184.5,
+       "exitT": 1781575200000,
+       "exitPx": 178,
+       "ret": -0.04086622362591308,
+       "sameDay": false,
+       "days": 4,
+       "bars": 37
+      },
+      {
+       "entryT": 1781747100000,
+       "entry": 192,
+       "exitT": 1782177300000,
+       "exitPx": 205.5,
+       "ret": 0.06406008157126108,
+       "sameDay": false,
+       "days": 5,
+       "bars": 34
+      },
+      {
+       "entryT": 1782265500000,
+       "entry": 217.5,
+       "exitT": 1782349200000,
+       "exitPx": 213,
+       "ret": -0.02641046853061968,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1782350100000,
+       "entry": 221.5,
+       "exitT": 1782356400000,
+       "exitPx": 211,
+       "ret": -0.051541959028925555,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1782783900000,
+       "entry": 206,
+       "exitT": 1782869400000,
+       "exitPx": 209.5,
+       "ret": 0.011049363879772178,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1784684700000,
+       "entry": 165.5,
+       "exitT": 1784768400000,
+       "exitPx": 166,
+       "ret": -0.0028381761428032393,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1788317100000,
+       "entry": 233,
+       "exitT": 1788399900000,
+       "exitPx": 224.5,
+       "ret": -0.04210925396974552,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1788921900000,
+       "entry": 239,
+       "exitT": 1789088400000,
+       "exitPx": 231,
+       "ret": -0.03911894170054542,
+       "sameDay": false,
+       "days": 2,
+       "bars": 29
+      },
+      {
+       "entryT": 1794275100000,
+       "entry": 150.5,
+       "exitT": 1794281400000,
+       "exitPx": 142,
+       "ret": -0.06057688392047966,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1794362400000,
+       "entry": 155,
+       "exitT": 1794448800000,
+       "exitPx": 154,
+       "ret": -0.012255600285722035,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 118.5,
+       "exitT": 1795570200000,
+       "exitPx": 114.5,
+       "ret": -0.03939976251141708,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 29,
+      "winRate": 0.3793103448275862,
+      "avgWin": 0.0547703477628938,
+      "avgLoss": -0.030963824837897804,
+      "expectancy": 0.0015560337348162526,
+      "profitFactor": 1.0809636164960423,
+      "totalCompound": 0.006036064704356026,
+      "maxDrawdown": -0.28698583845878456,
+      "worst": -0.06057688392047966,
+      "best": 0.1449749122979629,
+      "maxLosingStreak": 6,
+      "avgDays": 2.6551724137931036
+     }
+    },
     "ANY": {
      "trades": [
       {
@@ -1792,6 +4346,619 @@
       "best": -0.042730554742624216,
       "maxLosingStreak": 1,
       "avgDays": 0
+     }
+    },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1764205200000,
+       "entry": 156.5,
+       "exitT": 1764550800000,
+       "exitPx": 164,
+       "ret": 0.041801694566073966,
+       "sameDay": false,
+       "days": 4,
+       "bars": 36
+      },
+      {
+       "entryT": 1768959900000,
+       "entry": 149.5,
+       "exitT": 1768972500000,
+       "exitPx": 152.5,
+       "ret": 0.01563591280418719,
+       "sameDay": true,
+       "days": 0,
+       "bars": 14
+      },
+      {
+       "entryT": 1776655800000,
+       "entry": 502,
+       "exitT": 1776734100000,
+       "exitPx": 490,
+       "ret": -0.02960641643427042,
+       "sameDay": false,
+       "days": 1,
+       "bars": 7
+      },
+      {
+       "entryT": 1777428900000,
+       "entry": 415,
+       "exitT": 1777438800000,
+       "exitPx": 399,
+       "ret": -0.042730554742624216,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 410,
+       "exitT": 1778030100000,
+       "exitPx": 506,
+       "ret": 0.22693685887853698,
+       "sameDay": false,
+       "days": 6,
+       "bars": 47
+      },
+      {
+       "entryT": 1779670800000,
+       "entry": 576,
+       "exitT": 1779759000000,
+       "exitPx": 562,
+       "ret": -0.030005245996676866,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1780448400000,
+       "entry": 724,
+       "exitT": 1780544700000,
+       "exitPx": 717,
+       "ret": -0.015453703610476599,
+       "sameDay": false,
+       "days": 1,
+       "bars": 29
+      },
+      {
+       "entryT": 1781746200000,
+       "entry": 559,
+       "exitT": 1782190800000,
+       "exitPx": 600,
+       "ret": 0.06707512456645537,
+       "sameDay": false,
+       "days": 5,
+       "bars": 50
+      },
+      {
+       "entryT": 1784769300000,
+       "entry": 467,
+       "exitT": 1784864700000,
+       "exitPx": 450,
+       "ret": -0.0420315932023847,
+       "sameDay": false,
+       "days": 1,
+       "bars": 28
+      },
+      {
+       "entryT": 1787795100000,
+       "entry": 464,
+       "exitT": 1787805000000,
+       "exitPx": 451.5,
+       "ret": -0.03116644449762529,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1795580100000,
+       "entry": 191,
+       "exitT": 1796177700000,
+       "exitPx": 228,
+       "ret": 0.18674396837909102,
+       "sameDay": false,
+       "days": 7,
+       "bars": 82
+      }
+     ],
+     "open": null,
+     "from": 1762998300000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 11,
+      "winRate": 0.45454545454545453,
+      "avgWin": 0.1076387118388689,
+      "avgLoss": -0.03183232641400968,
+      "expectancy": 0.03156360006457149,
+      "profitFactor": 2.817856457167814,
+      "totalCompound": 0.3535844336341556,
+      "maxDrawdown": -0.07188806238332113,
+      "worst": -0.042730554742624216,
+      "best": 0.22693685887853698,
+      "maxLosingStreak": 2,
+      "avgDays": 2.3636363636363638
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1764205200000,
+       "entry": 156.5,
+       "exitT": 1764550800000,
+       "exitPx": 164,
+       "ret": 0.041801694566073966,
+       "sameDay": false,
+       "days": 4,
+       "bars": 36
+      },
+      {
+       "entryT": 1765414800000,
+       "entry": 178.5,
+       "exitT": 1765428300000,
+       "exitPx": 173.5,
+       "ret": -0.03223333920032312,
+       "sameDay": true,
+       "days": 0,
+       "bars": 15
+      },
+      {
+       "entryT": 1768959900000,
+       "entry": 149.5,
+       "exitT": 1768972500000,
+       "exitPx": 152.5,
+       "ret": 0.01563591280418719,
+       "sameDay": true,
+       "days": 0,
+       "bars": 14
+      },
+      {
+       "entryT": 1770003900000,
+       "entry": 166.5,
+       "exitT": 1770260400000,
+       "exitPx": 208.5,
+       "ret": 0.24493700080988168,
+       "sameDay": false,
+       "days": 3,
+       "bars": 51
+      },
+      {
+       "entryT": 1772067600000,
+       "entry": 212.5,
+       "exitT": 1772079300000,
+       "exitPx": 213,
+       "ret": -0.00200108962375678,
+       "sameDay": true,
+       "days": 0,
+       "bars": 13
+      },
+      {
+       "entryT": 1773630000000,
+       "entry": 222,
+       "exitT": 1773795600000,
+       "exitPx": 248.5,
+       "ret": 0.1128303766232217,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1776655800000,
+       "entry": 502,
+       "exitT": 1776734100000,
+       "exitPx": 490,
+       "ret": -0.02960641643427042,
+       "sameDay": false,
+       "days": 1,
+       "bars": 7
+      },
+      {
+       "entryT": 1777428900000,
+       "entry": 415,
+       "exitT": 1777438800000,
+       "exitPx": 399,
+       "ret": -0.042730554742624216,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 410,
+       "exitT": 1778030100000,
+       "exitPx": 506,
+       "ret": 0.22693685887853698,
+       "sameDay": false,
+       "days": 6,
+       "bars": 47
+      },
+      {
+       "entryT": 1779670800000,
+       "entry": 576,
+       "exitT": 1779759000000,
+       "exitPx": 562,
+       "ret": -0.030005245996676866,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1779765300000,
+       "entry": 593,
+       "exitT": 1779853500000,
+       "exitPx": 607,
+       "ret": 0.0176291785891447,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1780448400000,
+       "entry": 724,
+       "exitT": 1780544700000,
+       "exitPx": 717,
+       "ret": -0.015453703610476599,
+       "sameDay": false,
+       "days": 1,
+       "bars": 29
+      },
+      {
+       "entryT": 1781746200000,
+       "entry": 559,
+       "exitT": 1782190800000,
+       "exitPx": 600,
+       "ret": 0.06707512456645537,
+       "sameDay": false,
+       "days": 5,
+       "bars": 50
+      },
+      {
+       "entryT": 1784769300000,
+       "entry": 467,
+       "exitT": 1784864700000,
+       "exitPx": 450,
+       "ret": -0.0420315932023847,
+       "sameDay": false,
+       "days": 1,
+       "bars": 28
+      },
+      {
+       "entryT": 1785983400000,
+       "entry": 443,
+       "exitT": 1786073400000,
+       "exitPx": 431,
+       "ret": -0.032771472209663366,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      },
+      {
+       "entryT": 1787795100000,
+       "entry": 464,
+       "exitT": 1787805000000,
+       "exitPx": 451.5,
+       "ret": -0.03116644449762529,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1787891400000,
+       "entry": 456.5,
+       "exitT": 1788141600000,
+       "exitPx": 438.5,
+       "ret": -0.045041784788549255,
+       "sameDay": false,
+       "days": 3,
+       "bars": 8
+      },
+      {
+       "entryT": 1788150600000,
+       "entry": 444.5,
+       "exitT": 1788398100000,
+       "exitPx": 480.5,
+       "ret": 0.0746750840681949,
+       "sameDay": false,
+       "days": 3,
+       "bars": 41
+      },
+      {
+       "entryT": 1794445200000,
+       "entry": 297.5,
+       "exitT": 1794454200000,
+       "exitPx": 288,
+       "ret": -0.036137873278477395,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1794531600000,
+       "entry": 288,
+       "exitT": 1794541500000,
+       "exitPx": 281.5,
+       "ret": -0.02681521713502688,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1795580100000,
+       "entry": 191,
+       "exitT": 1796177700000,
+       "exitPx": 228,
+       "ret": 0.18674396837909102,
+       "sameDay": false,
+       "days": 7,
+       "bars": 82
+      }
+     ],
+     "open": null,
+     "from": 1762998300000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 21,
+      "winRate": 0.42857142857142855,
+      "avgWin": 0.1098072443649764,
+      "avgLoss": -0.030499561226654575,
+      "expectancy": 0.02963192688404441,
+      "profitFactor": 2.7002169854745044,
+      "totalCompound": 0.7161405165775812,
+      "maxDrawdown": -0.1427375024433113,
+      "worst": -0.045041784788549255,
+      "best": 0.24493700080988168,
+      "maxLosingStreak": 4,
+      "avgDays": 1.8571428571428572
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1764035100000,
+       "entry": 143,
+       "exitT": 1764128700000,
+       "exitPx": 150,
+       "ret": 0.04282341718994487,
+       "sameDay": false,
+       "days": 1,
+       "bars": 26
+      },
+      {
+       "entryT": 1765161900000,
+       "entry": 160.5,
+       "exitT": 1765337400000,
+       "exitPx": 170.5,
+       "ret": 0.056099653010037054,
+       "sameDay": false,
+       "days": 2,
+       "bars": 39
+      },
+      {
+       "entryT": 1767145500000,
+       "entry": 166,
+       "exitT": 1767321000000,
+       "exitPx": 165,
+       "ret": -0.01183058118085345,
+       "sameDay": false,
+       "days": 2,
+       "bars": 21
+      },
+      {
+       "entryT": 1768873500000,
+       "entry": 151.5,
+       "exitT": 1768880700000,
+       "exitPx": 147,
+       "ret": -0.03391775630617455,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1768959900000,
+       "entry": 149.5,
+       "exitT": 1768972500000,
+       "exitPx": 152.5,
+       "ret": 0.01563591280418719,
+       "sameDay": true,
+       "days": 0,
+       "bars": 14
+      },
+      {
+       "entryT": 1769564700000,
+       "entry": 155.5,
+       "exitT": 1769740200000,
+       "exitPx": 163.5,
+       "ret": 0.04530473335946428,
+       "sameDay": false,
+       "days": 2,
+       "bars": 39
+      },
+      {
+       "entryT": 1771811100000,
+       "entry": 182.5,
+       "exitT": 1771990200000,
+       "exitPx": 208.5,
+       "ret": 0.135791839095043,
+       "sameDay": false,
+       "days": 2,
+       "bars": 43
+      },
+      {
+       "entryT": 1773193500000,
+       "entry": 189.5,
+       "exitT": 1773622800000,
+       "exitPx": 208.5,
+       "ret": 0.0938364677300545,
+       "sameDay": false,
+       "days": 5,
+       "bars": 51
+      },
+      {
+       "entryT": 1775529900000,
+       "entry": 325,
+       "exitT": 1776132900000,
+       "exitPx": 472,
+       "ret": 0.44382378188005167,
+       "sameDay": false,
+       "days": 7,
+       "bars": 88
+      },
+      {
+       "entryT": 1776312000000,
+       "entry": 493.5,
+       "exitT": 1776399300000,
+       "exitPx": 515,
+       "ret": 0.037470186544457995,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1776826800000,
+       "entry": 503,
+       "exitT": 1776827700000,
+       "exitPx": 485,
+       "ret": -0.039973653845457036,
+       "sameDay": true,
+       "days": 0,
+       "bars": 1
+      },
+      {
+       "entryT": 1777348800000,
+       "entry": 401,
+       "exitT": 1777425300000,
+       "exitPx": 398,
+       "ret": -0.013279269061537313,
+       "sameDay": false,
+       "days": 1,
+       "bars": 6
+      },
+      {
+       "entryT": 1777428900000,
+       "entry": 415,
+       "exitT": 1777438800000,
+       "exitPx": 399,
+       "ret": -0.042730554742624216,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 410,
+       "exitT": 1778030100000,
+       "exitPx": 506,
+       "ret": 0.22693685887853698,
+       "sameDay": false,
+       "days": 6,
+       "bars": 47
+      },
+      {
+       "entryT": 1779327900000,
+       "entry": 512,
+       "exitT": 1779420600000,
+       "exitPx": 503,
+       "ret": -0.02331711490813093,
+       "sameDay": false,
+       "days": 1,
+       "bars": 25
+      },
+      {
+       "entryT": 1780278300000,
+       "entry": 625,
+       "exitT": 1780370100000,
+       "exitPx": 668,
+       "ret": 0.06255641710562432,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1783388700000,
+       "entry": 552,
+       "exitT": 1783394100000,
+       "exitPx": 518,
+       "ret": -0.06567045945035566,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1784609100000,
+       "entry": 435,
+       "exitT": 1784696400000,
+       "exitPx": 446,
+       "ret": 0.019297960176863027,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1786941900000,
+       "entry": 450.5,
+       "exitT": 1787016600000,
+       "exitPx": 439.5,
+       "ret": -0.03011635167943394,
+       "sameDay": false,
+       "days": 1,
+       "bars": 5
+      },
+      {
+       "entryT": 1787633100000,
+       "entry": 423.5,
+       "exitT": 1787792400000,
+       "exitPx": 435,
+       "ret": 0.021154359170413528,
+       "sameDay": false,
+       "days": 2,
+       "bars": 21
+      },
+      {
+       "entryT": 1789609500000,
+       "entry": 432.5,
+       "exitT": 1790048700000,
+       "exitPx": 428,
+       "ret": -0.016185519449812946,
+       "sameDay": false,
+       "days": 5,
+       "bars": 62
+      },
+      {
+       "entryT": 1794201300000,
+       "entry": 267,
+       "exitT": 1794281400000,
+       "exitPx": 283,
+       "ret": 0.05373335506266863,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 202.5,
+       "exitT": 1795568400000,
+       "exitPx": 195.5,
+       "ret": -0.04020764238121188,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      }
+     ],
+     "open": null,
+     "from": 1762998300000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 23,
+      "winRate": 0.5652173913043478,
+      "avgWin": 0.09649730323133439,
+      "avgLoss": -0.03172289030055919,
+      "expectancy": 0.04074939300007631,
+      "profitFactor": 3.954447183475063,
+      "totalCompound": 1.2508989245740496,
+      "maxDrawdown": -0.09319981207908035,
+      "worst": -0.06567045945035566,
+      "best": 0.44382378188005167,
+      "maxLosingStreak": 3,
+      "avgDays": 1.826086956521739
      }
     },
     "ANY": {
@@ -2243,6 +5410,729 @@
       "best": 0.0020880774611942154,
       "maxLosingStreak": 1,
       "avgDays": 0.3333333333333333
+     }
+    },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1764118800000,
+       "entry": 371,
+       "exitT": 1764216000000,
+       "exitPx": 373.5,
+       "ret": 0.0008575044712226809,
+       "sameDay": false,
+       "days": 1,
+       "bars": 30
+      },
+      {
+       "entryT": 1767329100000,
+       "entry": 459,
+       "exitT": 1767574800000,
+       "exitPx": 442,
+       "ret": -0.042662354293280136,
+       "sameDay": false,
+       "days": 3,
+       "bars": 3
+      },
+      {
+       "entryT": 1769043600000,
+       "entry": 424.5,
+       "exitT": 1769049000000,
+       "exitPx": 412,
+       "ret": -0.033662308007320396,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1770182100000,
+       "entry": 441.5,
+       "exitT": 1770263100000,
+       "exitPx": 433,
+       "ret": -0.024981756602730165,
+       "sameDay": false,
+       "days": 1,
+       "bars": 12
+      },
+      {
+       "entryT": 1770772500000,
+       "entry": 461,
+       "exitT": 1770786900000,
+       "exitPx": 456,
+       "ret": -0.01514268414797415,
+       "sameDay": true,
+       "days": 0,
+       "bars": 16
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 614,
+       "exitT": 1773206100000,
+       "exitPx": 607,
+       "ret": -0.015694939271798325,
+       "sameDay": true,
+       "days": 0,
+       "bars": 17
+      },
+      {
+       "entryT": 1775523600000,
+       "entry": 629,
+       "exitT": 1775696400000,
+       "exitPx": 704,
+       "ret": 0.11269866513350424,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1776387600000,
+       "entry": 900,
+       "exitT": 1776398400000,
+       "exitPx": 883,
+       "ret": -0.02315064921375931,
+       "sameDay": true,
+       "days": 0,
+       "bars": 12
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 774,
+       "exitT": 1777523400000,
+       "exitPx": 779,
+       "ret": 0.0020880774611942154,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1777856400000,
+       "entry": 802,
+       "exitT": 1778030100000,
+       "exitPx": 830,
+       "ret": 0.02886709381774355,
+       "sameDay": false,
+       "days": 2,
+       "bars": 29
+      },
+      {
+       "entryT": 1780448400000,
+       "entry": 884,
+       "exitT": 1780534800000,
+       "exitPx": 872,
+       "ret": -0.019337037481769404,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1783386000000,
+       "entry": 631,
+       "exitT": 1783394100000,
+       "exitPx": 599,
+       "ret": -0.05483667548703475,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1791257400000,
+       "entry": 663,
+       "exitT": 1791421200000,
+       "exitPx": 673,
+       "ret": 0.009153170909432795,
+       "sameDay": false,
+       "days": 2,
+       "bars": 26
+      },
+      {
+       "entryT": 1794445200000,
+       "entry": 417.5,
+       "exitT": 1794451500000,
+       "exitPx": 401,
+       "ret": -0.04369309661875531,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 14,
+      "winRate": 0.35714285714285715,
+      "avgWin": 0.030732902358619495,
+      "avgLoss": -0.03035127790271355,
+      "expectancy": -0.008535499237951747,
+      "profitFactor": 0.562540882080982,
+      "totalCompound": -0.12272969721958427,
+      "maxDrawdown": -0.12560063851234382,
+      "worst": -0.05483667548703475,
+      "best": 0.11269866513350424,
+      "maxLosingStreak": 5,
+      "avgDays": 0.8571428571428571
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1764118800000,
+       "entry": 371,
+       "exitT": 1764216000000,
+       "exitPx": 373.5,
+       "ret": 0.0008575044712226809,
+       "sameDay": false,
+       "days": 1,
+       "bars": 30
+      },
+      {
+       "entryT": 1767329100000,
+       "entry": 459,
+       "exitT": 1767574800000,
+       "exitPx": 442,
+       "ret": -0.042662354293280136,
+       "sameDay": false,
+       "days": 3,
+       "bars": 3
+      },
+      {
+       "entryT": 1769043600000,
+       "entry": 424.5,
+       "exitT": 1769049000000,
+       "exitPx": 412,
+       "ret": -0.033662308007320396,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1770182100000,
+       "entry": 441.5,
+       "exitT": 1770263100000,
+       "exitPx": 433,
+       "ret": -0.024981756602730165,
+       "sameDay": false,
+       "days": 1,
+       "bars": 12
+      },
+      {
+       "entryT": 1770772500000,
+       "entry": 461,
+       "exitT": 1770786900000,
+       "exitPx": 456,
+       "ret": -0.01514268414797415,
+       "sameDay": true,
+       "days": 0,
+       "bars": 16
+      },
+      {
+       "entryT": 1771808400000,
+       "entry": 492,
+       "exitT": 1772078400000,
+       "exitPx": 608,
+       "ret": 0.22855337647916762,
+       "sameDay": false,
+       "days": 3,
+       "bars": 66
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 614,
+       "exitT": 1773206100000,
+       "exitPx": 607,
+       "ret": -0.015694939271798325,
+       "sameDay": true,
+       "days": 0,
+       "bars": 17
+      },
+      {
+       "entryT": 1775523600000,
+       "entry": 629,
+       "exitT": 1775696400000,
+       "exitPx": 704,
+       "ret": 0.11269866513350424,
+       "sameDay": false,
+       "days": 2,
+       "bars": 28
+      },
+      {
+       "entryT": 1775698200000,
+       "entry": 727,
+       "exitT": 1775783700000,
+       "exitPx": 740,
+       "ret": 0.011935570903621961,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      },
+      {
+       "entryT": 1776387600000,
+       "entry": 900,
+       "exitT": 1776398400000,
+       "exitPx": 883,
+       "ret": -0.02315064921375931,
+       "sameDay": true,
+       "days": 0,
+       "bars": 12
+      },
+      {
+       "entryT": 1776646800000,
+       "entry": 917,
+       "exitT": 1776734100000,
+       "exitPx": 974,
+       "ret": 0.055954425249363116,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 774,
+       "exitT": 1777523400000,
+       "exitPx": 779,
+       "ret": 0.0020880774611942154,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1777856400000,
+       "entry": 802,
+       "exitT": 1778030100000,
+       "exitPx": 830,
+       "ret": 0.02886709381774355,
+       "sameDay": false,
+       "days": 2,
+       "bars": 29
+      },
+      {
+       "entryT": 1779759900000,
+       "entry": 865,
+       "exitT": 1779852600000,
+       "exitPx": 861,
+       "ret": -0.010438939540057146,
+       "sameDay": false,
+       "days": 1,
+       "bars": 25
+      },
+      {
+       "entryT": 1780448400000,
+       "entry": 884,
+       "exitT": 1780534800000,
+       "exitPx": 872,
+       "ret": -0.019337037481769404,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1783386000000,
+       "entry": 631,
+       "exitT": 1783394100000,
+       "exitPx": 599,
+       "ret": -0.05483667548703475,
+       "sameDay": true,
+       "days": 0,
+       "bars": 9
+      },
+      {
+       "entryT": 1783472400000,
+       "entry": 645,
+       "exitT": 1783558800000,
+       "exitPx": 616,
+       "ret": -0.050540266941314194,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1785978000000,
+       "entry": 610,
+       "exitT": 1786075200000,
+       "exitPx": 580,
+       "ret": -0.05473470795919089,
+       "sameDay": false,
+       "days": 1,
+       "bars": 30
+      },
+      {
+       "entryT": 1788144300000,
+       "entry": 714,
+       "exitT": 1788407100000,
+       "exitPx": 795,
+       "ret": 0.10694099144013891,
+       "sameDay": false,
+       "days": 3,
+       "bars": 58
+      },
+      {
+       "entryT": 1791257400000,
+       "entry": 663,
+       "exitT": 1791421200000,
+       "exitPx": 673,
+       "ret": 0.009153170909432795,
+       "sameDay": false,
+       "days": 2,
+       "bars": 26
+      },
+      {
+       "entryT": 1794445200000,
+       "entry": 417.5,
+       "exitT": 1794451500000,
+       "exitPx": 401,
+       "ret": -0.04369309661875531,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1796259600000,
+       "entry": 311,
+       "exitT": 1796349600000,
+       "exitPx": 312.5,
+       "ret": -0.0010466997711540138,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 22,
+      "winRate": 0.4090909090909091,
+      "avgWin": 0.06189431954059879,
+      "avgLoss": -0.02999400887201063,
+      "expectancy": 0.007596670933147768,
+      "profitFactor": 1.42861575159741,
+      "totalCompound": 0.13101407838994117,
+      "maxDrawdown": -0.17681112108813435,
+      "worst": -0.05483667548703475,
+      "best": 0.22855337647916762,
+      "maxLosingStreak": 5,
+      "avgDays": 1.0909090909090908
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1763603100000,
+       "entry": 352.5,
+       "exitT": 1763686800000,
+       "exitPx": 343.5,
+       "ret": -0.031224441341301534,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1763948700000,
+       "entry": 352,
+       "exitT": 1764043200000,
+       "exitPx": 359,
+       "ret": 0.013928518338640172,
+       "sameDay": false,
+       "days": 1,
+       "bars": 27
+      },
+      {
+       "entryT": 1765939500000,
+       "entry": 424.5,
+       "exitT": 1765945800000,
+       "exitPx": 419.5,
+       "ret": -0.016071209245317797,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1766544300000,
+       "entry": 425,
+       "exitT": 1766970000000,
+       "exitPx": 421.5,
+       "ret": -0.01402886181309293,
+       "sameDay": false,
+       "days": 5,
+       "bars": 29
+      },
+      {
+       "entryT": 1767145500000,
+       "entry": 457.5,
+       "exitT": 1767315600000,
+       "exitPx": 454.5,
+       "ret": -0.012360746591844385,
+       "sameDay": false,
+       "days": 2,
+       "bars": 15
+      },
+      {
+       "entryT": 1768873500000,
+       "entry": 424,
+       "exitT": 1768965300000,
+       "exitPx": 415,
+       "ret": -0.026944092875200054,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1770605100000,
+       "entry": 442,
+       "exitT": 1770771600000,
+       "exitPx": 444,
+       "ret": -0.0013432216557468513,
+       "sameDay": false,
+       "days": 2,
+       "bars": 29
+      },
+      {
+       "entryT": 1772685900000,
+       "entry": 600,
+       "exitT": 1772759700000,
+       "exitPx": 590,
+       "ret": -0.02241098101871508,
+       "sameDay": false,
+       "days": 1,
+       "bars": 4
+      },
+      {
+       "entryT": 1773110700000,
+       "entry": 575,
+       "exitT": 1773114300000,
+       "exitPx": 555,
+       "ret": -0.03897532972036599,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1773190800000,
+       "entry": 614,
+       "exitT": 1773206100000,
+       "exitPx": 607,
+       "ret": -0.015694939271798325,
+       "sameDay": true,
+       "days": 0,
+       "bars": 17
+      },
+      {
+       "entryT": 1773369900000,
+       "entry": 610,
+       "exitT": 1773623700000,
+       "exitPx": 609,
+       "ret": -0.007471443357150442,
+       "sameDay": false,
+       "days": 3,
+       "bars": 12
+      },
+      {
+       "entryT": 1773810900000,
+       "entry": 633,
+       "exitT": 1774227600000,
+       "exitPx": 699,
+       "ret": 0.09781464257035632,
+       "sameDay": false,
+       "days": 5,
+       "bars": 37
+      },
+      {
+       "entryT": 1774404000000,
+       "entry": 698,
+       "exitT": 1774409400000,
+       "exitPx": 685,
+       "ret": -0.022887549997700152,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1775008800000,
+       "entry": 604,
+       "exitT": 1775100600000,
+       "exitPx": 610,
+       "ret": 0.004034069331996681,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1776217500000,
+       "entry": 822,
+       "exitT": 1776306600000,
+       "exitPx": 808,
+       "ret": -0.02277381252396604,
+       "sameDay": false,
+       "days": 1,
+       "bars": 21
+      },
+      {
+       "entryT": 1777428000000,
+       "entry": 778,
+       "exitT": 1777436100000,
+       "exitPx": 753,
+       "ret": -0.03633790357737643,
+       "sameDay": true,
+       "days": 0,
+       "bars": 7
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 774,
+       "exitT": 1777523400000,
+       "exitPx": 779,
+       "ret": 0.0020880774611942154,
+       "sameDay": true,
+       "days": 0,
+       "bars": 11
+      },
+      {
+       "entryT": 1778467500000,
+       "entry": 863,
+       "exitT": 1778634000000,
+       "exitPx": 873,
+       "ret": 0.005678119571846496,
+       "sameDay": false,
+       "days": 2,
+       "bars": 29
+      },
+      {
+       "entryT": 1778735700000,
+       "entry": 902,
+       "exitT": 1778818500000,
+       "exitPx": 851,
+       "ret": -0.06205240127053979,
+       "sameDay": false,
+       "days": 1,
+       "bars": 14
+      },
+      {
+       "entryT": 1779327900000,
+       "entry": 816,
+       "exitT": 1779757200000,
+       "exitPx": 838,
+       "ret": 0.020961612545260078,
+       "sameDay": false,
+       "days": 5,
+       "bars": 51
+      },
+      {
+       "entryT": 1780364700000,
+       "entry": 835,
+       "exitT": 1780370100000,
+       "exitPx": 810,
+       "ret": -0.03415387563739636,
+       "sameDay": true,
+       "days": 0,
+       "bars": 6
+      },
+      {
+       "entryT": 1780448400000,
+       "entry": 884,
+       "exitT": 1780534800000,
+       "exitPx": 872,
+       "ret": -0.019337037481769404,
+       "sameDay": false,
+       "days": 1,
+       "bars": 18
+      },
+      {
+       "entryT": 1780623900000,
+       "entry": 885,
+       "exitT": 1780880400000,
+       "exitPx": 844,
+       "ret": -0.051898727928521016,
+       "sameDay": false,
+       "days": 3,
+       "bars": 15
+      },
+      {
+       "entryT": 1783043100000,
+       "entry": 581,
+       "exitT": 1783305000000,
+       "exitPx": 572,
+       "ret": -0.021241718502940654,
+       "sameDay": false,
+       "days": 3,
+       "bars": 21
+      },
+      {
+       "entryT": 1784605500000,
+       "entry": 523,
+       "exitT": 1784869200000,
+       "exitPx": 585,
+       "ret": 0.1120126572979585,
+       "sameDay": false,
+       "days": 3,
+       "bars": 59
+      },
+      {
+       "entryT": 1786326300000,
+       "entry": 640,
+       "exitT": 1786410900000,
+       "exitPx": 626,
+       "ret": -0.027588888958234525,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1786943700000,
+       "entry": 624,
+       "exitT": 1787029200000,
+       "exitPx": 593,
+       "ret": -0.055230951343054,
+       "sameDay": false,
+       "days": 1,
+       "bars": 17
+      },
+      {
+       "entryT": 1787633100000,
+       "entry": 619,
+       "exitT": 1787879700000,
+       "exitPx": 690,
+       "ret": 0.10818940844514646,
+       "sameDay": false,
+       "days": 3,
+       "bars": 40
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 272,
+       "exitT": 1795571100000,
+       "exitPx": 256.5,
+       "ret": -0.062494080126995644,
+       "sameDay": false,
+       "days": 1,
+       "bars": 15
+      },
+      {
+       "entryT": 1796010300000,
+       "entry": 286.5,
+       "exitT": 1796174100000,
+       "exitPx": 308,
+       "ret": 0.06876357386187171,
+       "sameDay": false,
+       "days": 2,
+       "bars": 26
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 30,
+      "winRate": 0.3,
+      "avgWin": 0.04816340882491896,
+      "avgLoss": -0.028691534011382257,
+      "expectancy": -0.005635051160491892,
+      "profitFactor": 0.7194268844871301,
+      "totalCompound": -0.1808150228750225,
+      "maxDrawdown": -0.27785065487111826,
+      "worst": -0.062494080126995644,
+      "best": 0.1120126572979585,
+      "maxLosingStreak": 9,
+      "avgDays": 1.6333333333333333
      }
     },
     "ANY": {
@@ -2746,6 +6636,879 @@
       "avgDays": 3
      }
     },
+    "N10": {
+     "trades": [
+      {
+       "entryT": 1764810000000,
+       "entry": 164.5,
+       "exitT": 1764898200000,
+       "exitPx": 160.5,
+       "ret": -0.030015738211346732,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1766119500000,
+       "entry": 194,
+       "exitT": 1766538000000,
+       "exitPx": 228,
+       "ret": 0.16839225752786802,
+       "sameDay": false,
+       "days": 5,
+       "bars": 39
+      },
+      {
+       "entryT": 1767328200000,
+       "entry": 226,
+       "exitT": 1767578400000,
+       "exitPx": 224.5,
+       "ret": -0.012440071570578248,
+       "sameDay": false,
+       "days": 3,
+       "bars": 6
+      },
+      {
+       "entryT": 1769043600000,
+       "entry": 209,
+       "exitT": 1769131800000,
+       "exitPx": 205,
+       "ret": -0.024868629189051528,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1772774100000,
+       "entry": 343,
+       "exitT": 1773018000000,
+       "exitPx": 309,
+       "ret": -0.10438798181978426,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1773279000000,
+       "entry": 341,
+       "exitT": 1773281700000,
+       "exitPx": 333,
+       "ret": -0.027702313060194217,
+       "sameDay": true,
+       "days": 0,
+       "bars": 2
+      },
+      {
+       "entryT": 1775091600000,
+       "entry": 432.5,
+       "exitT": 1775538900000,
+       "exitPx": 470.5,
+       "ret": 0.0815063390160351,
+       "sameDay": false,
+       "days": 5,
+       "bars": 27
+      },
+      {
+       "entryT": 1776748500000,
+       "entry": 721,
+       "exitT": 1776828600000,
+       "exitPx": 700,
+       "ret": -0.03479774331286645,
+       "sameDay": false,
+       "days": 1,
+       "bars": 9
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 648,
+       "exitT": 1777864500000,
+       "exitPx": 684,
+       "ret": 0.04938934240928905,
+       "sameDay": false,
+       "days": 4,
+       "bars": 27
+      },
+      {
+       "entryT": 1779238800000,
+       "entry": 688,
+       "exitT": 1779684300000,
+       "exitPx": 853,
+       "ret": 0.23258292253306467,
+       "sameDay": false,
+       "days": 5,
+       "bars": 57
+      },
+      {
+       "entryT": 1781746200000,
+       "entry": 565,
+       "exitT": 1781752500000,
+       "exitPx": 535,
+       "ret": -0.05721051042088032,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1787103000000,
+       "entry": 495,
+       "exitT": 1787276700000,
+       "exitPx": 493,
+       "ret": -0.009858476922910198,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1790740800000,
+       "entry": 487.5,
+       "exitT": 1791162000000,
+       "exitPx": 527,
+       "ret": 0.0747106399022417,
+       "sameDay": false,
+       "days": 5,
+       "bars": 42
+      },
+      {
+       "entryT": 1795654800000,
+       "entry": 265,
+       "exitT": 1795746600000,
+       "exitPx": 247,
+       "ret": -0.07336941085368454,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 14,
+      "winRate": 0.35714285714285715,
+      "avgWin": 0.12131630027769971,
+      "avgLoss": -0.041627875040144056,
+      "expectancy": 0.01656647328765729,
+      "profitFactor": 1.6190580118184392,
+      "totalCompound": 0.1929149790183906,
+      "maxDrawdown": -0.16141758097175396,
+      "worst": -0.10438798181978426,
+      "best": 0.23258292253306467,
+      "maxLosingStreak": 4,
+      "avgDays": 2.5714285714285716
+     }
+    },
+    "N20": {
+     "trades": [
+      {
+       "entryT": 1763000100000,
+       "entry": 168.5,
+       "exitT": 1763004600000,
+       "exitPx": 165,
+       "ret": -0.025025095914879114,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1763010900000,
+       "entry": 168,
+       "exitT": 1763082000000,
+       "exitPx": 163.5,
+       "ret": -0.03247091644406719,
+       "sameDay": false,
+       "days": 1,
+       "bars": 1
+      },
+      {
+       "entryT": 1764293400000,
+       "entry": 171,
+       "exitT": 1764302400000,
+       "exitPx": 169,
+       "ret": -0.01598891170724992,
+       "sameDay": true,
+       "days": 0,
+       "bars": 10
+      },
+      {
+       "entryT": 1764810000000,
+       "entry": 164.5,
+       "exitT": 1764898200000,
+       "exitPx": 160.5,
+       "ret": -0.030015738211346732,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1765155600000,
+       "entry": 163.5,
+       "exitT": 1765423800000,
+       "exitPx": 171,
+       "ret": 0.03976191724957068,
+       "sameDay": false,
+       "days": 3,
+       "bars": 50
+      },
+      {
+       "entryT": 1766119500000,
+       "entry": 194,
+       "exitT": 1766538000000,
+       "exitPx": 228,
+       "ret": 0.16839225752786802,
+       "sameDay": false,
+       "days": 5,
+       "bars": 39
+      },
+      {
+       "entryT": 1767328200000,
+       "entry": 226,
+       "exitT": 1767578400000,
+       "exitPx": 224.5,
+       "ret": -0.012440071570578248,
+       "sameDay": false,
+       "days": 3,
+       "bars": 6
+      },
+      {
+       "entryT": 1769043600000,
+       "entry": 209,
+       "exitT": 1769131800000,
+       "exitPx": 205,
+       "ret": -0.024868629189051528,
+       "sameDay": false,
+       "days": 1,
+       "bars": 16
+      },
+      {
+       "entryT": 1769742900000,
+       "entry": 229,
+       "exitT": 1769994000000,
+       "exitPx": 227,
+       "ret": -0.014524281065420697,
+       "sameDay": false,
+       "days": 3,
+       "bars": 7
+      },
+      {
+       "entryT": 1769999400000,
+       "entry": 231.5,
+       "exitT": 1770003000000,
+       "exitPx": 227,
+       "ret": -0.023697818082235034,
+       "sameDay": true,
+       "days": 0,
+       "bars": 3
+      },
+      {
+       "entryT": 1770009300000,
+       "entry": 231.5,
+       "exitT": 1770086700000,
+       "exitPx": 244,
+       "ret": 0.04783857948427794,
+       "sameDay": false,
+       "days": 1,
+       "bars": 8
+      },
+      {
+       "entryT": 1772774100000,
+       "entry": 343,
+       "exitT": 1773018000000,
+       "exitPx": 309,
+       "ret": -0.10438798181978426,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1773279000000,
+       "entry": 341,
+       "exitT": 1773281700000,
+       "exitPx": 333,
+       "ret": -0.027702313060194217,
+       "sameDay": true,
+       "days": 0,
+       "bars": 2
+      },
+      {
+       "entryT": 1775091600000,
+       "entry": 432.5,
+       "exitT": 1775538900000,
+       "exitPx": 470.5,
+       "ret": 0.0815063390160351,
+       "sameDay": false,
+       "days": 5,
+       "bars": 27
+      },
+      {
+       "entryT": 1775610000000,
+       "entry": 508,
+       "exitT": 1775705400000,
+       "exitPx": 535,
+       "ret": 0.04699744792804106,
+       "sameDay": false,
+       "days": 1,
+       "bars": 22
+      },
+      {
+       "entryT": 1776748500000,
+       "entry": 721,
+       "exitT": 1776828600000,
+       "exitPx": 700,
+       "ret": -0.03479774331286645,
+       "sameDay": false,
+       "days": 1,
+       "bars": 9
+      },
+      {
+       "entryT": 1776906000000,
+       "entry": 720,
+       "exitT": 1776910500000,
+       "exitPx": 640,
+       "ret": -0.11497227561835488,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1777510800000,
+       "entry": 648,
+       "exitT": 1777864500000,
+       "exitPx": 684,
+       "ret": 0.04938934240928905,
+       "sameDay": false,
+       "days": 4,
+       "bars": 27
+      },
+      {
+       "entryT": 1777942800000,
+       "entry": 706,
+       "exitT": 1778030100000,
+       "exitPx": 731,
+       "ret": 0.029362231058701616,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1779238800000,
+       "entry": 688,
+       "exitT": 1779684300000,
+       "exitPx": 853,
+       "ret": 0.23258292253306467,
+       "sameDay": false,
+       "days": 5,
+       "bars": 57
+      },
+      {
+       "entryT": 1781746200000,
+       "entry": 565,
+       "exitT": 1781752500000,
+       "exitPx": 535,
+       "ret": -0.05721051042088032,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1783041300000,
+       "entry": 551,
+       "exitT": 1783299600000,
+       "exitPx": 553,
+       "ret": -0.002233115451135581,
+       "sameDay": false,
+       "days": 3,
+       "bars": 17
+      },
+      {
+       "entryT": 1787103000000,
+       "entry": 495,
+       "exitT": 1787276700000,
+       "exitPx": 493,
+       "ret": -0.009858476922910198,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1788151500000,
+       "entry": 531,
+       "exitT": 1788311700000,
+       "exitPx": 530,
+       "ret": -0.0077139135112876955,
+       "sameDay": false,
+       "days": 2,
+       "bars": 22
+      },
+      {
+       "entryT": 1790740800000,
+       "entry": 487.5,
+       "exitT": 1791162000000,
+       "exitPx": 527,
+       "ret": 0.0747106399022417,
+       "sameDay": false,
+       "days": 5,
+       "bars": 42
+      },
+      {
+       "entryT": 1794368700000,
+       "entry": 359.5,
+       "exitT": 1794456900000,
+       "exitPx": 355.5,
+       "ret": -0.0169032425039104,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1794532500000,
+       "entry": 364,
+       "exitT": 1794790800000,
+       "exitPx": 341.5,
+       "ret": -0.06729376983951729,
+       "sameDay": false,
+       "days": 3,
+       "bars": 17
+      },
+      {
+       "entryT": 1795654800000,
+       "entry": 265,
+       "exitT": 1795746600000,
+       "exitPx": 247,
+       "ret": -0.07336941085368454,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1796000400000,
+       "entry": 268.5,
+       "exitT": 1796176800000,
+       "exitPx": 291,
+       "ret": 0.07746768118001701,
+       "sameDay": false,
+       "days": 2,
+       "bars": 40
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 29,
+      "winRate": 0.3448275862068966,
+      "avgWin": 0.08480093582891068,
+      "avgLoss": -0.03660390607891338,
+      "expectancy": 0.005259832509991467,
+      "profitFactor": 1.2193253745291355,
+      "totalCompound": 0.08294783738989175,
+      "maxDrawdown": -0.18225062247232016,
+      "worst": -0.11497227561835488,
+      "best": 0.23258292253306467,
+      "maxLosingStreak": 4,
+      "avgDays": 1.9655172413793103
+     }
+    },
+    "SYNC": {
+     "trades": [
+      {
+       "entryT": 1763959500000,
+       "entry": 158,
+       "exitT": 1764216900000,
+       "exitPx": 167,
+       "ret": 0.05078759603008742,
+       "sameDay": false,
+       "days": 3,
+       "bars": 52
+      },
+      {
+       "entryT": 1764647100000,
+       "entry": 169,
+       "exitT": 1764651600000,
+       "exitPx": 164,
+       "ret": -0.03380109379636964,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1765944000000,
+       "entry": 184,
+       "exitT": 1766028600000,
+       "exitPx": 181.5,
+       "ret": -0.019349261541433904,
+       "sameDay": false,
+       "days": 1,
+       "bars": 13
+      },
+      {
+       "entryT": 1766108700000,
+       "entry": 190,
+       "exitT": 1766113200000,
+       "exitPx": 186.5,
+       "ret": -0.022684845148295274,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1766119500000,
+       "entry": 194,
+       "exitT": 1766538000000,
+       "exitPx": 228,
+       "ret": 0.16839225752786802,
+       "sameDay": false,
+       "days": 5,
+       "bars": 39
+      },
+      {
+       "entryT": 1767153600000,
+       "entry": 227.5,
+       "exitT": 1767316500000,
+       "exitPx": 225.5,
+       "ret": -0.014581529013463546,
+       "sameDay": false,
+       "days": 2,
+       "bars": 6
+      },
+      {
+       "entryT": 1767328200000,
+       "entry": 226,
+       "exitT": 1767578400000,
+       "exitPx": 224.5,
+       "ret": -0.012440071570578248,
+       "sameDay": false,
+       "days": 3,
+       "bars": 6
+      },
+      {
+       "entryT": 1767931200000,
+       "entry": 219.5,
+       "exitT": 1768266000000,
+       "exitPx": 220.5,
+       "ret": -0.001312480512536296,
+       "sameDay": false,
+       "days": 4,
+       "bars": 19
+      },
+      {
+       "entryT": 1768874400000,
+       "entry": 206.5,
+       "exitT": 1768968000000,
+       "exitPx": 206.5,
+       "ret": -0.005841675612252462,
+       "sameDay": false,
+       "days": 1,
+       "bars": 20
+      },
+      {
+       "entryT": 1769479200000,
+       "entry": 210,
+       "exitT": 1769738400000,
+       "exitPx": 222.5,
+       "ret": 0.05333441512511339,
+       "sameDay": false,
+       "days": 3,
+       "bars": 42
+      },
+      {
+       "entryT": 1770782400000,
+       "entry": 267,
+       "exitT": 1772080200000,
+       "exitPx": 345,
+       "ret": 0.2845865989279883,
+       "sameDay": false,
+       "days": 15,
+       "bars": 58
+      },
+      {
+       "entryT": 1772766000000,
+       "entry": 343,
+       "exitT": 1772770500000,
+       "exitPx": 332,
+       "ret": -0.03627447505380621,
+       "sameDay": true,
+       "days": 0,
+       "bars": 4
+      },
+      {
+       "entryT": 1772774100000,
+       "entry": 343,
+       "exitT": 1773018000000,
+       "exitPx": 309,
+       "ret": -0.10438798181978426,
+       "sameDay": false,
+       "days": 3,
+       "bars": 1
+      },
+      {
+       "entryT": 1773194400000,
+       "entry": 338,
+       "exitT": 1773277200000,
+       "exitPx": 331.5,
+       "ret": -0.024960104927401527,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      },
+      {
+       "entryT": 1773279000000,
+       "entry": 341,
+       "exitT": 1773281700000,
+       "exitPx": 333,
+       "ret": -0.027702313060194217,
+       "sameDay": true,
+       "days": 0,
+       "bars": 2
+      },
+      {
+       "entryT": 1773630000000,
+       "entry": 335.5,
+       "exitT": 1773712800000,
+       "exitPx": 341,
+       "ret": 0.010456001836727014,
+       "sameDay": false,
+       "days": 1,
+       "bars": 11
+      },
+      {
+       "entryT": 1773801900000,
+       "entry": 353.5,
+       "exitT": 1774231200000,
+       "exitPx": 418.5,
+       "ret": 0.17695971359624418,
+       "sameDay": false,
+       "days": 5,
+       "bars": 51
+      },
+      {
+       "entryT": 1774403100000,
+       "entry": 437,
+       "exitT": 1774500300000,
+       "exitPx": 446.5,
+       "ret": 0.015770461874437647,
+       "sameDay": false,
+       "days": 1,
+       "bars": 30
+      },
+      {
+       "entryT": 1775008800000,
+       "entry": 422,
+       "exitT": 1775017800000,
+       "exitPx": 418,
+       "ret": -0.013781309501259331,
+       "sameDay": true,
+       "days": 0,
+       "bars": 8
+      },
+      {
+       "entryT": 1775091600000,
+       "entry": 432.5,
+       "exitT": 1775538900000,
+       "exitPx": 470.5,
+       "ret": 0.0815063390160351,
+       "sameDay": false,
+       "days": 5,
+       "bars": 27
+      },
+      {
+       "entryT": 1775793600000,
+       "entry": 545,
+       "exitT": 1776140100000,
+       "exitPx": 623,
+       "ret": 0.13644153411663607,
+       "sameDay": false,
+       "days": 4,
+       "bars": 32
+      },
+      {
+       "entryT": 1776391200000,
+       "entry": 628,
+       "exitT": 1776734100000,
+       "exitPx": 690,
+       "ret": 0.09230771310118735,
+       "sameDay": false,
+       "days": 4,
+       "bars": 26
+      },
+      {
+       "entryT": 1777345200000,
+       "entry": 624,
+       "exitT": 1777434300000,
+       "exitPx": 614,
+       "ret": -0.02177370004154333,
+       "sameDay": false,
+       "days": 1,
+       "bars": 19
+      },
+      {
+       "entryT": 1778472000000,
+       "entry": 692,
+       "exitT": 1778637600000,
+       "exitPx": 691,
+       "ret": -0.007278320589691467,
+       "sameDay": false,
+       "days": 2,
+       "bars": 22
+      },
+      {
+       "entryT": 1778724000000,
+       "entry": 721,
+       "exitT": 1778729400000,
+       "exitPx": 712,
+       "ret": -0.016772250721639792,
+       "sameDay": true,
+       "days": 0,
+       "bars": 5
+      },
+      {
+       "entryT": 1779080400000,
+       "entry": 693,
+       "exitT": 1779156000000,
+       "exitPx": 670,
+       "ret": -0.03883682923551113,
+       "sameDay": false,
+       "days": 1,
+       "bars": 5
+      },
+      {
+       "entryT": 1779238800000,
+       "entry": 688,
+       "exitT": 1779684300000,
+       "exitPx": 853,
+       "ret": 0.23258292253306467,
+       "sameDay": false,
+       "days": 5,
+       "bars": 57
+      },
+      {
+       "entryT": 1782352800000,
+       "entry": 560,
+       "exitT": 1782436500000,
+       "exitPx": 550,
+       "ret": -0.023594502833462427,
+       "sameDay": false,
+       "days": 1,
+       "bars": 12
+      },
+      {
+       "entryT": 1782796500000,
+       "entry": 530,
+       "exitT": 1782954000000,
+       "exitPx": 520,
+       "ret": -0.024599379845983815,
+       "sameDay": false,
+       "days": 2,
+       "bars": 15
+      },
+      {
+       "entryT": 1784605500000,
+       "entry": 376,
+       "exitT": 1784864700000,
+       "exitPx": 421,
+       "ret": 0.11314003874266398,
+       "sameDay": false,
+       "days": 3,
+       "bars": 53
+      },
+      {
+       "entryT": 1785722400000,
+       "entry": 387.5,
+       "exitT": 1785978000000,
+       "exitPx": 422.5,
+       "ret": 0.08395326981631812,
+       "sameDay": false,
+       "days": 3,
+       "bars": 39
+      },
+      {
+       "entryT": 1786071600000,
+       "entry": 475,
+       "exitT": 1786410900000,
+       "exitPx": 485,
+       "ret": 0.015087973322226444,
+       "sameDay": false,
+       "days": 4,
+       "bars": 27
+      },
+      {
+       "entryT": 1787103000000,
+       "entry": 495,
+       "exitT": 1787276700000,
+       "exitPx": 493,
+       "ret": -0.009858476922910198,
+       "sameDay": false,
+       "days": 2,
+       "bars": 37
+      },
+      {
+       "entryT": 1787712300000,
+       "entry": 489.5,
+       "exitT": 1787879700000,
+       "exitPx": 527,
+       "ret": 0.07031958519375459,
+       "sameDay": false,
+       "days": 2,
+       "bars": 30
+      },
+      {
+       "entryT": 1789695900000,
+       "entry": 466,
+       "exitT": 1790039700000,
+       "exitPx": 486,
+       "ret": 0.0368260636318567,
+       "sameDay": false,
+       "days": 4,
+       "bars": 34
+      },
+      {
+       "entryT": 1790646300000,
+       "entry": 482.5,
+       "exitT": 1790738100000,
+       "exitPx": 472.5,
+       "ret": -0.026445993216143715,
+       "sameDay": false,
+       "days": 1,
+       "bars": 24
+      },
+      {
+       "entryT": 1794195900000,
+       "entry": 320,
+       "exitT": 1794361500000,
+       "exitPx": 344,
+       "ret": 0.06872019871682844,
+       "sameDay": false,
+       "days": 2,
+       "bars": 27
+      },
+      {
+       "entryT": 1795484700000,
+       "entry": 257.5,
+       "exitT": 1795571100000,
+       "exitPx": 245,
+       "ret": -0.05410178844660929,
+       "sameDay": false,
+       "days": 1,
+       "bars": 10
+      }
+     ],
+     "open": null,
+     "from": 1762997400000,
+     "to": 1796793300000,
+     "stats": {
+      "n": 38,
+      "winRate": 0.4473684210526316,
+      "avgWin": 0.09948074606523749,
+      "avgLoss": -0.025732303971946195,
+      "expectancy": 0.03028406051837283,
+      "profitFactor": 3.129608317109856,
+      "totalCompound": 1.775739331345025,
+      "maxDrawdown": -0.1817332335636792,
+      "worst": -0.10438798181978426,
+      "best": 0.2845865989279883,
+      "maxLosingStreak": 4,
+      "avgDays": 2.5
+     }
+    },
     "ANY": {
      "trades": [
       {
@@ -3189,6 +7952,54 @@
    "avgDays": 2,
    "sameDayShare": 0.25,
    "avgBars": 19.166666666666668
+  },
+  "N10": {
+   "n": 82,
+   "winRate": 0.34146341463414637,
+   "avgWin": 0.08308281362777782,
+   "avgLoss": -0.03691133173293895,
+   "expectancy": 0.004062278878037504,
+   "profitFactor": 1.167120648702626,
+   "totalCompound": 0.1449988426276132,
+   "maxDrawdown": -0.12560063851234382,
+   "worst": -0.12419385708698427,
+   "best": 0.23258292253306467,
+   "maxLosingStreak": 9,
+   "avgDays": 2.097560975609756,
+   "sameDayShare": 0.2682926829268293,
+   "avgBars": 23.695121951219512
+  },
+  "N20": {
+   "n": 143,
+   "winRate": 0.3776223776223776,
+   "avgWin": 0.07718929123659518,
+   "avgLoss": -0.03373430961604535,
+   "expectancy": 0.008152924272364364,
+   "profitFactor": 1.3883180808885653,
+   "totalCompound": 1.3254151077846634,
+   "maxDrawdown": -0.17681112108813435,
+   "worst": -0.12419385708698427,
+   "best": 0.24493700080988168,
+   "maxLosingStreak": 12,
+   "avgDays": 1.8741258741258742,
+   "sameDayShare": 0.24475524475524477,
+   "avgBars": 23.923076923076923
+  },
+  "SYNC": {
+   "n": 206,
+   "winRate": 0.3786407766990291,
+   "avgWin": 0.07647454879208393,
+   "avgLoss": -0.03102042818456604,
+   "expectancy": 0.009681553389116969,
+   "profitFactor": 1.5022899713989901,
+   "totalCompound": 3.5153239072450413,
+   "maxDrawdown": -0.24512619800026325,
+   "worst": -0.10438798181978426,
+   "best": 0.44382378188005167,
+   "maxLosingStreak": 14,
+   "avgDays": 2.3106796116504853,
+   "sameDayShare": 0.15048543689320387,
+   "avgBars": 25.480582524271846
   },
   "ANY": {
    "n": 220,

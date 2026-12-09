@@ -164,3 +164,41 @@ function stats(trades) {
 }
 
 module.exports = { series, weeklyGate, runHourly, runDaily, stats, netReturn, dayOf, FEE, TAX };
+
+/*
+ * 15 分＋1 小時短線
+ *   進場：15 分 K 收盤翻多，而且這時「已收完的 1 小時 K」是多，且 1 小時翻多發生在最近 v.within 根以內
+ *         （v.within = Infinity 代表 1 小時只要是多就好）→ 用那根 15 分收盤價買
+ *   出場：15 分 K 收盤翻空 → 用收盤價賣；可反覆進出
+ *   當天買當天賣用當沖稅 0.15%，隔天以後賣用 0.3%
+ */
+function runIntraday(m15, h1, v = {}) {
+  const within = v.within == null ? Infinity : v.within;
+  const M = series(m15), H = series(h1);
+  const end = (b, min) => Math.min(b.t + min * 60000, dayOf(b.t) + 810 * 60000);
+  const trades = [];
+  let hk = -1, pos = null;
+  let lastFlip = -1;   // 最近一次 1 小時翻多的 index
+  for (let j = 1; j < m15.length; j++) {
+    const b = m15[j], bEnd = end(b, 15);
+    while (hk + 1 < h1.length && end(h1[hk + 1], 60) <= bEnd) { hk++; if (H.flipUp(hk)) lastFlip = hk; }
+    if (M.atrS[j] == null || hk < 0) continue;
+    if (pos) {
+      if (M.flipDn(j)) {
+        const same = dayOf(b.t) === dayOf(pos.t);
+        const tax = same ? 0.0015 : TAX;
+        const ret = (b.c * (1 - FEE - tax)) / (pos.px * (1 + FEE)) - 1;
+        trades.push({ entryT: pos.t, entry: pos.px, exitT: b.t, exitPx: b.c, ret, sameDay: same,
+          days: Math.max(0, Math.round((dayOf(b.t) - dayOf(pos.t)) / 86400000)), bars: j - pos.j });
+        pos = null;
+      }
+    } else if (M.flipUp(j) && H.trend[hk] === 1 && lastFlip >= 0 && hk - lastFlip < within) {
+      pos = { t: b.t, px: b.c, j };
+    }
+  }
+  let open = null;
+  if (pos) { const last = m15[m15.length - 1]; open = { entryT: pos.t, entry: pos.px, last: last.c, ret: netReturn(pos.px, [{ px: last.c, w: 1 }]) }; }
+  const startIdx = M.atrS.findIndex(x => x != null);
+  return { trades, open, from: m15[Math.max(0, startIdx)].t, to: m15[m15.length - 1].t };
+}
+module.exports.runIntraday = runIntraday;

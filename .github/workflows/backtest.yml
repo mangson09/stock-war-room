@@ -17,8 +17,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: 跑回測
+      - name: 跑回測（日線、1 小時）
+        if: ${{ !contains(github.event.head_commit.message, '[intraday]') }}
         run: node backtest/run.js
+      - name: 跑回測（15 分＋1 小時，7 檔持股）
+        env:
+          FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+        run: node backtest/run-intraday.js
       - name: 把結果存回分支
         run: |
           git config user.name "github-actions[bot]"

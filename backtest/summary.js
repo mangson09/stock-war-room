@@ -15,12 +15,18 @@ module.exports = out => {
     md += row(`${k} 只看持股 7 檔`, out.summary.hourly[k].hold) + '\n';
   }
   md += `\n## 只看日線（約 10 年）\n\n${head}\n`;
-  md += row('日線翻多買／翻空賣 全部', out.summary.daily.plain.all) + '\n' + row('同上 持股 7 檔', out.summary.daily.plain.hold) + '\n';
-  md += row('＋碰到目標1先賣一半 全部', out.summary.daily.halfT1.all) + '\n' + row('同上 持股 7 檔', out.summary.daily.halfT1.hold) + '\n';
+  for (const [k, v] of Object.entries(out.dailyVariants)) {
+    md += row(`${v.label} 全部`, out.summary.daily[k].all) + '\n' + row(`同上 持股 7 檔`, out.summary.daily[k].hold) + '\n';
+  }
   for (const k of [...Object.keys(out.variants)]) {
     md += `\n## 各股：1 小時策略 ${k}\n\n| 股票 | 期間 | 交易數 | 勝率 | 每筆平均 | 獲利因子 | 累積報酬 | 最大回撤 | 同期買進持有 | 目前持有中 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
     ok.forEach(s => { const h = s.hourly[k], st = h.stats;
       md += `| ${s.code} ${s.name}${s.hold ? ' ★' : ''} | ${d(h.from)}~${d(h.to)} | ${st.n} | ${pct(st.winRate)} | ${pct(st.expectancy)} | ${num(st.profitFactor)} | ${pct(st.totalCompound)} | ${pct(st.maxDrawdown)} | ${pct(s.bhHourlyPeriod)} | ${h.open ? pct(h.open.ret) : ''} |\n`; });
+  }
+  for (const k of Object.keys(out.dailyVariants).filter(k => k !== 'plain')) {
+    md += `\n## 各股：只看日線 ${k}\n\n| 股票 | 期間 | 交易數 | 勝率 | 每筆平均 | 獲利因子 | 累積報酬 | 最大回撤 | 同期買進持有 | 目前持有中 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
+    ok.forEach(s => { const h = s.daily[k], st = h.stats;
+      md += `| ${s.code} ${s.name}${s.hold ? ' ★' : ''} | ${d(h.from)}~${d(h.to)} | ${st.n} | ${pct(st.winRate)} | ${pct(st.expectancy)} | ${num(st.profitFactor)} | ${pct(st.totalCompound)} | ${pct(st.maxDrawdown)} | ${pct(s.bhDailyPeriod)} | ${h.open ? pct(h.open.ret) : ''} |\n`; });
   }
   md += `\n## 各股：只看日線\n\n| 股票 | 期間 | 交易數 | 勝率 | 每筆平均 | 獲利因子 | 累積報酬 | 最大回撤 | 同期買進持有 | 目前持有中 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
   ok.forEach(s => { const h = s.daily.plain, st = h.stats;

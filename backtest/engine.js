@@ -75,7 +75,7 @@ function runHourly(h1, d1, variant) {
         pos.legs.push({ px, w: 0.5 }); pos.rem = 0.5; pos.half = true;
       }
       if (variant.exit1h && H.flipDn(j)) close(b.c, b.t, '1小時翻空');
-    } else if (dailyKnown === 1 && H.flipUp(j)) {
+    } else if (dailyKnown === 1 && H.flipUp(j) && (!variant.gate || variant.gate(b.t))) {
       pos = { t: b.t, px: b.c, t1: b.c + H.atrS[j] * 5, legs: [], rem: 1, half: false };
     }
   }
@@ -112,7 +112,7 @@ function runDaily(d1, variant = {}) {
           ret: netReturn(pos.px, pos.legs), days: Math.round((b.t - pos.t) / 86400000) });
         pos = null;
       }
-    } else if (D.flipUp(i)) {
+    } else if (D.flipUp(i) && (!variant.gate || variant.gate(b.t))) {
       pos = { t: b.t, px: b.c, t1: b.c + D.atrS[i] * 5, legs: [], rem: 1, half: false };
     }
   }
@@ -124,6 +124,21 @@ function runDaily(d1, variant = {}) {
   }
   const startIdx = D.atrS.findIndex(v => v != null);
   return { trades, open, from: d1[Math.max(0, startIdx)].t, to: d1[d1.length - 1].t };
+}
+
+/*
+ * 週線濾網：回傳 gate(t)，t 那天「上一個已收完的週 K」週線不是空（-1）才放行
+ * w1 = 週 K（t = 該週第一天 00:00 台北時間）。週線資料不夠算指標時（趨勢 0）視為放行
+ */
+function weeklyGate(w1, mode = 'notShort') {
+  const W = series(w1);
+  return t => {
+    const day = dayOf(t);
+    let k = -1;
+    for (let i = w1.length - 1; i >= 0; i--) if (w1[i].t + 7 * 86400e3 <= day) { k = i; break; }
+    if (k < 0) return mode !== 'long';
+    return mode === 'long' ? W.trend[k] === 1 : W.trend[k] !== -1;
+  };
 }
 
 // 統計
@@ -148,4 +163,4 @@ function stats(trades) {
   };
 }
 
-module.exports = { series, runHourly, runDaily, stats, netReturn, dayOf, FEE, TAX };
+module.exports = { series, weeklyGate, runHourly, runDaily, stats, netReturn, dayOf, FEE, TAX };

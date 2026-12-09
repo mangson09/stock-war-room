@@ -69,29 +69,38 @@ async function yahoo(sym, interval, range, tfMin) {
   return bars;
 }
 
-const VARIANTS = {
+const BASE = {
   A: { label: '日線多＋1小時翻多進場，日線翻空才出場', exit1h: false, halfT1: false },
   B: { label: '同上，但 1 小時翻空就先出場', exit1h: true, halfT1: false },
   C: { label: 'A ＋ 碰到目標 1 先賣一半', exit1h: false, halfT1: true },
   D: { label: 'B ＋ 碰到目標 1 先賣一半', exit1h: true, halfT1: true },
 };
+// 每一種再加「週線不是空」（W）的版本
+const VARIANTS = {};
+for (const [k, v] of Object.entries(BASE)) { VARIANTS[k] = v; VARIANTS[k + 'W'] = { ...v, weekly: true, label: v.label + '＋週線不是空' }; }
+const DAILY = { plain: { label: '日線翻多買／翻空賣' }, halfT1: { label: '＋碰到目標1先賣一半', halfT1: true } };
+for (const [k, v] of Object.entries({ ...DAILY })) DAILY[k + 'W'] = { ...v, weekly: true, label: v.label + '＋週線不是空' };
 
 (async () => {
-  const out = { generated: new Date().toISOString(), variants: VARIANTS, stocks: [] };
+  const out = { generated: new Date().toISOString(), variants: VARIANTS, dailyVariants: DAILY, stocks: [] };
   for (const s of STOCKS) {
     const rec = { code: s.code, name: s.name, hold: s.hold };
     try {
       const d10 = await yahoo(s.yf, '1d', '10y', 0); await sleep(800);
       const h1 = await yahoo(s.yf, '60m', '730d', 60); await sleep(800);
+      const w1 = await yahoo(s.yf, '1wk', 'max', 0); await sleep(800);
+      const gate = E.weeklyGate(w1);
+      rec.weeklyBars = w1.length;
       rec.dailyBars = d10.length; rec.h1Bars = h1.length;
       rec.bh2y = null;
       rec.hourly = {};
-      for (const [k, v] of Object.entries(VARIANTS)) rec.hourly[k] = E.runHourly(h1, d10, v);
+      for (const [k, v] of Object.entries(VARIANTS)) rec.hourly[k] = E.runHourly(h1, d10, v.weekly ? { ...v, gate } : v);
       // 同期間買進持有的報酬（比較用）
       const from = rec.hourly.A.from;
       const firstD = d10.find(b => b.t >= E.dayOf(from));
       rec.bhHourlyPeriod = firstD ? E.netReturn(firstD.c, [{ px: d10[d10.length - 1].c, w: 1 }]) : null;
-      rec.daily = { plain: E.runDaily(d10), halfT1: E.runDaily(d10, { halfT1: true }) };
+      rec.daily = {};
+      for (const [k, v] of Object.entries(DAILY)) rec.daily[k] = E.runDaily(d10, v.weekly ? { ...v, gate } : v);
       const fd = d10.find(b => b.t >= rec.daily.plain.from);
       rec.bhDailyPeriod = fd ? E.netReturn(fd.c, [{ px: d10[d10.length - 1].c, w: 1 }]) : null;
       console.log(`${s.code} ${s.name}: 日線 ${d10.length} 根, 1小時 ${h1.length} 根, A 交易 ${rec.hourly.A.trades.length} 筆, 日線版 ${rec.daily.plain.trades.length} 筆`);
@@ -107,7 +116,7 @@ const VARIANTS = {
     out.summary.hourly[k] = { all: E.stats(ok.flatMap(s => s.hourly[k].trades)), hold: E.stats(ok.filter(s => s.hold).flatMap(s => s.hourly[k].trades)) };
     ok.forEach(s => { s.hourly[k].stats = E.stats(s.hourly[k].trades); });
   }
-  for (const k of ['plain', 'halfT1']) {
+  for (const k of Object.keys(DAILY)) {
     out.summary.daily[k] = { all: E.stats(ok.flatMap(s => s.daily[k].trades)), hold: E.stats(ok.filter(s => s.hold).flatMap(s => s.daily[k].trades)) };
     ok.forEach(s => { s.daily[k].stats = E.stats(s.daily[k].trades); });
   }
@@ -117,7 +126,7 @@ const VARIANTS = {
     out.summary.hourly[k].all.maxDrawdown = med(ok.map(s => s.hourly[k].stats.maxDrawdown));
     out.summary.hourly[k].hold.maxDrawdown = med(ok.filter(s => s.hold).map(s => s.hourly[k].stats.maxDrawdown));
   }
-  for (const k of ['plain', 'halfT1']) {
+  for (const k of Object.keys(DAILY)) {
     out.summary.daily[k].all.maxDrawdown = med(ok.map(s => s.daily[k].stats.maxDrawdown));
     out.summary.daily[k].hold.maxDrawdown = med(ok.filter(s => s.hold).map(s => s.daily[k].stats.maxDrawdown));
   }

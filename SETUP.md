@@ -91,6 +91,23 @@ https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳�
 **免費額度**：Cloudflare 免費方案每次執行有 10 毫秒運算上限，所以每分鐘只抓 2 份 K 線分批算。
 如果 Worker 的 Logs 出現「Exceeded CPU」，加一個 Text 變數 `BUDGET` 值填 `1`。
 
+## 富果即時 K 線（選填，讓上市股 15 分、1 小時 K 不延遲）
+
+Yahoo 的上市股 K 線延遲約 20 分鐘。設定富果（Fugle）免費 API Key 之後：
+- 面板上個股「今天」的 15 分、1 小時 K 改用富果即時資料，歷史 K 線仍用 Yahoo
+- Telegram 推播的 1 小時訊號，從「收盤後約 25～30 分鐘」提早到「收盤後 1～3 分鐘」
+
+富果免費方案每分鐘可以呼叫 60 次。Worker 會把同一份資料快取 20 秒，一般使用不會超過。
+
+1. 到 https://developer.fugle.tw 登入（沒有帳號就先註冊），申請「行情 API」的 API Key
+2. Cloudflare → stock-proxy → Settings → Variables and Secrets → Add：類型 **Secret**，名稱 `FUGLE_KEY`，值貼上 API Key，按 Deploy
+3. 把 Worker 程式碼換成最新的 [`worker.js`](worker.js)，按 Deploy
+4. 打開面板，最上方的資料說明出現「✅ 富果即時」就成功了
+
+API Key 只放在 Cloudflare 的機密欄位，**不要貼到聊天或 GitHub**。
+富果的資料只限自己使用，Worker 也只允許你的戰情室網頁讀取；不要把裝了 Worker 網址的面板分享給別人用。
+沒設定或富果暫時連不上時，面板和推播會自動退回 Yahoo。
+
 ## 常見問題
 
 - **出現「不允許的網站」**：代表 Worker 有在運作，但網址不在允許清單裡。正常使用不會出現。

@@ -86,6 +86,35 @@ async function fetchYahoo(sym, tf) {
   return bars;
 }
 
+// 富果即時 K 線（今天的 15 分、1 小時）：要用你自己的 Worker，而且 Worker 設好 FUGLE_KEY 才有
+// 回傳 null 代表沒設定或抓不到，面板會自動退回 Yahoo（上市股延遲約 20 分鐘）
+let fugleOff = false;   // Worker 回覆「還沒設定」時，這次開網頁就不再問
+async function fetchFugleToday(code, tf) {
+  const w = getProxy();
+  if (!w || fugleOff || !/^\d{4,6}[A-Z]?$/.test(code)) return null;
+  const r = await fetch(`${w}/fugle?symbol=${code}&tf=${tf.min}`, { cache: 'no-store' });
+  if (r.status === 501 || r.status === 404) { fugleOff = true; return null; }
+  if (!r.ok) throw new Error('富果 HTTP ' + r.status);
+  const j = await r.json();
+  const bars = [];
+  (j.data || []).forEach(d => {
+    const start = barStart(Date.parse(d.date), tf.min);
+    const prev = bars[bars.length - 1];
+    if (prev && prev.t === start) {          // 13:30 收盤競價併入最後一根
+      prev.h = Math.max(prev.h, d.high); prev.l = Math.min(prev.l, d.low); prev.c = d.close; prev.v += d.volume || 0;
+    } else if (!prev || start > prev.t) {
+      bars.push({ t: start, o: d.open, h: d.high, l: d.low, c: d.close, v: d.volume || 0 });
+    }
+  });
+  return bars;
+}
+// 用富果今天的 K 棒取代 Yahoo 同一段時間（含延遲缺掉）的 K 棒
+function mergeToday(yahooBars, todayBars) {
+  if (!todayBars || !todayBars.length) return yahooBars;
+  const first = todayBars[0].t;
+  return yahooBars.filter(b => b.t < first).concat(todayBars);
+}
+
 async function fetchFinMindDaily(sym) {
   const start = new Date(Date.now() - 5 * 365 * 86400000).toISOString().slice(0, 10);
   const u = `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=${sym.fm}&start_date=${start}`;

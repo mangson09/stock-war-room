@@ -6,6 +6,6 @@
 - `tt.js`：Target Trend 計算（與 TradingView「戰情室 Target Trend 多週期通知」同算法）
 - `candidates.html`：優質候選頁（成交金額快篩 → Target Trend 掃描 → 一鍵加入戰情室）
 - `data.js`：共用的資料抓取與時間工具
-- `worker.js`：Cloudflare Worker 資料代理 + Telegram 排程推播（翻多進場、翻空出場、減碼價、出場價），設定方式見 [SETUP.md](SETUP.md)
+- `worker.js`：Cloudflare Worker 資料代理 + Telegram 排程推播 + 富果即時 K 線轉接（選填），設定方式見 [SETUP.md](SETUP.md)
 
 ⚠️ 所有價位僅供參考，最終交易決策請自行負責。

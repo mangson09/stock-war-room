@@ -70,6 +70,9 @@ td.mono, .mono { font-family: var(--mono); }
     　🟢 <b>進場候選</b>＝日線多 ＋ 1 小時<b>剛轉多</b>（最近 10 根小時 K 內出現綠色三角形）＋ 1 小時目標 1 還沒到 ＋ <b>報酬風險比 ≥ 1.5</b><br>
     　🟡 <b>即將轉多</b>＝日線多、1 小時還是空，但價格離 1 小時翻多門檻不到 2%（先放觀察）<br>
     ③ 15 分線只用來挑進場時機：15 分也轉多時，時機比較好。<br>
+    ④ <b>只用收完的 K 棒</b>：盤中還在跑的那根不算，訊號不會一下有、一下沒有。入選的會用富果即時 K 線再確認一次。<br>
+    ⑤ <b>降級成觀察</b>：符合進場條件，但①離最近 20 天高點不到 2%（上方有壓力）、②日線高點連續 3 天下降、或③大盤（加權指數）1 小時偏空，都先放觀察，並寫出原因。<br>
+    ⑥ 每檔進場候選都有<b>有效條件</b>：價格超過「最高進場價」報酬風險比就不到 1.5，不追；開盤跳空高於它也不追；跌破停損就失效。<br>
     <b>報酬風險比</b>＝（1 小時目標 1 − 現價）÷（現價 − 1 小時翻空門檻）。例如 2.0 代表「可能賺的」是「可能賠的」2 倍。
   </div>
 
@@ -172,13 +175,52 @@ function classify(s, d, h) {
     const rr = (target - price) / (price - h.lower);
     if (h.signal.barsAgo <= 10 && !h.signal.hits[0] && rr >= 1.5) {
       const dNext = d.signal ? d.signal.targets.find((t, k) => !d.signal.hits[k] && t > price) : null;
-      return { type: 'entry', price, stop: h.lower, target, rr, dNext, since: h.signal.t, barsAgo: h.signal.barsAgo, dLower: d.lower };
+      // 有效條件：價格超過 maxEntry，報酬風險比就低於 1.5（不追）；跌破停損就失效
+      const maxEntry = (target + 1.5 * h.lower) / 2.5;
+      return { type: 'entry', price, stop: h.lower, target, rr, dNext, since: h.signal.t, barsAgo: h.signal.barsAgo, dLower: d.lower, maxEntry };
     }
   }
   if (d.trend === 1 && h.trend === -1 && h.upper && (h.upper - price) / price <= 0.02 && h.upper >= price) {
-    return { type: 'watch', price, flipAt: h.upper, gap: (h.upper - price) / price, dLower: d.lower };
+    return { type: 'watch', price, flipAt: h.upper, gap: (h.upper - price) / price, dLower: d.lower,
+      why: [`離 1 小時翻多門檻 ${fmtPx(h.upper)} 還差 ${((h.upper - price) / price * 100).toFixed(1)}%`] };
   }
   return null;
+}
+
+// ① 只用「確定收完」的 K 棒：還在跑的那根（盤中）不算，訊號才不會一下有、一下沒有
+// delayMin：Yahoo 上市股延遲約 20 分鐘，所以 K 棒收完 22 分鐘後才算數；換成富果即時資料時只要 1 分鐘
+function closedOnly(bars, tf, now, delayMin) {
+  const today = twDayStart(now), afterClose = twParts(now).min >= 840;   // 日 K：14:00 後才算收完
+  const out = bars.filter(b => tf.min ? barEnd(b.t, tf.min) + delayMin * 60000 <= now : (b.t < today || afterClose));
+  return out.length ? out : bars;
+}
+// ③ 壓力檢查：離最近 20 天高點不到 2%，或日線高點連續 3 天下降
+function resistanceNotes(dBars, price) {
+  const notes = [];
+  const last20 = dBars.slice(-20);
+  if (last20.length) {
+    const hi = Math.max(...last20.map(b => b.h));
+    if (price < hi && (hi - price) / price < 0.02) notes.push(`上方壓力 ${fmtPx(hi)}（20 日高點，只差 ${((hi - price) / price * 100).toFixed(1)}%）`);
+  }
+  const h3 = dBars.slice(-3).map(b => b.h);
+  if (h3.length === 3 && h3[0] > h3[1] && h3[1] > h3[2]) notes.push(`日線高點一天比一天低（${h3.map(fmtPx).join('→')}）`);
+  return notes;
+}
+// 進場候選碰到壓力或大盤偏空 → 降級成觀察，寫出原因
+function applyFilters(c, dBars, mktNote) {
+  if (!c || c.type !== 'entry') return c;
+  const notes = resistanceNotes(dBars, c.price);
+  if (mktNote) notes.push(mktNote);
+  if (!notes.length) return c;
+  return { ...c, type: 'watch', downgraded: true, why: notes };
+}
+// ② 富果即時 K 線（只有入選的才抓，避免超過免費方案每分鐘 60 次）
+async function withFugleToday(code, bars, tf) {
+  try {
+    const today = await fetchFugleToday(code, tf);
+    if (today && today.length) return { bars: mergeToday(bars, today), fugle: true };
+  } catch (e) { /* 抓不到就用 Yahoo */ }
+  return { bars, fugle: false };
 }
 
 async function scan() {
@@ -194,6 +236,13 @@ async function scan() {
     }
     const found = [];
     let done = 0;
+    const now = Date.now();
+    // ④ 大盤濾網：加權指數 1 小時（收完的 K 棒）偏空時，進場候選全部降級
+    let mktNote = '';
+    try {
+      const ix = TT.targetTrend(closedOnly(await fetchYahoo({ yf: '^TWII' }, SCAN_TFS.h1), SCAN_TFS.h1, now, 22), 10);
+      if (ix.ready && ix.trend === -1) mktNote = '大盤（加權指數）1 小時偏空';
+    } catch (e) { /* 抓不到大盤就不套用 */ }
     await pool(list, 4, async s => {
       try {
         const [db, hb] = await Promise.all([fetchYahoo(makeStock(s), SCAN_TFS.d1), fetchYahoo(makeStock(s), SCAN_TFS.h1)]);
@@ -201,21 +250,38 @@ async function scan() {
         if (s.close == null && lastD) s.close = lastD.c;                 // Yahoo 排行來的上櫃股，用日 K 補上價格和成交金額
         if (s.value == null && lastD) s.value = lastD.c * (lastD.v || 0);
         if (s.close < 10) { done++; return; }
-        const c = classify(s, TT.targetTrend(db, 10), TT.targetTrend(hb, 10));
-        if (c) found.push({ ...s, ...c });
+        const dC = closedOnly(db, SCAN_TFS.d1, now, 0), hC = closedOnly(hb, SCAN_TFS.h1, now, 22);
+        const c = classify(s, TT.targetTrend(dC, 10), TT.targetTrend(hC, 10));
+        if (c) found.push({ ...s, ...c, _d: dC, _h: hb });
       } catch (e) { /* 單檔失敗就略過 */ }
       done++;
       prog.textContent = `Target Trend 掃描中 ${done}/${list.length}...`;
     });
-    // ③ 只對入選的再抓 15 分線
-    prog.textContent = '檢查 15 分線時機...';
-    await pool(found, 4, async s => {
-      try { const r = TT.targetTrend(await fetchYahoo(makeStock(s), SCAN_TFS.m15), 10); s.m15 = r.ready ? r.trend : 0; } catch (e) { s.m15 = 0; }
+    // 入選的再用富果即時 K 線重新確認 1 小時（收完 1 分鐘就算數），並檢查 15 分線時機
+    prog.textContent = '用即時 K 線再確認、檢查 15 分線時機...';
+    const rows = [];
+    await pool(found, 3, async s => {
+      let c = s;
+      const fh = await withFugleToday(s.code, s._h, SCAN_TFS.h1);
+      if (fh.fugle) {
+        const again = classify(s, TT.targetTrend(s._d, 10), TT.targetTrend(closedOnly(fh.bars, SCAN_TFS.h1, now, 1), 10));
+        c = again ? { ...s, ...again } : null;
+      }
+      if (!c) return;   // 用即時資料確認後已經不符合
+      c = applyFilters(c, s._d, mktNote);
+      try {
+        const fm = await withFugleToday(s.code, await fetchYahoo(makeStock(s), SCAN_TFS.m15), SCAN_TFS.m15);
+        const r = TT.targetTrend(closedOnly(fm.bars, SCAN_TFS.m15, now, fm.fugle ? 1 : 22), 10);
+        c.m15 = r.ready ? r.trend : 0;
+      } catch (e) { c.m15 = 0; }
+      c.live = fh.fugle;
+      delete c._d; delete c._h;
+      rows.push(c);
     });
-    const result = { time: Date.now(), scanned: list.length, rows: found, errs };
+    const result = { time: now, scanned: list.length, rows, errs, mktNote };
     localStorage.setItem('ttCandidates', JSON.stringify(result));
     render(result);
-    prog.textContent = `✅ 完成：掃描 ${list.length} 檔，找到 ${found.filter(x => x.type === 'entry').length} 檔進場候選、${found.filter(x => x.type === 'watch').length} 檔觀察`;
+    prog.textContent = `✅ 完成：掃描 ${list.length} 檔，找到 ${rows.filter(x => x.type === 'entry').length} 檔進場候選、${rows.filter(x => x.type === 'watch').length} 檔觀察`;
   } catch (e) {
     prog.innerHTML = `<span style="color:var(--red)">❌ 掃描失敗：${e.message}</span>`;
   } finally {
@@ -228,6 +294,11 @@ function addBtn(s) {
   return inWatch ? '<span class="sub">已在戰情室</span>'
     : `<button class="btn primary" onclick="addToWatch('${s.code}', this)">＋ 加入戰情室</button>`;
 }
+// ② 有效條件：超過最高進場價就不追（報酬風險比會低於 1.5），跌破停損就失效
+function validity(s) {
+  if (!s.maxEntry) return '—';
+  return `價格 ≤ <b class="mono">${fmtPx(s.maxEntry)}</b> 才有效<br>開盤跳空高於 ${fmtPx(s.maxEntry)} 不追<br>跌破 ${fmtPx(s.stop)} 失效`;
+}
 function m15Pill(v) { return v === 1 ? '<span class="pill long">▲ 多</span>' : v === -1 ? '<span class="pill short">▼ 空</span>' : '<span class="pill none">—</span>'; }
 function nameCell(s) { return `<b>${s.name}</b> <span class="sub mono">${s.code} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span>`; }
 const yi = v => (v / 1e8).toFixed(1);
@@ -239,24 +310,28 @@ function render(res) {
   const watch = res.rows.filter(r => r.type === 'watch').sort((a, b) => a.gap - b.gap);
 
   document.getElementById('entry-box').innerHTML = !entry.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
-    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>1 小時轉多</th><th>15 分</th><th>停損<br><span class="sub">1h 翻空門檻</span></th><th>目標<br><span class="sub">1h 目標 1</span></th><th>報酬風險比</th><th>日線下一目標</th><th></th></tr>` +
+    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>1 小時轉多</th><th>15 分</th><th>停損<br><span class="sub">1h 翻空門檻</span></th><th>目標<br><span class="sub">1h 目標 1</span></th><th>報酬風險比</th><th>有效條件</th><th>日線下一目標</th><th></th></tr>` +
     entry.map(s => `<tr><td>${nameCell(s)}</td><td class="mono">${yi(s.value)}</td><td class="mono">${fmtPx(s.price)}</td>
       <td class="mono">${fmtTime(s.since)}<br><span class="sub">${s.barsAgo} 根前</span></td><td>${m15Pill(s.m15)}</td>
       <td class="mono">${fmtPx(s.stop)}<br><span class="sub">${((s.stop - s.price) / s.price * 100).toFixed(1)}%</span></td>
       <td class="mono">${fmtPx(s.target)}<br><span class="sub">+${((s.target - s.price) / s.price * 100).toFixed(1)}%</span></td>
-      <td class="mono ${s.rr >= 2 ? 'rr-good' : ''}">${s.rr.toFixed(1)}</td><td class="mono">${s.dNext ? fmtPx(s.dNext) : '—'}</td><td>${addBtn(s)}</td></tr>`).join('') +
+      <td class="mono ${s.rr >= 2 ? 'rr-good' : ''}">${s.rr.toFixed(1)}</td>
+      <td class="sub">${validity(s)}</td>
+      <td class="mono">${s.dNext ? fmtPx(s.dNext) : '—'}</td><td>${addBtn(s)}</td></tr>`).join('') +
     '</table></div>';
 
   document.getElementById('watch-box').innerHTML = !watch.length ? '<div class="empty">目前沒有</div>' :
-    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>1 小時翻多門檻</th><th>距離</th><th>15 分</th><th>日線翻空門檻</th><th></th></tr>` +
+    `<div class="table-wrap"><table><tr><th>股票</th><th>成交金額(億)</th><th>現價</th><th>為什麼只能觀察</th><th>15 分</th><th>日線翻空門檻</th><th></th></tr>` +
     watch.map(s => `<tr><td>${nameCell(s)}</td><td class="mono">${yi(s.value)}</td><td class="mono">${fmtPx(s.price)}</td>
-      <td class="mono">${fmtPx(s.flipAt)}</td><td class="mono">+${(s.gap * 100).toFixed(1)}%</td><td>${m15Pill(s.m15)}</td>
+      <td class="sub">${s.downgraded ? '⚠️ 符合進場條件，但：<br>' : ''}${(s.why || [`離 1 小時翻多門檻 ${fmtPx(s.flipAt)} 還差 ${(s.gap * 100).toFixed(1)}%`]).join('<br>')}${s.downgraded ? `<br>${validity(s)}` : ''}</td>
+      <td>${m15Pill(s.m15)}</td>
       <td class="mono">${fmtPx(s.dLower)}</td><td>${addBtn(s)}</td></tr>`).join('') +
     '</table></div>';
 
   const meta = document.getElementById('meta');
   meta.style.display = 'block';
-  meta.innerHTML = `上次掃描：${fmtTime(res.time)}（掃描 ${res.scanned} 檔）。現價是 Yahoo 最後一根 1 小時 K 的收盤價（上市股約延遲 20 分鐘）。` +
+  meta.innerHTML = `上次掃描：${fmtTime(res.time)}（掃描 ${res.scanned} 檔）。只用收完的 K 棒判斷；現價是最後一根收完的 1 小時 K 收盤價（入選的有用富果即時資料再確認）。` +
+    (res.mktNote ? `<br><span style="color:var(--yellow)">⚠ ${res.mktNote}：所有進場候選都先降級成觀察。</span>` : '') +
     `<br>加入戰情室後，回主畫面就會看到完整的多空與進出場建議；不要了可以在卡片上按「✕ 移出戰情室」。` +
     (res.errs && res.errs.length ? `<br><span style="color:var(--yellow)">⚠ ${res.errs.join('；')}</span>` : '');
 }

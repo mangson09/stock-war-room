@@ -147,7 +147,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
     <b>翻空門檻 / 翻多門檻</b>：該週期 K 棒「收盤」跌破 / 站上這個價位，就會出現新的三角形。<br>
     <b>使用分工（你的方法）</b>：日線定方向 → 1 小時找進場 → 15 分只用來微調買點，不單獨當進場理由。小週期跟大週期反方向時，當作雜訊。<br>
     <b>停利目標</b>沿用 Target Trend 原版：訊號價 ± ATR 值 × 5 / 10 / 15；已達成的目標會被劃掉。<br>
-    <b>盤中暫定</b>：三角形出現在還沒收完的 K 棒上，收盤前可能消失，要等 K 棒收完才算數。
+    <b>多空只看收完的 K 棒</b>，不會一下轉多、一下又變空。<b>⚡ 盤中可能轉多／轉空</b>：還沒收完的這根 K 棒正在穿越門檻，收盤前可能消失，要等後面寫的時間收完才算數。
   </div>
 
   <div class="section-header">
@@ -336,8 +336,18 @@ function compute() {
         bars = bars.map(b => ({ t: b.t, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
       }
       const used = withLive(bars, tf, live[sym.code], now);
-      const r = TT.targetTrend(used, 10);
+      // 多空只看「收完的 K 棒」：還在跑的那根不算，才不會一下轉多、一下又變空
+      const forming = used.length > 1 && used[used.length - 1].forming;
+      const closed = forming ? used.slice(0, -1) : used;
+      const r = TT.targetTrend(closed, 10);
       if (used.delayedTo) r.delayedTo = used.delayedTo;
+      if (forming) {
+        // 把還在跑的那根也算進去看看：如果會翻轉，就另外標「盤中可能轉多／轉空」
+        const rl = TT.targetTrend(used, 10);
+        if (rl.ready && r.ready && rl.trend && rl.trend !== r.trend) {
+          r.pending = { dir: rl.trend, at: barEnd(used[used.length - 1].t, tf.min) };
+        }
+      }
       results[sym.code][tf.key] = r;
     });
   });
@@ -456,8 +466,8 @@ function tfBox(sym, tf, r) {
   const st = r.trend === 1 ? '▲ 多' : '▼ 空';
   const since = r.signal ? (tf.min ? fmtTime(r.signal.t) : fmtDate(r.signal.t)) : '';
   const flip = r.trend === 1 ? `翻空 ${px(sym, r.lower)}` : `翻多 ${px(sym, r.upper)}`;
-  const tent = r.delayedTo ? `<div class="tentative">延遲：算到 ${fmtTime(r.delayedTo, false)}</div>`
-    : r.signal && r.signal.onLiveBar ? '<div class="tentative">盤中暫定</div>' : '';
+  const tent = (r.pending ? `<div class="tentative">⚡ 盤中可能${r.pending.dir === 1 ? '轉多' : '轉空'}（${fmtTime(r.pending.at, false)} 收盤確認）</div>` : '')
+    + (r.delayedTo ? `<div class="tentative">延遲：算到 ${fmtTime(r.delayedTo, false)}</div>` : '');
   return `<div class="tf ${cls}"><div class="tf-name">${tf.label}</div><div class="tf-state">${st}</div>
     <div class="tf-meta">自 ${since} @${r.signal ? px(sym, r.signal.entry) : '—'}<br>${flip}</div>${tent}</div>`;
 }

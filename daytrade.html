@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>股市戰情室 · 當沖・隔日衝</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+:root {
+  --bg: #0a0e1a; --bg2: #0f1525; --bg3: #141c30; --card: #111827;
+  --border: #1e2d4a; --border2: #243552; --accent: #3b82f6;
+  --long: #14b8a6; --long-bg: rgba(20,184,166,0.12); --short: #c27a14; --short-bg: rgba(194,122,20,0.14);
+  --red: #ef4444; --green: #10b981; --yellow: #f59e0b;
+  --text: #e2e8f0; --text2: #94a3b8; --text3: #64748b;
+  --mono: 'Space Mono', monospace; --sans: 'Noto Sans TC', sans-serif;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; }
+.container { max-width: 1400px; margin: 0 auto; padding: 0 20px; }
+header { border-bottom: 1px solid var(--border); padding: 14px 0; background: rgba(10,14,26,0.95); position: sticky; top: 0; z-index: 100; }
+.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-badge { background: var(--red); color: #fff; font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px; }
+.logo h1 { font-family: var(--mono); font-size: 16px; letter-spacing: 1px; }
+.header-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.update-time { font-size: 11px; color: var(--text3); font-family: var(--mono); }
+.btn { background: transparent; border: 1px solid var(--border2); color: var(--text2); padding: 5px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; font-family: var(--sans); text-decoration: none; display: inline-block; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { border-color: var(--long); color: var(--long); }
+.btn.small { padding: 2px 8px; font-size: 11px; }
+input[type=text] { background: var(--bg3); color: var(--text); border: 1px solid var(--border2); border-radius: 4px; padding: 5px 8px; font-size: 12px; width: 90px; font-family: var(--mono); }
+textarea { width: 100%; min-height: 70px; background: var(--bg3); color: var(--text); border: 1px solid var(--border2); border-radius: 6px; padding: 8px; font-family: var(--sans); font-size: 12.5px; }
+.notice { margin: 16px 0 0; padding: 10px 14px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg2); font-size: 12.5px; color: var(--text2); line-height: 1.8; }
+.notice b { color: var(--text); }
+.notice.warn { border-color: rgba(245,158,11,.5); color: #fcd34d; }
+.phase { margin-top: 16px; padding: 14px 16px; border-radius: 8px; border: 1px solid rgba(59,130,246,.5); background: rgba(59,130,246,.08); }
+.phase .now { font-size: 15px; font-weight: 700; line-height: 1.7; }
+.phase .mantra { margin-top: 6px; font-size: 12px; color: var(--yellow); }
+.section-header { display: flex; align-items: center; gap: 10px; margin: 26px 0 10px; flex-wrap: wrap; }
+.section-title { font-family: var(--mono); font-size: 13px; color: var(--text2); letter-spacing: 1px; }
+.section-sub { font-size: 11.5px; color: var(--text3); }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th { color: var(--text3); font-weight: 500; background: var(--bg2); }
+th:first-child, td:first-child { text-align: left; }
+td.left { text-align: left; white-space: normal; }
+.mono { font-family: var(--mono); }
+.up { color: var(--red); } .down { color: var(--green); }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 11px; font-weight: 700; margin: 1px 2px 1px 0; }
+.pill.hot { background: rgba(239,68,68,.15); color: #fca5a5; }
+.pill.warn { background: rgba(245,158,11,.15); color: #fcd34d; }
+.pill.big { background: rgba(59,130,246,.15); color: #93c5fd; }
+.pill.long { background: var(--long-bg); color: var(--long); }
+.pill.short { background: var(--short-bg); color: var(--short); }
+.pill.none { color: var(--text3); }
+.sub { color: var(--text3); font-size: 10.5px; }
+.empty { padding: 24px; text-align: center; color: var(--text3); font-size: 12px; }
+.mood { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.mood-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.mood-item .n { font-size: 12px; color: var(--text2); }
+.mood-item .v { font-family: var(--mono); font-size: 16px; margin-top: 4px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+.card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.card-name { font-size: 15px; font-weight: 700; }
+.card-price { font-family: var(--mono); font-size: 18px; text-align: right; }
+.verdict { margin: 10px 0 8px; padding: 6px 10px; border-radius: 6px; font-weight: 700; font-size: 13px; }
+.verdict.wait { background: var(--bg3); color: var(--text2); }
+.verdict.long { background: var(--long-bg); color: var(--long); }
+.verdict.short { background: var(--short-bg); color: var(--short); }
+.verdict.drop, .verdict.skip { background: rgba(100,116,139,.15); color: var(--text3); }
+.steps { list-style: none; font-size: 12px; line-height: 1.6; }
+.steps li { display: grid; grid-template-columns: 18px 72px 1fr; gap: 4px; padding: 4px 0; border-top: 1px dashed var(--border); }
+.steps .t { color: var(--text3); font-family: var(--mono); font-size: 11px; }
+.steps .s-good { color: var(--long); } .steps .s-bad { color: var(--text3); } .steps .s-now { color: var(--yellow); } .steps .s-done { color: var(--text2); }
+.steps b { color: var(--text); font-weight: 500; }
+.card-foot { margin-top: 8px; font-size: 11px; color: var(--text3); display: flex; justify-content: space-between; gap: 8px; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--text2); }
+.review { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.review .card { font-size: 12.5px; line-height: 1.8; }
+.footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="container header-inner">
+    <div class="logo"><span class="logo-badge">DAY TRADE</span><h1>當沖・隔日衝</h1></div>
+    <div class="header-right">
+      <span class="update-time" id="update-time">—</span>
+      <button class="btn" onclick="refreshIntraday(true)">↻ 更新</button>
+      <a class="btn" href="candidates.html">⭐ 優質候選</a>
+      <a class="btn" href="index.html">← 回戰情室</a>
+    </div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="notice warn">
+    ⚠️ <b>免責聲明：</b>本頁是把「開盤 25 分鐘 SOP」自動套在即時資料上的<b>檢查表</b>，不構成投資建議。當沖風險高、要有當沖資格，最後的交易決定和風險都由你自己負責。下單前請以元大 App 的即時報價再確認一次。
+  </div>
+
+  <div class="phase">
+    <div class="now" id="phase-now">—</div>
+    <div class="mantra">明天開盤默念：9:05 前不動手・9:15 看拉回量・9:30 等 K 棒表態・9:40 才進場・破了開盤低點就刪</div>
+  </div>
+
+  <!-- ① 盤前 -->
+  <div class="section-header">
+    <span class="section-title">① 8:30 昨天漲幅前 20 名</span>
+    <button class="btn small" id="scan-btn" onclick="scanTop()">掃描</button>
+    <span class="section-sub" id="scan-meta">上市＋上櫃普通股，股價 10 元以上</span>
+  </div>
+  <div id="top-box"><div class="empty">按「掃描」載入（每天盤前掃一次就好）</div></div>
+
+  <!-- ② 情緒底色 -->
+  <div class="section-header">
+    <span class="section-title">② 8:45 情緒底色</span>
+    <a class="btn small" href="https://mis.taifex.com.tw/futures/RegularSessionAndAfterHoursTradingSession/" target="_blank" rel="noopener">台指期夜盤（期交所）↗</a>
+    <span class="section-sub">美股是昨晚收盤的漲跌</span>
+  </div>
+  <div class="mood" id="mood-box"><div class="empty">載入中…</div></div>
+
+  <!-- ③ 盤中 -->
+  <div class="section-header">
+    <span class="section-title">③ 9:00~10:00 今日自選 SOP 自動判讀</span>
+    <div class="controls">
+      <input type="text" id="add-code" placeholder="股票代號" maxlength="6" onkeydown="if(event.key==='Enter')addByCode()">
+      <button class="btn small primary" onclick="addByCode()">＋ 加入</button>
+      <span class="sub">最多 8 檔（富果免費額度）</span>
+    </div>
+  </div>
+  <div id="data-note" class="section-sub" style="margin-bottom:8px"></div>
+  <div class="cards" id="cards"></div>
+
+  <!-- ④ 隔日衝 -->
+  <div class="section-header">
+    <span class="section-title">④ 13:00 隔日衝候選</span>
+    <span class="section-sub">初版規則：今天漲 3%~9.5%（沒鎖漲停）＋ 收在當日高點 1% 內 ＋ 站上均價線 → 尾盤 13:20 前後買、隔天早上賣</span>
+  </div>
+  <div id="night-box"><div class="empty">自選股有資料後會顯示</div></div>
+  <div class="notice">
+    <b>隔天怎麼賣（隔日衝不留倉）：</b>① 9:00~9:15 開高衝高就分批賣，不貪；② 開盤就跌破昨天的均價線（表格裡的「停損」）→ 開盤直接出；③ 最晚 9:30 前全部出清。目標先抓收盤價 +3%。
+  </div>
+
+  <!-- ⑤ 復盤 -->
+  <div class="section-header">
+    <span class="section-title">⑤ 13:30~14:00 收盤後復盤 5 分鐘</span>
+    <span class="section-sub">① 9:15~9:30 拉回量？② 9:30 那根 K 棒結果？③ 漲幅前 20 名有沒有族群性？</span>
+  </div>
+  <div class="review" id="review-box"></div>
+  <div style="margin-top:10px">
+    <div class="sub" style="margin-bottom:4px">今天的族群觀察與心得（存在這台裝置）</div>
+    <textarea id="review-note" placeholder="例：前 20 名有 4 檔是 PCB，9:40 後同族群一起動，抱到 10:30…" oninput="saveNote()"></textarea>
+  </div>
+
+  <div class="footer">
+    資料：證交所／櫃買中心每日收盤行情、富果即時 5 分 K（Worker 有設 FUGLE_KEY 時）、證交所基本市況報導、Yahoo 歷史 K 線<br>
+    沒有富果時改用 Yahoo 5 分 K，上市股會延遲約 20 分鐘，盤中判讀只能當參考。<br>
+    ⚠️ 所有判讀僅供參考，最終交易決策請自行負責。
+  </div>
+</div>
+
+<script src="tt.js"></script>
+<script src="data.js"></script>
+<script src="dt.js"></script>
+<script>
+const MAX_LIST = 8;
+const TF5 = { key: 'm5', label: '5 分', interval: '5m', range: '5d', min: 5 };
+const TF5_TODAY = { ...TF5, range: '1d' };
+const TFD = { key: 'd1', label: '日線', interval: '1d', range: '1mo', min: 0 };
+
+const num = v => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/^\+/, '')); return isFinite(x) ? x : null; };
+const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cls = p => p == null ? '' : p > 0 ? 'up' : p < 0 ? 'down' : '';
+const nowMin = () => twParts(Date.now()).min;
+const todayKey = () => { const p = twParts(Date.now()); return `${p.y}-${p.mo + 1}-${p.d}`; };
+
+// ── 今日自選（存在這台裝置） ──
+function getList() { try { return JSON.parse(localStorage.getItem('dtList') || '[]'); } catch (e) { return []; } }
+function setList(l) { localStorage.setItem('dtList', JSON.stringify(l.slice(0, MAX_LIST))); }
+function addToList(s) {
+  const l = getList();
+  if (l.some(x => x.code === s.code)) return true;
+  if (l.length >= MAX_LIST) { alertBox(`最多 ${MAX_LIST} 檔，先移掉一檔再加`); return false; }
+  l.push({ code: s.code, name: s.name, mkt: s.mkt });
+  setList(l);
+  loadStock(l[l.length - 1]).then(render);
+  return true;
+}
+function removeFromList(code) { setList(getList().filter(x => x.code !== code)); delete S[code]; render(); renderTop(); }
+function alertBox(msg) { document.getElementById('data-note').innerHTML = `<span style="color:var(--yellow)">⚠ ${esc(msg)}</span>`; }
+
+// ══════════════════════════════════════════════
+// ① 盤前：昨天漲幅前 20 名
+// ══════════════════════════════════════════════
+async function getJSON(u) {
+  try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) return await r.json(); } catch (e) { /* 改走代理 */ }
+  return fetchViaProxy(u);
+}
+let TOP = [];
+async function scanTop() {
+  const btn = document.getElementById('scan-btn');
+  btn.disabled = true; btn.textContent = '掃描中…';
+  const errs = [];
+  const all = [];
+  try {
+    const tw = await getJSON('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
+    tw.forEach(r => {
+      const close = num(r.ClosingPrice), ch = num(r.Change);
+      all.push({ code: String(r.Code).trim(), name: String(r.Name).trim(), mkt: 'tse', close, pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradeVolume) });
+    });
+  } catch (e) { errs.push('上市資料：' + e.message); }
+  let otcOk = false;
+  try {
+    const ot = await getJSON('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
+    ot.forEach(r => {
+      const close = num(r.Close || r.ClosingPrice), ch = num(r.Change);
+      all.push({ code: String(r.SecuritiesCompanyCode || r.Code || '').trim(), name: String(r.CompanyName || r.Name || '').trim(), mkt: 'otc', close, pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradingShares) });
+    });
+    otcOk = all.some(s => s.mkt === 'otc' && s.pct != null);
+  } catch (e) { /* 櫃買中心常擋國外連線，改用 Yahoo 排行 */ }
+
+  const clean = a => a.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.pct != null && s.pct > 0 && s.pct < 10.5).sort((a, b) => b.pct - a.pct);
+  let list = clean(all).slice(0, 20);
+  if (!otcOk) {
+    try {
+      const otc = await fetchOtcGainers(10);
+      list = clean(all).slice(0, 12).concat(otc.slice(0, 8));
+      errs.push('櫃買中心連不上，上櫃改用 Yahoo 股市漲幅排行（取 8 檔）');
+    } catch (e) { errs.push('上櫃資料：' + e.message); }
+  }
+
+  // 每檔抓最近 5 天的 5 分 K：看昨天 9:30 那根、量有沒有暴增
+  await pool(list, 4, async s => {
+    try {
+      const bars = await fetchYahoo(makeStock(s), TF5);
+      const days = groupByDay(bars);
+      const keys = Object.keys(days).map(Number).sort((a, b) => a - b);
+      const today = twDayStart(Date.now());
+      if (keys.length && keys[keys.length - 1] === today && nowMin() < 870) keys.pop();   // 盤中：「昨天」= 前一個交易日
+      const ref = keys[keys.length - 1];
+      if (ref == null) return;
+      const prevVols = keys.slice(0, -1).map(k => days[k].reduce((t, b) => t + (b.v || 0), 0));
+      s.sum = DT.prevDaySummary(days[ref], prevVols);
+      s.refDay = ref;
+      if (s.pct == null && keys.length >= 2) {
+        const pc = days[keys[keys.length - 2]].slice(-1)[0].c;
+        s.close = s.sum.close; s.pct = (s.sum.close / pc - 1) * 100;
+      }
+    } catch (e) { s.err = e.message; }
+  });
+  list.sort((a, b) => (b.pct || 0) - (a.pct || 0));
+  TOP = list;
+  localStorage.setItem('dtTop', JSON.stringify({ time: Date.now(), list, errs }));
+  btn.disabled = false; btn.textContent = '重新掃描';
+  renderTop(errs);
+}
+function groupByDay(bars) {
+  const d = {};
+  bars.forEach(b => { const k = twDayStart(b.t); (d[k] = d[k] || []).push(b); });
+  return d;
+}
+async function fetchOtcGainers(limit) {
+  const html = await fetchViaProxy('https://tw.stock.yahoo.com/rank/change-up?exchange=TWO', true);
+  const re = /(\d{4})\.TWO/g, order = [], names = {};
+  let m;
+  while ((m = re.exec(html))) {
+    const code = m[1];
+    if (!/^[1-9]/.test(code)) continue;
+    if (!order.includes(code)) order.push(code);
+    if (!names[code]) {
+      const before = html.slice(Math.max(0, m.index - 300), m.index);
+      const hit = [...before.matchAll(/>([^<>]*[一-鿿][^<>]*)</g)].pop();
+      if (hit) names[code] = hit[1].trim().slice(0, 10);
+    }
+  }
+  const list = order.slice(0, limit).map(code => ({ code, name: names[code] || code, mkt: 'otc', close: null, pct: null }));
+  if (!list.length) throw new Error('Yahoo 排行頁讀不到資料');
+  return list;
+}
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+}
+function topTags(s) {
+  const t = [];
+  if (s.pct >= 9.5) t.push('<span class="pill hot">漲停 → 今天有隔日沖賣壓</span>');
+  else if (s.pct >= 5) t.push('<span class="pill warn">漲 5%+ → 小心有人倒貨</span>');
+  if (s.sum && s.sum.volSurge >= 2) t.push(`<span class="pill big">量暴增 ${s.sum.volSurge.toFixed(1)} 倍 → 有大人</span>`);
+  return t.join('') || '<span class="pill none">—</span>';
+}
+function k930Cell(s) {
+  const x = s.sum;
+  if (!x) return `<span class="sub">${s.err ? '讀不到' : '—'}</span>`;
+  const shape = x.k930Shape === 'red' ? '<span class="up">長紅</span>' : x.k930Shape === 'black' ? '<span class="down">長黑</span>' : '小紅小黑';
+  return `${shape} <span class="sub">量 ${x.k930VolX ? x.k930VolX.toFixed(1) + ' 倍' : '—'}</span>`;
+}
+function renderTop(errs) {
+  const box = document.getElementById('top-box');
+  if (!TOP.length) return;
+  const inList = new Set(getList().map(x => x.code));
+  box.innerHTML = `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>漲幅</th><th>盤前判讀</th><th>昨天 9:30 那根<br><span class="sub">量 = 跟前面 5 分 K 平均比</span></th><th>上影線壓力<br><span class="sub">最高離收盤</span></th><th></th></tr>` +
+    TOP.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
+      <td class="mono">${s.close != null ? DT.fmt(s.close) : '—'}</td>
+      <td class="mono ${cls(s.pct)}">${DT.sign(s.pct)}</td>
+      <td class="left">${topTags(s)}</td>
+      <td>${k930Cell(s)}</td>
+      <td class="mono">${s.sum ? (s.sum.upperShadowPct < 0.3 ? '<span class="sub">收最高</span>' : s.sum.upperShadowPct.toFixed(1) + '%') : '—'}</td>
+      <td>${inList.has(s.code) ? '<span class="sub">✅ 已加入</span>' : `<button class="btn small primary" onclick="addTop('${esc(s.code)}', this)">＋ 今日自選</button>`}</td></tr>`).join('') +
+    '</table></div>';
+  if (errs !== undefined) {
+    const saved = JSON.parse(localStorage.getItem('dtTop') || '{}');
+    document.getElementById('scan-meta').innerHTML = `上次掃描：${fmtTime(saved.time || Date.now())}` + (errs && errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(errs.join('；'))}</span>` : '');
+  }
+}
+function addTop(code, btn) {
+  const s = TOP.find(x => x.code === code);
+  if (s && addToList(s)) btn.outerHTML = '<span class="sub">✅ 已加入</span>';
+}
+
+// ══════════════════════════════════════════════
+// ② 情緒底色：美股昨晚收盤
+// ══════════════════════════════════════════════
+const MOOD = [
+  { name: '費城半導體', yf: '^SOX' }, { name: '那斯達克', yf: '^IXIC' }, { name: 'S&P 500', yf: '^GSPC' },
+  { name: '道瓊', yf: '^DJI' }, { name: '台積電 ADR', yf: 'TSM' }, { name: '輝達', yf: 'NVDA' },
+];
+async function loadMood() {
+  const out = await Promise.all(MOOD.map(async m => {
+    try {
+      const b = await fetchYahoo({ yf: m.yf }, { interval: '1d', range: '5d', min: 0 });
+      const a = b[b.length - 1], p = b[b.length - 2];
+      return { ...m, c: a.c, pct: (a.c / p.c - 1) * 100 };
+    } catch (e) { return { ...m, err: true }; }
+  }));
+  document.getElementById('mood-box').innerHTML = out.map(m => `<div class="mood-item"><div class="n">${m.name}</div>
+    <div class="v ${cls(m.pct)}">${m.err ? '<span class="sub">讀不到</span>' : DT.sign(m.pct)}</div></div>`).join('');
+}
+
+// ══════════════════════════════════════════════
+// ③ 盤中：每檔的 5 分 K、即時價、昨量
+// ══════════════════════════════════════════════
+const S = {};            // code → { bars, src, prevVolLots, mis }
+let MIS = {};            // code → 即時報價
+let indexBars = null;    // 加權指數今天的 5 分 K（富果）
+let lastFugle = 0;
+
+async function fetchFugleIndex() {
+  const w = getProxy();
+  if (!w || fugleOff) return null;
+  const r = await fetch(`${w}/fugle?symbol=IX0001&tf=5`, { cache: 'no-store' });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return (j.data || []).map(d => ({ t: barStart(Date.parse(d.date), 5), o: d.open, h: d.high, l: d.low, c: d.close, v: d.volume || 0 }));
+}
+
+async function loadMIS() {
+  const list = getList();
+  const ex = list.map(s => `${s.mkt}_${s.code}.tw`).concat(['tse_t00.tw']).join('|');
+  try {
+    const j = await fetchViaProxy(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`);
+    const n = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+    (j.msgArray || []).forEach(m => {
+      let z = n(m.z);
+      if (z == null && m.b) z = n(String(m.b).split('_')[0]);
+      MIS[m.c] = { z, y: n(m.y), o: n(m.o), h: n(m.h), l: n(m.l), v: n(m.v), name: m.n, t: parseInt(m.tlong, 10) || Date.now() };
+    });
+  } catch (e) { /* 下次再試 */ }
+}
+
+async function loadBars5(s) {
+  const st = S[s.code] = S[s.code] || {};
+  try {
+    const f = await fetchFugleToday(s.code, TF5);
+    if (f && f.length) { st.bars = f; st.src = 'fugle'; return; }
+  } catch (e) { st.err = e.message; }
+  try { st.bars = await fetchYahoo(makeStock(s), TF5_TODAY); st.src = 'yahoo'; } catch (e) { st.err = e.message; }
+}
+async function loadStock(s) {
+  const st = S[s.code] = S[s.code] || {};
+  await Promise.all([
+    loadBars5(s),
+    (async () => {
+      try {
+        st.daily = await fetchYahoo(makeStock(s), TFD);
+      } catch (e) { st.daily = []; /* 少了昨量，第一關會顯示 — */ }
+    })(),
+  ]);
+  if (!MIS[s.code]) await loadMIS();
+}
+
+async function refreshIntraday(force) {
+  const list = getList();
+  await loadMIS();
+  if (force || Date.now() - lastFugle > 30000) {
+    lastFugle = Date.now();
+    await Promise.all(list.map(s => S[s.code] && S[s.code].daily && !force ? loadBars5(s) : loadStock(s)));
+    try { indexBars = await fetchFugleIndex(); } catch (e) { indexBars = null; }
+  }
+  render();
+  document.getElementById('update-time').textContent = '更新 ' + fmtTime(Date.now(), false);
+}
+
+function analyzeOne(s) {
+  const st = S[s.code] || {};
+  const bars = st.bars || [];
+  const mis = MIS[s.code] || {};
+  const now = Date.now();
+  const barsDay = bars.length ? twDayStart(bars[0].t) : null;
+  const isToday = barsDay === twDayStart(now);
+  const dayBars = barsDay == null ? [] : bars.filter(b => twDayStart(b.t) === barsDay);
+  // 「前一天」= 這些 5 分 K 那一天的前一個交易日（Yahoo 日線，成交量單位是「股」）
+  const prev = (st.daily || []).filter(b => barsDay != null && b.t < barsDay).pop();
+  const prevVolLots = prev && prev.v ? prev.v / 1000 : null;
+  const prevClose = mis.y || (prev && prev.c);
+  const idx = MIS.t00 || {};
+  let indexPct = idx.z && idx.y ? (idx.z / idx.y - 1) * 100 : null;
+  if (indexBars && idx.y) {
+    const k = indexBars.find(b => DT.minOfDay(b.t) === DT.T.k935 && twDayStart(b.t) === barsDay);
+    if (k) indexPct = (k.c / idx.y - 1) * 100;   // 第三關比的是 9:40 那時候的大盤
+  }
+  const price = isToday && mis.z ? mis.z : (dayBars.length ? dayBars[dayBars.length - 1].c : null);
+  const r = DT.analyze(dayBars, {
+    prevClose, prevVolLots, indexPct, misVolLots: isToday ? mis.v : null,
+    nowMin: isToday ? nowMin() : 9999, price,
+  });
+  r.night = DT.overnight(dayBars, { prevClose, price });
+  r.isToday = isToday; r.barsDay = barsDay; r.src = st.src; r.err = st.err;
+  r.name = s.name || mis.name || s.code;
+  return r;
+}
+
+const ICON = { good: '✅', bad: '✖', now: '⏳', done: '•', todo: '○' };
+function card(s, r) {
+  const day = r.barsDay && !r.isToday ? `<span class="pill warn">${fmtDate(r.barsDay)} 的資料</span>` : '';
+  return `<div class="card">
+    <div class="card-top">
+      <div><div class="card-name">${esc(r.name)} <span class="sub mono">${esc(s.code)}</span></div>
+        <div class="sub">${s.mkt === 'otc' ? '上櫃' : '上市'} ${day} ${r.flags.map(f => `<span class="pill hot">${f}</span>`).join('')}</div></div>
+      <div><div class="card-price ${cls(r.pct)}">${DT.fmt(r.price)}</div><div class="mono sub" style="text-align:right">${DT.sign(r.pct)}　均價 ${DT.fmt(r.vwap)}</div></div>
+    </div>
+    <div class="verdict ${r.verdict}">${esc(r.verdictText)}</div>
+    <ul class="steps">${r.steps.map(x => `<li><span class="s-${x.state}">${ICON[x.state] || '•'}</span><span class="t">${x.time}</span><span><b>${x.title}</b>　${x.text}</span></li>`).join('')}</ul>
+    <div class="card-foot"><span>${r.src === 'fugle' ? '富果即時 5 分 K' : r.src === 'yahoo' ? 'Yahoo 5 分 K（上市延遲約 20 分）' : (r.err ? '讀不到：' + esc(r.err) : '載入中…')}</span>
+      <button class="btn small" onclick="removeFromList('${esc(s.code)}')">✕ 移出</button></div>
+  </div>`;
+}
+
+function render() {
+  const list = getList();
+  document.getElementById('phase-now').textContent = '現在：' + DT.phase(nowMin(), twParts(Date.now()).dow).text;
+  const res = list.map(s => ({ s, r: analyzeOne(s) }));
+  document.getElementById('cards').innerHTML = !list.length
+    ? '<div class="empty">還沒有今日自選。從上面「漲幅前 20 名」按「＋ 今日自選」，或直接輸入代號加入。</div>'
+    : res.map(x => card(x.s, x.r)).join('');
+  const anyFugle = res.some(x => x.r.src === 'fugle');
+  if (!document.getElementById('data-note').innerHTML.includes('⚠'))
+    document.getElementById('data-note').textContent = list.length && !anyFugle ? '目前沒有富果即時資料（回戰情室 ⚙ 資料設定 填 Worker 網址，Worker 要設 FUGLE_KEY），改用 Yahoo，上市股延遲約 20 分鐘。' : '';
+
+  // ④ 隔日衝
+  const nights = res.filter(x => x.r.night);
+  document.getElementById('night-box').innerHTML = !nights.length ? '<div class="empty">自選股有資料後會顯示</div>' :
+    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>今天漲幅<br><span class="sub">3%~9.5%</span></th><th>離當日高點<br><span class="sub">1% 內</span></th><th>均價線<br><span class="sub">要站上</span></th><th>判讀</th><th>隔天停損<br><span class="sub">開盤破均價線就出</span></th><th>隔天目標<br><span class="sub">收盤 +3%</span></th></tr>` +
+    nights.sort((a, b) => b.r.night.ok - a.r.night.ok).map(({ s, r }) => {
+      const n = r.night, ck = v => v ? '✅' : '✖';
+      return `<tr><td><b>${esc(r.name)}</b> <span class="sub mono">${esc(s.code)}</span></td><td class="mono">${DT.fmt(n.price)}</td>
+        <td class="mono ${cls(n.pct)}">${ck(n.checks.gain)} ${DT.sign(n.pct)}</td>
+        <td class="mono">${ck(n.checks.nearHigh)} ${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
+        <td class="mono">${ck(n.checks.aboveVwap)} ${DT.fmt(n.vwap)}</td>
+        <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : n.limitUp ? '<span class="pill warn">鎖漲停，買不到也不追</span>' : '<span class="pill none">不符合</span>'}</td>
+        <td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td></tr>`;
+    }).join('') + '</table></div>';
+
+  // ⑤ 復盤
+  document.getElementById('review-box').innerHTML = res.filter(x => x.r.k930).map(({ s, r }) => {
+    const k = r.k930, after = r.price != null && k ? (r.price >= k.c ? `之後收在 9:30 收盤 ${DT.fmt(k.c)} 之上` : `之後跌回 9:30 收盤 ${DT.fmt(k.c)} 之下`) : '';
+    return `<div class="card"><b>${esc(r.name)}</b> <span class="sub mono">${esc(s.code)}</span><br>
+      ① 拉回量：${r.pullShrink ? '量縮 ✅' : '量增 ✖'}<br>
+      ② 9:30 K 棒：${r.k930Shape === 'red' ? '長紅' : r.k930Shape === 'black' ? '長黑' : '小紅小黑'}（量 ${r.k930VolX ? r.k930VolX.toFixed(1) : '—'} 倍）→ 判讀「${esc(r.verdictText)}」，${after}<br>
+      ③ 族群性：寫在下面的心得欄</div>`;
+  }).join('') || '<div class="empty">9:35 之後會自動填前兩題</div>';
+}
+
+// 直接輸入代號：先問證交所是上市還是上櫃
+async function addByCode() {
+  const inp = document.getElementById('add-code');
+  const code = inp.value.trim().toUpperCase();
+  if (!/^\d{4,6}[A-Z]?$/.test(code)) { alertBox('請輸入股票代號，例如 2330'); return; }
+  try {
+    const j = await fetchViaProxy(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(`tse_${code}.tw|otc_${code}.tw`)}&json=1&delay=0&_=${Date.now()}`);
+    const m = (j.msgArray || [])[0];
+    if (!m) { alertBox(`找不到 ${code}`); return; }
+    document.getElementById('data-note').innerHTML = '';
+    if (addToList({ code, name: m.n || code, mkt: m.ex === 'otc' ? 'otc' : 'tse' })) inp.value = '';
+    renderTop();
+  } catch (e) { alertBox('查詢失敗：' + e.message); }
+}
+
+function saveNote() { localStorage.setItem('dtReview:' + todayKey(), document.getElementById('review-note').value); }
+
+// ── 啟動 ──
+(function () {
+  document.getElementById('review-note').value = localStorage.getItem('dtReview:' + todayKey()) || '';
+  try {
+    const saved = JSON.parse(localStorage.getItem('dtTop') || 'null');
+    if (saved && saved.list) { TOP = saved.list; renderTop(saved.errs || []); }
+  } catch (e) { /* 沒有舊結果 */ }
+  render();
+  loadMood();
+  Promise.all(getList().map(loadStock)).then(() => fetchFugleIndex().then(b => { indexBars = b; }, () => {})).then(() => { lastFugle = Date.now(); render(); });
+})();
+// 盤中每 10 秒更新即時價，每 30 秒更新 5 分 K；其餘時間每分鐘更新一次時段提示
+setInterval(() => { if (isMarketOpen()) refreshIntraday(false); else render(); }, 10000);
+</script>
+</body>
+</html>

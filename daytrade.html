@@ -70,7 +70,7 @@ td.left { text-align: left; white-space: normal; }
 .verdict.wait { background: var(--bg3); color: var(--text2); }
 .verdict.long { background: var(--long-bg); color: var(--long); }
 .verdict.short { background: var(--short-bg); color: var(--short); }
-.verdict.drop, .verdict.skip { background: rgba(100,116,139,.15); color: var(--text3); }
+.verdict.drop, .verdict.skip { background: rgba(239,68,68,.15); color: #fca5a5; }
 .steps { list-style: none; font-size: 12px; line-height: 1.6; }
 .steps li { display: grid; grid-template-columns: 18px 72px 1fr; gap: 4px; padding: 4px 0; border-top: 1px dashed var(--border); }
 .steps .t { color: var(--text3); font-family: var(--mono); font-size: 11px; }
@@ -81,6 +81,9 @@ td.left { text-align: left; white-space: normal; }
 .review { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .review .card { font-size: 12.5px; line-height: 1.8; }
 .track { display: inline-flex; gap: 6px; align-items: center; }
+.card.dead { border-color: rgba(239,68,68,.6); background: rgba(239,68,68,.06); }
+.card.dead .steps, .card.dead .card-price { opacity: .6; }
+.card.go { border-color: var(--long); box-shadow: 0 0 0 1px var(--long) inset; }
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
 </style>
 </head>
@@ -110,7 +113,7 @@ td.left { text-align: left; white-space: normal; }
 
   <!-- ① 盤前 -->
   <div class="section-header">
-    <span class="section-title">① 8:30 昨天漲幅前 20 名</span>
+    <span class="section-title">① 8:30 盤前掃描：候選 ＋ 隔日沖風險名單</span>
     <button class="btn small" id="scan-btn" onclick="scanTop()">掃描</button>
     <span class="section-sub" id="scan-meta">上市＋上櫃普通股，股價 10 元以上</span>
   </div>
@@ -131,6 +134,7 @@ td.left { text-align: left; white-space: normal; }
       <input type="text" id="add-code" placeholder="股票代號" maxlength="6" onkeydown="if(event.key==='Enter')addByCode()">
       <button class="btn small primary" onclick="addByCode()">＋ 加入</button>
       <span class="sub">最多 8 檔（富果免費額度）</span>
+      <button class="btn small" onclick="enableNotify(this)">🔔 開啟提醒</button>
     </div>
   </div>
   <div id="data-note" class="section-sub" style="margin-bottom:8px"></div>
@@ -218,7 +222,7 @@ async function scanTop() {
     const tw = await getJSON('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
     tw.forEach(r => {
       const close = num(r.ClosingPrice), ch = num(r.Change);
-      all.push({ code: String(r.Code).trim(), name: String(r.Name).trim(), mkt: 'tse', close, pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradeVolume) });
+      all.push({ code: String(r.Code).trim(), name: String(r.Name).trim(), mkt: 'tse', close, high: num(r.HighestPrice), value: num(r.TradeValue), pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradeVolume) });
     });
   } catch (e) { errs.push('上市資料：' + e.message); }
   let otcOk = false;
@@ -226,20 +230,28 @@ async function scanTop() {
     const ot = await getJSON('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
     ot.forEach(r => {
       const close = num(r.Close || r.ClosingPrice), ch = num(r.Change);
-      all.push({ code: String(r.SecuritiesCompanyCode || r.Code || '').trim(), name: String(r.CompanyName || r.Name || '').trim(), mkt: 'otc', close, pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradingShares) });
+      all.push({ code: String(r.SecuritiesCompanyCode || r.Code || '').trim(), name: String(r.CompanyName || r.Name || '').trim(), mkt: 'otc', close, high: num(r.High), value: num(r.TransactionAmount), pct: close && ch != null ? ch / (close - ch) * 100 : null, vol: num(r.TradingShares) });
     });
     otcOk = all.some(s => s.mkt === 'otc' && s.pct != null);
   } catch (e) { /* 櫃買中心常擋國外連線，改用 Yahoo 排行 */ }
 
   const clean = a => a.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.pct != null && s.pct > 0 && s.pct < 10.5).sort((a, b) => b.pct - a.pct);
-  let list = clean(all).slice(0, 20);
+  // ⚠ 隔日沖風險名單：昨天漲幅前 20 名（幾乎都是漲停股）→ 只觀察，不加入
+  let risk = clean(all).slice(0, 20);
   if (!otcOk) {
     try {
       const otc = await fetchOtcGainers(10);
-      list = clean(all).slice(0, 12).concat(otc.slice(0, 8));
-      errs.push('櫃買中心連不上，上櫃改用 Yahoo 股市漲幅排行（取 8 檔）');
+      risk = clean(all).slice(0, 12).concat(otc.slice(0, 8));
+      errs.push('櫃買中心連不上，上櫃改用 Yahoo 股市漲幅排行（取 8 檔）；盤前候選只有上市股');
     } catch (e) { errs.push('上櫃資料：' + e.message); }
   }
+  risk.forEach(s => { s.kind = 'risk'; });
+  // ✅ 盤前候選：昨天漲 3%~8%（沒漲停、沒有隔日沖倒貨壓力）、收在當日高點 1.5% 內、量 1,000 張以上，
+  //    取成交金額前 25 名，再用 5 天的 5 分 K 檢查「量比前幾天平均放大 1.5 倍以上」
+  const cand = all.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.pct >= 3 && s.pct < 8 && s.high && s.close >= s.high * 0.985 && (s.vol || 0) >= 1e6)
+    .sort((a, b) => (b.value || 0) - (a.value || 0)).slice(0, 25);
+  cand.forEach(s => { s.kind = 'cand'; });
+  let list = cand.concat(risk.filter(r => !cand.some(c => c.code === r.code)));
 
   // 每檔抓最近 5 天的 5 分 K：看昨天 9:30 那根、量有沒有暴增
   await pool(list, 4, async s => {
@@ -261,7 +273,7 @@ async function scanTop() {
     } catch (e) { s.err = e.message; }
   });
   list.sort((a, b) => (b.pct || 0) - (a.pct || 0));
-  TOP = list;
+  TOP = list.filter(s => s.kind === 'risk' || (s.sum && s.sum.volSurge >= 1.5));
   localStorage.setItem('dtTop', JSON.stringify({ time: Date.now(), list, errs }));
   btn.disabled = false; btn.textContent = '重新掃描';
   renderTop(errs);
@@ -394,7 +406,7 @@ async function pool(items, n, fn) {
 function topTags(s) {
   const t = [];
   if (s.pct >= 9.5) t.push('<span class="pill hot">漲停 → 今天有隔日沖賣壓</span>');
-  else if (s.pct >= 5) t.push('<span class="pill warn">漲 5%+ → 小心有人倒貨</span>');
+  else if (s.pct >= 5) t.push('<span class="pill warn">漲 5%+ → 留意獲利賣壓</span>');
   if (s.sum && s.sum.volSurge >= 2) t.push(`<span class="pill big">量暴增 ${s.sum.volSurge.toFixed(1)} 倍 → 有大人</span>`);
   return t.join('') || '<span class="pill none">—</span>';
 }
@@ -407,15 +419,21 @@ function k930Cell(s) {
 function renderTop(errs) {
   const box = document.getElementById('top-box');
   if (!TOP.length) return;
-  box.innerHTML = `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>漲幅</th><th>盤前判讀</th><th>昨天 9:30 那根<br><span class="sub">量 = 跟前面 5 分 K 平均比</span></th><th>上影線壓力<br><span class="sub">最高離收盤</span></th><th></th></tr>` +
-    TOP.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
+  const kind = s => s.kind || (s.pct >= 9.5 ? 'risk' : 'cand');
+  const cand = TOP.filter(s => kind(s) === 'cand'), risk = TOP.filter(s => kind(s) === 'risk');
+  const head = last => `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>漲幅</th><th>盤前判讀</th><th>昨天 9:30 那根<br><span class="sub">量 = 跟前面 5 分 K 平均比</span></th><th>上影線壓力<br><span class="sub">最高離收盤</span></th><th>${last}</th></tr>`;
+  const row = (s, last) => `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
       <td class="mono">${s.close != null ? DT.fmt(s.close) : '—'}</td>
       <td class="mono ${cls(s.pct)}">${DT.sign(s.pct)}</td>
       <td class="left">${topTags(s)}</td>
       <td>${k930Cell(s)}</td>
       <td class="mono">${s.sum ? (s.sum.upperShadowPct < 0.3 ? '<span class="sub">收最高</span>' : s.sum.upperShadowPct.toFixed(1) + '%') : '—'}</td>
-      <td>${trackBtns(s, 'top')}</td></tr>`).join('') +
-    '</table></div>';
+      <td>${last}</td></tr>`;
+  box.innerHTML =
+    `<div class="sub" style="margin:4px 0 6px;color:var(--long)">✅ 盤前候選：昨天漲 3%~8%（沒漲停、沒有隔日沖倒貨壓力）、收在高點附近、量比前幾天放大 1.5 倍以上。加入今日自選後，一樣要等 SOP 9:40 過關才進場。</div>` +
+    (cand.length ? head('') + cand.map(s => row(s, trackBtns(s, 'top'))).join('') + '</table></div>' : '<div class="empty">今天沒有符合的盤前候選（寧缺勿濫）</div>') +
+    `<div class="sub" style="margin:14px 0 6px;color:#fca5a5">⚠ 隔日沖風險名單：昨天漲幅前 20 名，幾乎都是漲停股。今天常常「開高被倒貨」，<b>只觀察、不做多</b>。用來看族群和大人的動向。</div>` +
+    head('') + risk.map(s => row(s, '<span class="pill hot">只觀察</span>')).join('') + '</table></div>';
   if (errs !== undefined) {
     const saved = JSON.parse(localStorage.getItem('dtTop') || '{}');
     document.getElementById('scan-meta').innerHTML = `上次掃描：${fmtTime(saved.time || Date.now())}` + (errs && errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(errs.join('；'))}</span>` : '');
@@ -547,6 +565,10 @@ function analyzeOne(s) {
   const prev = (st.daily || []).filter(b => barsDay != null && b.t < barsDay).pop();
   const prevVolLots = prev && prev.v ? prev.v / 1000 : null;
   const prevClose = mis.y || (prev && prev.c);
+  // 前一天是不是漲停（用 Yahoo 日線：前一天收盤比再前一天漲 9.5% 以上）
+  const daily = (st.daily || []).filter(b => barsDay != null && b.t < barsDay);
+  const pp = daily.length >= 2 ? daily[daily.length - 2] : null;
+  const prevLimitUp = !!(prev && pp && prev.c / pp.c - 1 >= 0.095);
   const idx = MIS.t00 || {};
   let indexPct = idx.z && idx.y ? (idx.z / idx.y - 1) * 100 : null;
   if (indexBars && idx.y) {
@@ -555,7 +577,7 @@ function analyzeOne(s) {
   }
   const price = isToday && mis.z ? mis.z : (dayBars.length ? dayBars[dayBars.length - 1].c : null);
   const r = DT.analyze(dayBars, {
-    prevClose, prevVolLots, indexPct, misVolLots: isToday ? mis.v : null,
+    prevClose, prevVolLots, indexPct, prevLimitUp, misVolLots: isToday ? mis.v : null,
     nowMin: isToday ? nowMin() : 9999, price,
   });
   r.night = DT.overnight(dayBars, { prevClose, price });
@@ -567,7 +589,7 @@ function analyzeOne(s) {
 const ICON = { good: '✅', bad: '✖', now: '⏳', done: '•', todo: '○' };
 function card(s, r) {
   const day = r.barsDay && !r.isToday ? `<span class="pill warn">${fmtDate(r.barsDay)} 的資料</span>` : '';
-  return `<div class="card">
+  return `<div class="card ${r.verdict === 'drop' || r.verdict === 'skip' ? 'dead' : r.verdict === 'long' || r.verdict === 'short' ? 'go' : ''}">
     <div class="card-top">
       <div><div class="card-name">${esc(r.name)} <span class="sub mono">${esc(s.code)}</span></div>
         <div class="sub">${s.mkt === 'otc' ? '上櫃' : '上市'} ${day} ${r.flags.map(f => `<span class="pill hot">${f}</span>`).join('')}</div></div>
@@ -581,13 +603,35 @@ function card(s, r) {
   </div>`;
 }
 
+// 盤中判讀變成「刪 / 跳過 / 可做多 / 可做空」時，跳瀏覽器通知（要先按「🔔 開啟提醒」允許）
+const lastVerdict = {};
+function notifyChanges(res) {
+  res.forEach(({ s, r }) => {
+    const prev = lastVerdict[s.code];
+    lastVerdict[s.code] = r.verdict;
+    if (!r.isToday || prev === undefined || prev === r.verdict) return;
+    if (!['drop', 'skip', 'long', 'short'].includes(r.verdict)) return;
+    const icon = r.verdict === 'long' || r.verdict === 'short' ? '🟢' : '🔴';
+    if (window.Notification && Notification.permission === 'granted') {
+      try { new Notification(`${icon} ${r.name} ${s.code}`, { body: r.verdictText, tag: 'dt-' + s.code }); } catch (e) { /* 手機瀏覽器可能不支援 */ }
+    }
+  });
+}
+function enableNotify(btn) {
+  if (!window.Notification) { alertBox('這個瀏覽器不支援通知'); return; }
+  Notification.requestPermission().then(p => { btn.textContent = p === 'granted' ? '🔔 提醒已開啟' : '🔕 提醒被封鎖（請到瀏覽器設定允許）'; });
+}
+
 function render() {
   const list = getList();
   document.getElementById('phase-now').textContent = '現在：' + DT.phase(nowMin(), twParts(Date.now()).dow).text;
+  const ORDER = { long: 0, short: 0, wait: 1, skip: 2, drop: 3 };
   const res = list.map(s => ({ s, r: analyzeOne(s) }));
+  notifyChanges(res);
+  const cardsSorted = res.slice().sort((a, b) => (ORDER[a.r.verdict] || 1) - (ORDER[b.r.verdict] || 1));
   document.getElementById('cards').innerHTML = !list.length
     ? '<div class="empty">還沒有今日自選。從上面「漲幅前 20 名」按「＋ 今日自選」，或直接輸入代號加入。</div>'
-    : res.map(x => card(x.s, x.r)).join('');
+    : cardsSorted.map(x => card(x.s, x.r)).join('');
   const anyFugle = res.some(x => x.r.src === 'fugle');
   if (!document.getElementById('data-note').innerHTML.includes('⚠'))
     document.getElementById('data-note').textContent = list.length && !anyFugle ? '目前沒有富果即時資料（回戰情室 ⚙ 資料設定 填 Worker 網址，Worker 要設 FUGLE_KEY），改用 Yahoo，上市股延遲約 20 分鐘。' : '';
@@ -609,7 +653,7 @@ function render() {
   // ⑤ 復盤
   document.getElementById('review-box').innerHTML = res.filter(x => x.r.k930).map(({ s, r }) => {
     const k = r.k930, after = r.price != null && k ? (r.price >= k.c ? `之後收在 9:30 收盤 ${DT.fmt(k.c)} 之上` : `之後跌回 9:30 收盤 ${DT.fmt(k.c)} 之下`) : '';
-    return `<div class="card"><b>${esc(r.name)}</b> <span class="sub mono">${esc(s.code)}</span><br>
+    return `<div class="card ${r.verdict === 'drop' || r.verdict === 'skip' ? 'dead' : r.verdict === 'long' || r.verdict === 'short' ? 'go' : ''}"><b>${esc(r.name)}</b> <span class="sub mono">${esc(s.code)}</span><br>
       ① 拉回量：${r.pullShrink ? '量縮 ✅' : '量增 ✖'}<br>
       ② 9:30 K 棒：${r.k930Shape === 'red' ? '長紅' : r.k930Shape === 'black' ? '長黑' : '小紅小黑'}（量 ${r.k930VolX ? r.k930VolX.toFixed(1) : '—'} 倍）→ 判讀「${esc(r.verdictText)}」，${after}<br>
       ③ 族群性：寫在下面的心得欄</div>`;

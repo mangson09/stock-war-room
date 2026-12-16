@@ -80,10 +80,14 @@
     r.open = b0.o; r.openPct = pct(b0.o, y); r.openLow = b0.l;
     const gapUp = r.openPct >= 3;
     if (gapUp) r.flags.push('開高 3%');
+    // 昨天漲停、今天又開高 3% 以上：隔日沖的人最愛在這裡倒貨 → 高風險，做多要多一個條件「站回開盤價」
+    r.risky = !!(o.prevLimitUp && gapUp);
+    if (o.prevLimitUp) r.flags.push(r.risky ? '昨漲停又開高：高風險' : '昨漲停');
     r.steps.push({
       key: 'open', time: '9:00~9:05', title: '只看第一盤，不動手',
       state: done(T.w1) ? 'done' : 'now',
-      text: `開盤 ${fmt(b0.o)}（${sign(r.openPct)}）${gapUp ? '🚩 開高 3% 以上，先標記' : ''}；開盤低點 ${fmt(b0.l)}`,
+      text: `開盤 ${fmt(b0.o)}（${sign(r.openPct)}）${gapUp ? '🚩 開高 3% 以上，先標記' : ''}；開盤低點 ${fmt(b0.l)}` +
+        (r.risky ? '　⚠ 昨天漲停又開高，小心隔日沖倒貨：要站回開盤價才可以做多' : ''),
     });
     if (!done(T.w1)) { r.verdictText = '9:05 前不動手'; return r; }
 
@@ -163,7 +167,9 @@
 
     const allPass = g.vol && g.strong && g.shrink;
     if (brokeAt && minOfDay(brokeAt.t) < T.gate) { r.verdict = 'drop'; r.verdictText = '破開盤低 → 刪'; }
-    else if (call === 'long' && allPass && shrink) {
+    else if (call === 'long' && allPass && shrink && r.risky && !(k2 && k2.c >= r.open)) {
+      r.verdict = 'skip'; r.verdictText = `昨漲停又開高，沒站回開盤價 ${fmt(r.open)} → 不做多`;
+    } else if (call === 'long' && allPass && shrink) {
       r.verdict = 'long'; r.verdictText = '可做多';
       r.stop = pullLow; r.target = k.h;
       r.steps.push({ key: 'plan', time: '進場後', title: '停損停利', state: 'good', text: `停損 ${fmt(pullLow)}（拉回低點）／停利看 ${fmt(k.h)}（9:30 那根 K 棒高點，到了先賣一半）` });

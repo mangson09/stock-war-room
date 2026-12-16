@@ -89,6 +89,7 @@
       text: `開盤 ${fmt(b0.o)}（${sign(r.openPct)}）${gapUp ? '🚩 開高 3% 以上，先標記' : ''}；開盤低點 ${fmt(b0.l)}` +
         (r.risky ? '　⚠ 昨天漲停又開高，小心隔日沖倒貨：要站回開盤價才可以做多' : ''),
     });
+    r.plan = { state: 'wait', text: `還不能進場。先記住：跌破開盤低點 ${fmt(b0.l)} 就刪` };
     if (!done(T.w1)) { r.verdictText = '9:05 前不動手'; return r; }
 
     // ② 第一波情緒單
@@ -108,6 +109,7 @@
       r.brokeOpenLow = true;
       r.steps.push({ key: 'broke', time: hm(minOfDay(brokeAt.t)), title: '跌破開盤低點', state: 'bad', text: `${hm(minOfDay(brokeAt.t))} 跌破開盤低 ${fmt(r.openLow)} → 刪自選` });
     }
+    if (brokeAt) r.plan = { state: 'off', text: '跌破開盤低點 → 今天這檔不進場' };
     if (!done(T.pull)) { r.verdictText = brokeAt ? '破開盤低 → 刪' : '觀察第一波，還不動手'; r.verdict = brokeAt ? 'drop' : 'wait'; return r; }
 
     // ③ 第一次拉回
@@ -124,6 +126,7 @@
         ? `最高 ${sign(pct(w1High, y))} → 拉回到 ${sign(pct(pullLow, y))}；拉回量是第一波的 ${(pullVol / w1Vol).toFixed(1)} 倍 → ${shrink ? '量縮，等進場' : '量增，刪自選'}`
         : '等拉回',
     });
+    if (!brokeAt) r.plan = { state: 'wait', text: `等 9:30 那根 K 棒表態才有進場價。預估停損 = 拉回低點 ${fmt(pullLow)}` };
     if (!done(T.k930)) { r.verdictText = brokeAt ? '破開盤低 → 刪' : '看拉回量'; r.verdict = brokeAt ? 'drop' : 'wait'; return r; }
 
     // ④ 9:30 那根 5 分 K 表態
@@ -144,6 +147,10 @@
           (done(T.k935) ? ` → ${call === 'long' ? '做多訊號' : call === 'short' ? '長黑破低，做空訊號' : '沒訊號，跳過'}` : '（還沒收完）'),
     });
     if (!done(T.k935)) { r.verdictText = brokeAt ? '破開盤低 → 刪' : '等 9:30 K 棒收完'; r.verdict = brokeAt ? 'drop' : 'wait'; return r; }
+    if (!brokeAt && call !== 'skip') {
+      r.plan = { state: 'ready', ...makePlan(call, k, call === 'long' ? pullLow : k.h, r.high930, price, r.vwap, now) };
+      r.plan.text = '9:40 三關都過才下單';
+    }
 
     // ⑤ 9:35~9:40 過三關
     const k2 = at(T.k935);
@@ -172,13 +179,21 @@
     } else if (call === 'long' && allPass && shrink) {
       r.verdict = 'long'; r.verdictText = '可做多';
       r.stop = pullLow; r.target = k.h;
+      r.plan = { state: 'go', ...makePlan('long', k, pullLow, r.high930, price, r.vwap, now) };
+      r.steps[r.steps.length - 1].text = `進場 ${fmt(r.plan.entryLo)}~${fmt(r.plan.entryHi)}／停損 ${fmt(pullLow)}（拉回低點）／停利 ${fmt(r.plan.t1)} 先賣一半、${fmt(r.plan.t2)} 全出`;
       r.steps.push({ key: 'plan', time: '進場後', title: '停損停利', state: 'good', text: `停損 ${fmt(pullLow)}（拉回低點）／停利看 ${fmt(k.h)}（9:30 那根 K 棒高點，到了先賣一半）` });
     } else if (call === 'short' && !strong) {
       r.verdict = 'short'; r.verdictText = '可做空（要有當沖資格）';
       r.stop = k.h; r.target = null;
+      r.plan = { state: 'go', ...makePlan('short', k, k.h, r.high930, price, r.vwap, now) };
       r.steps.push({ key: 'plan', time: '進場後', title: '停損', state: 'good', text: `停損 ${fmt(k.h)}（9:30 長黑高點）；跌破均價線之下才續抱` });
     } else {
       r.verdict = 'skip'; r.verdictText = '沒過關 → 跳過';
+    }
+
+    if (r.verdict === 'drop' || r.verdict === 'skip') r.plan = { state: 'off', text: '今天這檔不進場' };
+    if (r.plan && r.plan.state === 'go' && price != null && (r.plan.side === 'long' ? price < r.plan.stop : price > r.plan.stop)) {
+      r.plan.state = 'exit'; r.plan.exitWhy = '已碰到停損價，出場'; r.verdictText += '（已碰停損，出場）';
     }
 
     // ⑥ 10:00 後：守均價線
@@ -187,13 +202,36 @@
       if (r.verdict === 'long' || r.verdict === 'short') {
         const hold = r.verdict === 'long' ? price >= vw : price <= vw;
         r.steps.push({ key: 'vwap', time: '10:00 後', title: '守均價線', state: hold ? 'good' : 'bad', text: `均價線 ${fmt(vw)}，現價 ${fmt(price)} → ${hold ? '站穩，抱' : '破了，出'}` });
-        if (!hold) r.verdictText += '（已破均價線，出場）';
+        if (!hold) { r.verdictText += '（已破均價線，出場）'; if (r.plan) r.plan.state = 'exit'; }
       } else {
         r.steps.push({ key: 'vwap', time: '10:00 後', title: '沒進場', state: 'bad', text: '今天別追' });
+        r.plan = { state: 'off', text: '10:00 後沒進場 → 今天別追' };
         r.verdictText = r.verdict === 'drop' ? '破開盤低 → 刪，今天別追' : '沒進場 → 今天別追';
       }
     }
     return r;
+  }
+
+  /*
+   * 進場計畫：把 SOP 換成明確的價格
+   *   做多：進場區 = 9:30 那根 K 棒「收盤價 ~ 高點」（超過高點 1% 就不追）
+   *         停損 = 9:15~9:30 拉回低點；停利 1 = 9:30 前高點（太近就用 1 倍風險）、停利 2 = 2 倍風險
+   *   做空：進場區 = 9:30 長黑「低點 ~ 收盤價」，停損 = 那根的高點
+   *   10:00 後：停損上移到均價線（跌破均價線就出）
+   */
+  function makePlan(side, k, stop, high930, price, vwap, nowMin) {
+    const long = side === 'long';
+    const lo = long ? k.c : k.l, hi = long ? k.h : k.c;
+    const entry = (lo + hi) / 2;
+    const risk = Math.abs(entry - stop);
+    const p = { side, entryLo: lo, entryHi: hi, stop, risk, riskPct: risk / entry * 100 };
+    p.t1 = long ? (high930 > hi * 1.003 ? high930 : entry + risk) : entry - risk;
+    p.t2 = long ? entry + 2 * risk : entry - 2 * risk;
+    p.notes = [];
+    if (p.riskPct > 3) p.notes.push(`停損距離 ${p.riskPct.toFixed(1)}%，太遠：部位減半或放棄`);
+    if (price != null && (long ? price > hi * 1.01 : price < lo * 0.99)) p.notes.push('現價已經離開進場區，不追');
+    if (nowMin >= 600 && vwap != null) { p.trail = vwap; p.notes.push(`10:00 後停損上移到均價線 ${fmt(vwap)}`); }
+    return p;
   }
 
   /*
@@ -260,7 +298,8 @@
       [840, 1440, 'after', '收盤了。明天開盤默念：9:05 前不動手・9:15 看拉回量・9:30 等 K 棒表態・9:40 才進場・破了開盤低點就刪'],
     ];
     const hit = P.find(p => nowMin >= p[0] && nowMin < p[1]);
-    return { key: hit[2], text: hit[3] };
+    const nxt = P.find(p => p[0] === hit[1]);
+    return { key: hit[2], text: hit[3], end: hit[1], next: nxt ? nxt[3].split('：')[0] : null };
   }
 
   function fmt(v) {

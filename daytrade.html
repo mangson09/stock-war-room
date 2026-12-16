@@ -84,6 +84,18 @@ td.left { text-align: left; white-space: normal; }
 .card.dead { border-color: rgba(239,68,68,.6); background: rgba(239,68,68,.06); }
 .card.dead .steps, .card.dead .card-price { opacity: .6; }
 .card.go { border-color: var(--long); box-shadow: 0 0 0 1px var(--long) inset; }
+.plan { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; border: 1px dashed var(--border2); font-size: 12px; color: var(--text2); }
+.plan.ready { border-color: var(--yellow); }
+.plan.go { border: 1px solid var(--long); background: var(--long-bg); }
+.plan.exit, .plan.off { opacity: .7; }
+.plan-t { font-weight: 700; color: var(--text); margin-right: 8px; }
+.plan-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.plan-grid div { display: flex; flex-direction: column; }
+.plan-grid span { font-size: 10.5px; color: var(--text3); }
+.plan-grid b { font-family: var(--mono); font-size: 15px; }
+.plan-grid i { font-style: normal; font-size: 10px; color: var(--text3); }
+.plan-n { margin-top: 5px; font-size: 11px; color: var(--yellow); }
+.phase .count { font-family: var(--mono); color: var(--yellow); margin-left: 6px; }
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
 </style>
 </head>
@@ -586,6 +598,24 @@ function analyzeOne(s) {
   return r;
 }
 
+// 進場計畫：明確的進場價、停損價、停利價
+function planBox(p) {
+  if (!p) return '';
+  if (!p.side) return `<div class="plan ${p.state}"><span class="plan-t">進場計畫</span>${esc(p.text)}</div>`;
+  const long = p.side === 'long';
+  const lbl = { ready: '預備（9:40 過關才下單）', go: long ? '✅ 可做多' : '✅ 可做空（要有當沖資格）', exit: `⛔ ${esc(p.exitWhy || '已破均價線，出場')}`, off: '今天不進場' }[p.state] || '';
+  const range = DT.fmt(p.entryLo) === DT.fmt(p.entryHi) ? DT.fmt(p.entryLo) : `${DT.fmt(p.entryLo)} ~ ${DT.fmt(p.entryHi)}`;
+  return `<div class="plan ${p.state}"><div class="plan-t">進場計畫　${lbl}</div>
+    <div class="plan-grid">
+      <div><span>進場價</span><b>${range}</b></div>
+      <div><span>停損價</span><b class="down">${DT.fmt(p.trail != null ? (long ? Math.max(p.stop, p.trail) : Math.min(p.stop, p.trail)) : p.stop)}</b><i>${p.trail != null ? '均價線' : `風險 ${p.riskPct.toFixed(1)}%`}</i></div>
+      <div><span>停利 1</span><b class="up">${DT.fmt(p.t1)}</b><i>先賣一半</i></div>
+      <div><span>停利 2</span><b class="up">${DT.fmt(p.t2)}</b><i>2 倍風險</i></div>
+    </div>
+    ${p.notes && p.notes.length ? `<div class="plan-n">⚠ ${p.notes.map(esc).join('；')}</div>` : ''}
+    ${p.text ? `<div class="plan-n">${esc(p.text)}</div>` : ''}</div>`;
+}
+
 const ICON = { good: '✅', bad: '✖', now: '⏳', done: '•', todo: '○' };
 function card(s, r) {
   const day = r.barsDay && !r.isToday ? `<span class="pill warn">${fmtDate(r.barsDay)} 的資料</span>` : '';
@@ -596,6 +626,7 @@ function card(s, r) {
       <div><div class="card-price ${cls(r.pct)}">${DT.fmt(r.price)}</div><div class="mono sub" style="text-align:right">${DT.sign(r.pct)}　均價 ${DT.fmt(r.vwap)}</div></div>
     </div>
     <div class="verdict ${r.verdict}">${esc(r.verdictText)}</div>
+    ${planBox(r.plan)}
     <ul class="steps">${r.steps.map(x => `<li><span class="s-${x.state}">${ICON[x.state] || '•'}</span><span class="t">${x.time}</span><span><b>${x.title}</b>　${x.text}</span></li>`).join('')}</ul>
     <div class="card-foot"><span>${r.src === 'fugle' ? '富果即時 5 分 K' : r.src === 'yahoo' ? 'Yahoo 5 分 K（上市延遲約 20 分）' : (r.err ? '讀不到：' + esc(r.err) : '載入中…')}</span>
       <span>${CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code) ? '<span class="sub">✅ 戰情室</span>' : `<button class="btn small" onclick="trackWatch('day','${esc(s.code)}',this)">＋ 戰情室追蹤</button>`}
@@ -622,9 +653,23 @@ function enableNotify(btn) {
   Notification.requestPermission().then(p => { btn.textContent = p === 'granted' ? '🔔 提醒已開啟' : '🔕 提醒被封鎖（請到瀏覽器設定允許）'; });
 }
 
+// 時段橫幅＋倒數計時（每秒更新）
+function tickPhase() {
+  const p = twParts(Date.now()), sec = new Date(Date.now()).getUTCSeconds();
+  const ph = DT.phase(p.min, p.dow);
+  let cd = '';
+  if (ph.end && ph.next && ph.key !== 'after' && ph.key !== 'off') {
+    const left = ph.end * 60 - (p.min * 60 + sec);
+    const hh = Math.floor(left / 3600), mm = Math.floor(left % 3600 / 60), ss = left % 60;
+    cd = `<div class="sub" style="margin-top:4px">⏳ 距離「${esc(ph.next)}」還有 <span class="count">${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span>　還沒到時間，忍住不要亂進場</div>`;
+  }
+  document.getElementById('phase-now').innerHTML = '現在：' + esc(ph.text) + cd;
+}
+setInterval(tickPhase, 1000);
+
 function render() {
   const list = getList();
-  document.getElementById('phase-now').textContent = '現在：' + DT.phase(nowMin(), twParts(Date.now()).dow).text;
+  tickPhase();
   const ORDER = { long: 0, short: 0, wait: 1, skip: 2, drop: 3 };
   const res = list.map(s => ({ s, r: analyzeOne(s) }));
   notifyChanges(res);

@@ -48,9 +48,20 @@ async function bars5(sym) {
   const top = all.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.pct > 0 && s.pct < 10.5).sort((a, b) => b.pct - a.pct).slice(0, 20);
   log.push('排行資料日期：' + [...new Set(all.map(s => s.date))].slice(0, 3).join(','));
 
-  // ② 今天的強勢股（富果漲幅排行，給隔日衝看；免費方案可能沒有）
+  // ② 今天的強勢股：Yahoo 股市漲幅排行（上市、上櫃各取前 20）
   const movers = [];
-  for (const m of ['TSE', 'OTC']) {
+  for (const [ex, mkt] of [['TAI', 'tse'], ['TWO', 'otc']]) {
+    try {
+      const r = await fetch(`https://tw.stock.yahoo.com/rank/change-up?exchange=${ex}`, { headers: UA });
+      const html = await r.text();
+      const re = /(\d{4})\.(TWO|TW)\b/g; const seen = []; let m;
+      while ((m = re.exec(html))) { if (/^[1-9]/.test(m[1]) && !seen.includes(m[1])) seen.push(m[1]); }
+      seen.slice(0, 20).forEach(code => movers.push({ code, mkt }));
+      log.push(`Yahoo ${ex} 漲幅排行 ${seen.length} 檔`);
+    } catch (e) { log.push(`Yahoo ${ex} 排行失敗：` + e.message); }
+  }
+  if (process.env.TODAY_ONLY) top.length = 0;
+  for (const m of (process.env.TODAY_ONLY ? [] : ['TSE', 'OTC'])) {
     try { const j = await fugle(`snapshot/movers/${m}?direction=up&change=percent&type=COMMONSTOCK`);
       (j.data || []).filter(d => /^[1-9]\d{3}$/.test(d.symbol) && d.closePrice >= 10).slice(0, 10).forEach(d => movers.push({ code: d.symbol, name: d.name, mkt: m === 'TSE' ? 'tse' : 'otc', today: d.changePercent })); }
     catch (e) { log.push(`富果 ${m} 漲幅排行失敗：` + e.message); }

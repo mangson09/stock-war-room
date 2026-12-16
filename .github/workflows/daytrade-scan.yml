@@ -1,10 +1,12 @@
 # 當沖・隔日衝掃描：在 GitHub 主機上抓證交所漲幅排行＋富果今天的 5 分 K，套 dt.js 的 SOP 判讀，結果存回分支
 name: 當沖掃描
+# 手動執行（Actions 頁面按 Run workflow，或 API dispatch）；結果存到執行的分支 daytrade-scan/output/
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/**']
-    paths: ['daytrade-scan/*.js', 'dt.js', '.github/workflows/daytrade-scan.yml']
+    inputs:
+      mode:
+        description: 'night = 今天全市場隔日衝快篩；sop = 昨日漲幅前 20 名套開盤 SOP'
+        default: night
 permissions:
   contents: write
 concurrency: dtscan-${{ github.ref }}
@@ -20,12 +22,11 @@ jobs:
       - name: 掃描
         env:
           FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
-          TODAY_ONLY: "1"
-        run: node daytrade-scan/night.js
+        run: node daytrade-scan/${{ github.event.inputs.mode == 'sop' && 'scan' || 'night' }}.js
       - name: 存回分支
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
-          git add daytrade-scan/output
+          git add -f daytrade-scan/output
           git commit -m "當沖掃描結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
           git push

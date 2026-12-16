@@ -70,13 +70,13 @@ async function bars5(sym) {
   // ③ 大盤
   let indexPct = null;
   try { const q = await fugle('intraday/quote/IX0001'); const b = await bars5('IX0001'); const k = b.find(x => DT.minOfDay(x.t) === DT.T.k935);
-    indexPct = ((k ? k.c : q.closePrice || q.lastPrice) / q.previousClose - 1) * 100; fs.mkdirSync(path.join(__dirname,'output'),{recursive:true}); fs.writeFileSync(path.join(__dirname,'output','index.json'), JSON.stringify({q, bars: b.slice(0,12).map(x=>({m:DT.minOfDay(x.t),...x}))},null,1)); log.push(`大盤 9:40 ${indexPct.toFixed(2)}%，現在 ${q.changePercent}%`); }
+    indexPct = ((k ? k.c : q.closePrice || q.lastPrice) / q.previousClose - 1) * 100; log.push(`大盤 9:40 ${indexPct.toFixed(2)}%，現在 ${q.changePercent}%`); }
   catch (e) { log.push('大盤失敗：' + e.message); }
 
   const list = [...top.map(s => ({ ...s, from: '昨漲幅前20' }))];
   movers.forEach(m => { const x = list.find(s => s.code === m.code); if (x) x.from += '＋今日強勢'; else list.push({ ...m, from: '今日強勢' }); });
   const rows = [];
-  for (const s of list.slice(0, process.env.ONLY_INDEX ? 0 : 99)) {
+  for (const s of list) {
     try {
       const q = await fugle(`intraday/quote/${s.code}`);
       const b = await bars5(s.code);

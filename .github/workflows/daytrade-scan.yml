@@ -7,6 +7,9 @@ on:
       mode:
         description: 'night = 今天全市場隔日衝快篩；sop = 昨日漲幅前 20 名套開盤 SOP'
         default: night
+      code:
+        description: '單檔代號（mode=one）'
+        default: ''
 permissions:
   contents: write
 concurrency: dtscan-${{ github.ref }}
@@ -22,7 +25,8 @@ jobs:
       - name: 掃描
         env:
           FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
-        run: node daytrade-scan/${{ github.event.inputs.mode == 'sop' && 'scan' || 'night' }}.js
+          CODE: ${{ github.event.inputs.code }}
+        run: node daytrade-scan/${{ github.event.inputs.mode == 'sop' && 'scan' || github.event.inputs.mode == 'one' && 'one' || 'night' }}.js
       - name: 存回分支
         run: |
           git config user.name "github-actions[bot]"

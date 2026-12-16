@@ -397,11 +397,11 @@ function renderMarketNight() {
       <td class="mono">${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
       <td class="mono">${n.checks.aboveVwap ? '✅' : '✖'} ${DT.fmt(n.vwap)}</td>
       <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : `<span class="pill none">${!n.checks.aboveVwap ? '在均價線下' : !n.checks.nearHigh ? '離高點超過 1%' : '漲幅不符'}</span>`}</td>
-      <td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td>
+      <td class="mono">${n.ok ? '≤ ' + DT.fmt(n.price * 1.005) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td>
       <td>${trackBtns(s, 'mkt')}</td></tr>`;
   };
   box.innerHTML = !rows.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
-    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅</th><th>成交量(張)</th><th>離當日高點</th><th>均價線</th><th>判讀</th><th>隔天停損<br><span class="sub">今天均價線</span></th><th>隔天目標<br><span class="sub">現價 +3%</span></th><th></th></tr>` +
+    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅</th><th>成交量(張)</th><th>離當日高點</th><th>均價線</th><th>判讀</th><th>進場價<br><span class="sub">13:20~13:25 買</span></th><th>隔天停損<br><span class="sub">今天均價線</span></th><th>隔天目標<br><span class="sub">現價 +3%</span></th><th></th></tr>` +
     ok.concat(no).map(tr).join('') + '</table></div>';
   document.getElementById('mkt-meta').innerHTML = `上次掃描：${fmtTime(res.time)}（排行 ${res.scanned} 檔 → 第一輪 ${res.rows.length} 檔 → 候選 ${ok.length} 檔）。尾盤 13:20~13:25 再按一次確認；已經鎖漲停（9.5% 以上）的不列入。` +
     (res.errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(res.errs.join('；'))}</span>` : '');
@@ -593,19 +593,24 @@ function analyzeOne(s) {
     nowMin: isToday ? nowMin() : 9999, price,
   });
   r.night = DT.overnight(dayBars, { prevClose, price });
+  r.any = DT.anytime(dayBars, { prevClose, price, prevLimitUp, nowMin: isToday ? nowMin() : 9999 });
+  // 9:15~10:00 即時訊號成立時，卡片以它為主（SOP 9:40 沒過關的那段計畫就收起來）
+  if (r.any && r.any.state === 'go' && r.verdict !== 'long' && r.verdict !== 'short') {
+    r.verdict = 'long'; r.verdictText = `即時訊號：${r.any.name} → 可做多`; r.plan = null;
+  }
   r.isToday = isToday; r.barsDay = barsDay; r.src = st.src; r.err = st.err;
   r.name = s.name || mis.name || s.code;
   return r;
 }
 
 // 進場計畫：明確的進場價、停損價、停利價
-function planBox(p) {
+function planBox(p, title) {
   if (!p) return '';
   if (!p.side) return `<div class="plan ${p.state}"><span class="plan-t">進場計畫</span>${esc(p.text)}</div>`;
   const long = p.side === 'long';
-  const lbl = { ready: '預備（9:40 過關才下單）', go: long ? '✅ 可做多' : '✅ 可做空（要有當沖資格）', exit: `⛔ ${esc(p.exitWhy || '已破均價線，出場')}`, off: '今天不進場' }[p.state] || '';
+  const lbl = { ready: title ? '等拉回進場區才買' : '預備（9:40 過關才下單）', go: long ? '✅ 可做多' : '✅ 可做空（要有當沖資格）', exit: `⛔ ${esc(p.exitWhy || '已破均價線，出場')}`, off: '今天不進場' }[p.state] || '';
   const range = DT.fmt(p.entryLo) === DT.fmt(p.entryHi) ? DT.fmt(p.entryLo) : `${DT.fmt(p.entryLo)} ~ ${DT.fmt(p.entryHi)}`;
-  return `<div class="plan ${p.state}"><div class="plan-t">進場計畫　${lbl}</div>
+  return `<div class="plan ${p.state}"><div class="plan-t">${title || '進場計畫'}　${lbl}</div>
     <div class="plan-grid">
       <div><span>進場價</span><b>${range}</b></div>
       <div><span>停損價</span><b class="down">${DT.fmt(p.trail != null ? (long ? Math.max(p.stop, p.trail) : Math.min(p.stop, p.trail)) : p.stop)}</b><i>${p.trail != null ? '均價線' : `風險 ${p.riskPct.toFixed(1)}%`}</i></div>
@@ -627,6 +632,7 @@ function card(s, r) {
     </div>
     <div class="verdict ${r.verdict}">${esc(r.verdictText)}</div>
     ${planBox(r.plan)}
+    ${r.any ? planBox(r.any, `⚡ 9:15~10:00 即時訊號：${r.any.name}（${r.any.at}）`) : ''}
     <ul class="steps">${r.steps.map(x => `<li><span class="s-${x.state}">${ICON[x.state] || '•'}</span><span class="t">${x.time}</span><span><b>${x.title}</b>　${x.text}</span></li>`).join('')}</ul>
     <div class="card-foot"><span>${r.src === 'fugle' ? '富果即時 5 分 K' : r.src === 'yahoo' ? 'Yahoo 5 分 K（上市延遲約 20 分）' : (r.err ? '讀不到：' + esc(r.err) : '載入中…')}</span>
       <span>${CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code) ? '<span class="sub">✅ 戰情室</span>' : `<button class="btn small" onclick="trackWatch('day','${esc(s.code)}',this)">＋ 戰情室追蹤</button>`}
@@ -638,6 +644,12 @@ function card(s, r) {
 const lastVerdict = {};
 function notifyChanges(res) {
   res.forEach(({ s, r }) => {
+    const anyKey = r.any && r.any.state === 'go' ? r.any.at : null;
+    if (anyKey && lastVerdict[s.code + ':any'] !== anyKey && lastVerdict[s.code + ':any'] !== undefined && r.isToday &&
+        window.Notification && Notification.permission === 'granted') {
+      try { new Notification(`⚡ ${r.name} ${s.code} ${r.any.name}`, { body: `進場 ${DT.fmt(r.any.entryLo)}~${DT.fmt(r.any.entryHi)}／停損 ${DT.fmt(r.any.stop)}／停利 ${DT.fmt(r.any.t1)}、${DT.fmt(r.any.t2)}`, tag: 'dta-' + s.code }); } catch (e) { /* 不支援 */ }
+    }
+    lastVerdict[s.code + ':any'] = anyKey;
     const prev = lastVerdict[s.code];
     lastVerdict[s.code] = r.verdict;
     if (!r.isToday || prev === undefined || prev === r.verdict) return;
@@ -684,7 +696,7 @@ function render() {
   // ④ 隔日衝
   const nights = res.filter(x => x.r.night);
   document.getElementById('night-box').innerHTML = !nights.length ? '<div class="empty">自選股有資料後會顯示</div>' :
-    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>今天漲幅<br><span class="sub">3%~9.5%</span></th><th>離當日高點<br><span class="sub">1% 內</span></th><th>均價線<br><span class="sub">要站上</span></th><th>判讀</th><th>隔天停損<br><span class="sub">開盤破均價線就出</span></th><th>隔天目標<br><span class="sub">收盤 +3%</span></th></tr>` +
+    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>今天漲幅<br><span class="sub">3%~9.5%</span></th><th>離當日高點<br><span class="sub">1% 內</span></th><th>均價線<br><span class="sub">要站上</span></th><th>判讀</th><th>進場價<br><span class="sub">13:20~13:25 買</span></th><th>隔天停損<br><span class="sub">開盤破均價線就出</span></th><th>隔天目標<br><span class="sub">收盤 +3%</span></th></tr>` +
     nights.sort((a, b) => b.r.night.ok - a.r.night.ok).map(({ s, r }) => {
       const n = r.night, ck = v => v ? '✅' : '✖';
       return `<tr><td><b>${esc(r.name)}</b> <span class="sub mono">${esc(s.code)}</span></td><td class="mono">${DT.fmt(n.price)}</td>
@@ -692,7 +704,7 @@ function render() {
         <td class="mono">${ck(n.checks.nearHigh)} ${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
         <td class="mono">${ck(n.checks.aboveVwap)} ${DT.fmt(n.vwap)}</td>
         <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : n.limitUp ? '<span class="pill warn">鎖漲停，買不到也不追</span>' : '<span class="pill none">不符合</span>'}</td>
-        <td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td></tr>`;
+        <td class="mono">${n.ok ? '≤ ' + DT.fmt(n.price * 1.005) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td></tr>`;
     }).join('') + '</table></div>';
 
   // ⑤ 復盤

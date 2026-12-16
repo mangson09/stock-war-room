@@ -235,6 +235,69 @@
   }
 
   /*
+   * 9:15~10:00 即時進場訊號（只做多）：這段時間任何一根 5 分 K 收完，只要符合下面任一條件，就直接給進場價、停損、停利
+   *   A. 拉回量縮後轉強：前 3 根拉回、量比第一波（9:05~9:15）小，這根紅 K 收盤突破前一根高點、收在均價線上
+   *      進場區 = 前一根高點 ~ 這根收盤，停損 = 拉回最低點
+   *   B. 突破當日高點帶量：紅 K 收盤突破之前的當日最高價、量 ≥ 前面平均 1.5 倍、收在均價線上
+   *      進場區 = 突破的那個高點 ~ 這根收盤，停損 = 這根 K 棒低點
+   *   C. 回測均價線站穩：前 3 根內碰到均價線（0.3% 內），這根紅 K 收在均價線上、量 ≥ 平均
+   *      進場區 = 均價線 ~ 這根收盤，停損 = 回測那幾根的最低點
+   *   一律不做：已經跌破開盤低點（SOP：破了就刪）、昨天漲停今天又開高而且還沒站回開盤價、接近漲停（+9.5%）
+   *   停利 1 = 1 倍風險（先賣一半），停利 2 = 2 倍風險；訊號只算最近 3 根（15 分鐘）內的；跌破停損就失效；超過進場區 1% 不追
+   */
+  function anytime(bars5, o) {
+    const now = o.nowMin == null ? 9999 : o.nowMin;
+    const closed = bars5.filter(b => minOfDay(b.t) + 5 <= now);
+    if (closed.length < 4 || !o.prevClose) return null;
+    const vws = closed.map((_, i) => vwap(closed.slice(0, i + 1)));
+    const b0 = closed[0], openLow = b0.l;
+    const risky = !!(o.prevLimitUp && pct(b0.o, o.prevClose) >= 3);
+    const w1 = closed.filter(x => { const m = minOfDay(x.t); return m >= T.w1 && m < T.pull; });
+    const w1Vol = avg(w1.map(x => x.v));
+    let sig = null;
+    for (let i = 1; i < closed.length; i++) {
+      const m = minOfDay(closed[i].t);
+      if (closed[i].l < openLow) return null;               // 破開盤低 = 刪，今天不再給訊號
+      if (m < T.pull || m >= T.group) continue;              // 只看 9:15~10:00 之間收完的 K 棒
+      const b = closed[i], before = closed.slice(0, i), prev = closed[i - 1];
+      const avgV = avg(before.slice(-6).map(x => x.v));
+      const dayHi = Math.max(...before.map(x => x.h));
+      const vw = vws[i];
+      if (!(b.c > b.o) || b.c < vw || b.c >= o.prevClose * 1.095) continue;
+      if (risky && b.c < b0.o) continue;
+      const back = closed.slice(Math.max(1, i - 3), i);
+      const backLow = Math.min(...back.map(x => x.l));
+      if (b.c > dayHi && b.v >= avgV * 1.5) {
+        sig = { type: 'breakout', name: '突破當日高點帶量', i, bar: b, lo: dayHi, hi: b.c, stop: b.l };
+      } else if (back.length && backLow < dayHi && w1Vol && avg(back.map(x => x.v)) < w1Vol && b.c > prev.h) {
+        sig = { type: 'pullback', name: '拉回量縮後轉強', i, bar: b, lo: prev.h, hi: b.c, stop: Math.min(backLow, b.l) };
+      } else if (back.some(x => x.l <= vws[closed.indexOf(x)] * 1.003) && b.v >= avgV) {
+        sig = { type: 'vwap', name: '回測均價線站穩', i, bar: b, lo: Math.max(vw, b.l), hi: b.c, stop: Math.min(b.l, backLow) };
+      }
+    }
+    if (!sig) return null;
+    if (sig.lo > sig.hi) sig.lo = sig.hi;
+    const entry = (sig.lo + sig.hi) / 2;
+    const risk = entry - sig.stop;
+    if (!(risk > 0)) return null;
+    const price = o.price != null ? o.price : closed[closed.length - 1].c;
+    const ago = closed.length - 1 - sig.i;
+    const p = {
+      side: 'long', kind: sig.type, name: sig.name, at: hm(minOfDay(sig.bar.t) + 5),
+      entryLo: sig.lo, entryHi: sig.hi, stop: sig.stop, risk, riskPct: risk / entry * 100,
+      t1: entry + risk, t2: entry + 2 * risk, notes: [],
+    };
+    if (risky) p.notes.push('昨天漲停又開高，部位要小');
+    if (p.riskPct > 3) p.notes.push(`停損距離 ${p.riskPct.toFixed(1)}%，太遠：部位減半或放棄`);
+    if (price < p.stop) { p.state = 'exit'; p.exitWhy = '已跌破停損，訊號失效'; }
+    else if (now >= T.group) { p.state = 'off'; p.text = `${p.at} 出過訊號；10:00 後不開新單，已進場的守停損和均價線`; }
+    else if (ago > 2) { p.state = 'off'; p.text = `${p.at} 的訊號已經過了 15 分鐘，等下一次`; }
+    else if (price > sig.hi * 1.01) { p.state = 'ready'; p.notes.push('現價已經離開進場區，不追，等拉回進場區'); }
+    else p.state = 'go';
+    return p;
+  }
+
+  /*
    * 隔日衝：今天尾盤可不可以買、明天怎麼賣（初版規則）
    */
   function overnight(bars5, o) {
@@ -309,7 +372,7 @@
   }
   function sign(p) { return p == null || !isFinite(p) ? '—' : (p >= 0 ? '+' : '') + p.toFixed(1) + '%'; }
 
-  const api = { analyze, overnight, prevDaySummary, phase, candle, vwap, minOfDay, fmt, sign, T };
+  const api = { analyze, anytime, overnight, prevDaySummary, phase, candle, vwap, minOfDay, fmt, sign, T };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DT = api;
 })(typeof window !== 'undefined' ? window : this);

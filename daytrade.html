@@ -127,6 +127,7 @@ td.left { text-align: left; white-space: normal; }
   <div class="section-header">
     <span class="section-title">① 8:30 盤前掃描：候選 ＋ 隔日沖風險名單</span>
     <button class="btn small" id="scan-btn" onclick="scanTop()">掃描</button>
+    <button class="btn small" onclick="clearTop()">🗑 清除結果</button>
     <span class="section-sub" id="scan-meta">上市＋上櫃普通股，股價 10 元以上</span>
   </div>
   <div id="top-box"><div class="empty">按「掃描」載入（每天盤前掃一次就好）</div></div>
@@ -159,6 +160,7 @@ td.left { text-align: left; white-space: normal; }
   </div>
   <div class="controls" style="margin-bottom:8px">
     <button class="btn small primary" id="mkt-btn" onclick="scanMarketNight()">🔍 掃描今天全市場強勢股</button>
+    <button class="btn small" onclick="clearMkt()">🗑 清除結果</button>
     <span class="sub" id="mkt-meta">13:00 後按：上市＋上櫃今日漲幅排行各前 100 名 → 即時價篩選 → 成交量最大的 15 檔算均價線</span>
   </div>
   <div id="mkt-night-box"></div>
@@ -428,6 +430,19 @@ function k930Cell(s) {
   const shape = x.k930Shape === 'red' ? '<span class="up">長紅</span>' : x.k930Shape === 'black' ? '<span class="down">長黑</span>' : '小紅小黑';
   return `${shape} <span class="sub">量 ${x.k930VolX ? x.k930VolX.toFixed(1) + ' 倍' : '—'}</span>`;
 }
+// 清除篩選結果（今日自選不受影響）
+function clearTop() {
+  TOP = []; localStorage.removeItem('dtTop');
+  document.getElementById('top-box').innerHTML = '<div class="empty">已清除，按「掃描」重新篩選</div>';
+  document.getElementById('scan-meta').textContent = '上市＋上櫃普通股，股價 10 元以上';
+  document.getElementById('scan-btn').textContent = '掃描';
+}
+function clearMkt() {
+  MKT_NIGHT = null; localStorage.removeItem('dtMktNight');
+  document.getElementById('mkt-night-box').innerHTML = '<div class="empty">已清除，按「🔍 掃描」重新篩選</div>';
+  document.getElementById('mkt-meta').textContent = '13:00 後按：上市＋上櫃今日漲幅排行各前 100 名 → 即時價篩選 → 成交量最大的 15 檔算均價線';
+  document.getElementById('mkt-btn').textContent = '🔍 掃描今天全市場強勢股';
+}
 function renderTop(errs) {
   const box = document.getElementById('top-box');
   if (!TOP.length) return;
@@ -635,8 +650,7 @@ function card(s, r) {
     ${r.any ? planBox(r.any, `⚡ 9:15~10:00 即時訊號：${r.any.name}（${r.any.at}）`) : ''}
     <ul class="steps">${r.steps.map(x => `<li><span class="s-${x.state}">${ICON[x.state] || '•'}</span><span class="t">${x.time}</span><span><b>${x.title}</b>　${x.text}</span></li>`).join('')}</ul>
     <div class="card-foot"><span>${r.src === 'fugle' ? '富果即時 5 分 K' : r.src === 'yahoo' ? 'Yahoo 5 分 K（上市延遲約 20 分）' : (r.err ? '讀不到：' + esc(r.err) : '載入中…')}</span>
-      <span>${CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code) ? '<span class="sub">✅ 戰情室</span>' : `<button class="btn small" onclick="trackWatch('day','${esc(s.code)}',this)">＋ 戰情室追蹤</button>`}
-      <button class="btn small" onclick="removeFromList('${esc(s.code)}')">✕ 移出</button></span></div>
+      <span>      <button class="btn small" onclick="removeFromList('${esc(s.code)}')">✕ 移出</button></span></div>
   </div>`;
 }
 
@@ -737,14 +751,8 @@ function saveNote() { localStorage.setItem('dtReview:' + todayKey(), document.ge
 // ── 啟動 ──
 (function () {
   document.getElementById('review-note').value = localStorage.getItem('dtReview:' + todayKey()) || '';
-  try {
-    const saved = JSON.parse(localStorage.getItem('dtTop') || 'null');
-    if (saved && saved.list) { TOP = saved.list; renderTop(saved.errs || []); }
-  } catch (e) { /* 沒有舊結果 */ }
-  try {
-    const mk = JSON.parse(localStorage.getItem('dtMktNight') || 'null');
-    if (mk && twDayStart(mk.time) === twDayStart(Date.now())) { MKT_NIGHT = mk; renderMarketNight(); }
-  } catch (e) { /* 沒有舊結果 */ }
+  // 重新整理頁面 = 篩選結果清空，重新掃描；今日自選（加入觀察的）會保留
+  localStorage.removeItem('dtTop'); localStorage.removeItem('dtMktNight');
   render();
   loadMood();
   Promise.all(getList().map(loadStock)).then(() => fetchFugleIndex().then(b => { indexBars = b; }, () => {})).then(() => { lastFugle = Date.now(); render(); });

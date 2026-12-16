@@ -140,6 +140,12 @@ td.left { text-align: left; white-space: normal; }
     <span class="section-title">④ 13:00 隔日衝候選</span>
     <span class="section-sub">初版規則：今天漲 3%~9.5%（沒鎖漲停）＋ 收在當日高點 1% 內 ＋ 站上均價線 → 尾盤 13:20 前後買、隔天早上賣</span>
   </div>
+  <div class="controls" style="margin-bottom:8px">
+    <button class="btn small primary" id="mkt-btn" onclick="scanMarketNight()">🔍 掃描今天全市場強勢股</button>
+    <span class="sub" id="mkt-meta">13:00 後按：上市＋上櫃今日漲幅排行各前 100 名 → 即時價篩選 → 成交量最大的 15 檔算均價線</span>
+  </div>
+  <div id="mkt-night-box"></div>
+  <div class="sub" style="margin:12px 0 6px">今日自選的隔日衝判讀：</div>
   <div id="night-box"><div class="empty">自選股有資料後會顯示</div></div>
   <div class="notice">
     <b>隔天怎麼賣（隔日衝不留倉）：</b>① 9:00~9:15 開高衝高就分批賣，不貪；② 開盤就跌破昨天的均價線（表格裡的「停損」）→ 開盤直接出；③ 最晚 9:30 前全部出清。目標先抓收盤價 +3%。
@@ -281,6 +287,105 @@ async function fetchOtcGainers(limit) {
   if (!list.length) throw new Error('Yahoo 排行頁讀不到資料');
   return list;
 }
+// ══════════════════════════════════════════════
+// ④ 隔日衝：掃描今天全市場的強勢股
+// ══════════════════════════════════════════════
+async function fetchGainers(ex, limit) {
+  const html = await fetchViaProxy(`https://tw.stock.yahoo.com/rank/change-up?exchange=${ex}`, true);
+  const re = /(\d{4})\.(TWO|TW)\b/g, order = [], names = {};
+  let m;
+  while ((m = re.exec(html))) {
+    const code = m[1];
+    if (!/^[1-9]/.test(code)) continue;
+    if (!order.includes(code)) order.push(code);
+    if (!names[code]) {
+      const before = html.slice(Math.max(0, m.index - 300), m.index);
+      const hit = [...before.matchAll(/>([^<>]*[\u4e00-\u9fff][^<>]*)</g)].pop();
+      if (hit) names[code] = hit[1].trim().slice(0, 10);
+    }
+  }
+  return order.slice(0, limit).map(code => ({ code, name: names[code] || code, mkt: ex === 'TWO' ? 'otc' : 'tse' }));
+}
+// 證交所即時報價：一次問很多檔（上市、上櫃都可以）
+async function misBatch(list) {
+  const out = {};
+  for (let i = 0; i < list.length; i += 50) {
+    const ex = list.slice(i, i + 50).map(s => `${s.mkt}_${s.code}.tw`).join('|');
+    const j = await fetchViaProxy(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`);
+    const n = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+    (j.msgArray || []).forEach(m => {
+      let z = n(m.z);
+      if (z == null && m.b) z = n(String(m.b).split('_')[0]);
+      out[m.c] = { z, y: n(m.y), h: n(m.h), v: n(m.v), name: m.n };
+    });
+  }
+  return out;
+}
+let MKT_NIGHT = null;
+async function scanMarketNight() {
+  const btn = document.getElementById('mkt-btn'), meta = document.getElementById('mkt-meta');
+  btn.disabled = true; btn.textContent = '掃描中…（約 30 秒）';
+  const errs = [];
+  try {
+    let list = [];
+    for (const ex of ['TAI', 'TWO']) {
+      try { list = list.concat(await fetchGainers(ex, 100)); } catch (e) { errs.push(`${ex === 'TWO' ? '上櫃' : '上市'}排行：${e.message}`); }
+    }
+    const seen = new Set(); list = list.filter(s => !seen.has(s.code) && seen.add(s.code));
+    if (!list.length) throw new Error('讀不到漲幅排行');
+    const q = await misBatch(list);
+    // 第一輪：漲 3%~9.5%、離當日高點 1% 內、股價 10 元以上、成交量 2,000 張以上（隔天才好賣）
+    const pass = list.map(s => ({ ...s, ...(q[s.code] || {}), name: (q[s.code] && q[s.code].name) || s.name }))
+      .filter(s => s.z && s.y && s.h)
+      .map(s => ({ ...s, pct: (s.z / s.y - 1) * 100 }))
+      .filter(s => s.pct >= 3 && s.pct < 9.5 && s.z >= s.h * 0.99 && s.z >= 10 && (s.v || 0) >= 2000)
+      .sort((a, b) => b.v - a.v).slice(0, 15);
+    // 第二輪：抓今天的 5 分 K 算均價線，要站上均價線
+    await pool(pass, 3, async s => {
+      try {
+        let b = await fetchFugleToday(s.code, TF5);
+        if (!b || !b.length) b = await fetchYahoo(makeStock(s), TF5_TODAY);
+        const day = b.length ? twDayStart(b[b.length - 1].t) : null;
+        s.night = DT.overnight(b.filter(x => twDayStart(x.t) === day), { prevClose: s.y, price: s.z });
+      } catch (e) { s.err = e.message; }
+    });
+    MKT_NIGHT = { time: Date.now(), rows: pass, scanned: list.length, errs };
+    localStorage.setItem('dtMktNight', JSON.stringify(MKT_NIGHT));
+    renderMarketNight();
+  } catch (e) {
+    meta.innerHTML = `<span style="color:var(--yellow)">⚠ 掃描失敗：${esc(e.message)}</span>`;
+  }
+  btn.disabled = false; btn.textContent = '🔍 重新掃描';
+}
+function renderMarketNight() {
+  const res = MKT_NIGHT;
+  if (!res) return;
+  const box = document.getElementById('mkt-night-box');
+  const rows = res.rows.filter(s => s.night);
+  const ok = rows.filter(s => s.night.ok), no = rows.filter(s => !s.night.ok);
+  const inList = new Set(getList().map(x => x.code));
+  const tr = s => {
+    const n = s.night;
+    return `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
+      <td class="mono">${DT.fmt(n.price)}</td><td class="mono ${cls(n.pct)}">${DT.sign(n.pct)}</td>
+      <td class="mono">${Math.round(s.v).toLocaleString()}</td>
+      <td class="mono">${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
+      <td class="mono">${n.checks.aboveVwap ? '✅' : '✖'} ${DT.fmt(n.vwap)}</td>
+      <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : `<span class="pill none">${!n.checks.aboveVwap ? '在均價線下' : !n.checks.nearHigh ? '離高點超過 1%' : '漲幅不符'}</span>`}</td>
+      <td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td>
+      <td>${inList.has(s.code) ? '<span class="sub">已在自選</span>' : `<button class="btn small" onclick="addMkt('${esc(s.code)}', this)">＋ 自選</button>`}</td></tr>`;
+  };
+  box.innerHTML = !rows.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
+    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅</th><th>成交量(張)</th><th>離當日高點</th><th>均價線</th><th>判讀</th><th>隔天停損<br><span class="sub">今天均價線</span></th><th>隔天目標<br><span class="sub">現價 +3%</span></th><th></th></tr>` +
+    ok.concat(no).map(tr).join('') + '</table></div>';
+  document.getElementById('mkt-meta').innerHTML = `上次掃描：${fmtTime(res.time)}（排行 ${res.scanned} 檔 → 第一輪 ${res.rows.length} 檔 → 候選 ${ok.length} 檔）。尾盤 13:20~13:25 再按一次確認；已經鎖漲停（9.5% 以上）的不列入。` +
+    (res.errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(res.errs.join('；'))}</span>` : '');
+}
+function addMkt(code, btn) {
+  const s = MKT_NIGHT && MKT_NIGHT.rows.find(x => x.code === code);
+  if (s && addToList({ code: s.code, name: s.name, mkt: s.mkt })) btn.outerHTML = '<span class="sub">✅ 已加入</span>';
+}
+
 async function pool(items, n, fn) {
   let i = 0;
   await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
@@ -507,6 +612,10 @@ function saveNote() { localStorage.setItem('dtReview:' + todayKey(), document.ge
   try {
     const saved = JSON.parse(localStorage.getItem('dtTop') || 'null');
     if (saved && saved.list) { TOP = saved.list; renderTop(saved.errs || []); }
+  } catch (e) { /* 沒有舊結果 */ }
+  try {
+    const mk = JSON.parse(localStorage.getItem('dtMktNight') || 'null');
+    if (mk && twDayStart(mk.time) === twDayStart(Date.now())) { MKT_NIGHT = mk; renderMarketNight(); }
   } catch (e) { /* 沒有舊結果 */ }
   render();
   loadMood();

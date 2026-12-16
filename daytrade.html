@@ -80,6 +80,7 @@ td.left { text-align: left; white-space: normal; }
 .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--text2); }
 .review { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .review .card { font-size: 12.5px; line-height: 1.8; }
+.track { display: inline-flex; gap: 6px; align-items: center; }
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
 </style>
 </head>
@@ -194,9 +195,10 @@ function addToList(s) {
   l.push({ code: s.code, name: s.name, mkt: s.mkt });
   setList(l);
   loadStock(l[l.length - 1]).then(render);
+  render();
   return true;
 }
-function removeFromList(code) { setList(getList().filter(x => x.code !== code)); delete S[code]; render(); renderTop(); }
+function removeFromList(code) { setList(getList().filter(x => x.code !== code)); delete S[code]; render(); renderTop(); renderMarketNight(); }
 function alertBox(msg) { document.getElementById('data-note').innerHTML = `<span style="color:var(--yellow)">⚠ ${esc(msg)}</span>`; }
 
 // ══════════════════════════════════════════════
@@ -363,7 +365,6 @@ function renderMarketNight() {
   const box = document.getElementById('mkt-night-box');
   const rows = res.rows.filter(s => s.night);
   const ok = rows.filter(s => s.night.ok), no = rows.filter(s => !s.night.ok);
-  const inList = new Set(getList().map(x => x.code));
   const tr = s => {
     const n = s.night;
     return `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
@@ -373,7 +374,7 @@ function renderMarketNight() {
       <td class="mono">${n.checks.aboveVwap ? '✅' : '✖'} ${DT.fmt(n.vwap)}</td>
       <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : `<span class="pill none">${!n.checks.aboveVwap ? '在均價線下' : !n.checks.nearHigh ? '離高點超過 1%' : '漲幅不符'}</span>`}</td>
       <td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td>
-      <td>${inList.has(s.code) ? '<span class="sub">已在自選</span>' : `<button class="btn small" onclick="addMkt('${esc(s.code)}', this)">＋ 自選</button>`}</td></tr>`;
+      <td>${trackBtns(s, 'mkt')}</td></tr>`;
   };
   box.innerHTML = !rows.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
     `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅</th><th>成交量(張)</th><th>離當日高點</th><th>均價線</th><th>判讀</th><th>隔天停損<br><span class="sub">今天均價線</span></th><th>隔天目標<br><span class="sub">現價 +3%</span></th><th></th></tr>` +
@@ -406,7 +407,6 @@ function k930Cell(s) {
 function renderTop(errs) {
   const box = document.getElementById('top-box');
   if (!TOP.length) return;
-  const inList = new Set(getList().map(x => x.code));
   box.innerHTML = `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>漲幅</th><th>盤前判讀</th><th>昨天 9:30 那根<br><span class="sub">量 = 跟前面 5 分 K 平均比</span></th><th>上影線壓力<br><span class="sub">最高離收盤</span></th><th></th></tr>` +
     TOP.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
       <td class="mono">${s.close != null ? DT.fmt(s.close) : '—'}</td>
@@ -414,13 +414,39 @@ function renderTop(errs) {
       <td class="left">${topTags(s)}</td>
       <td>${k930Cell(s)}</td>
       <td class="mono">${s.sum ? (s.sum.upperShadowPct < 0.3 ? '<span class="sub">收最高</span>' : s.sum.upperShadowPct.toFixed(1) + '%') : '—'}</td>
-      <td>${inList.has(s.code) ? '<span class="sub">✅ 已加入</span>' : `<button class="btn small primary" onclick="addTop('${esc(s.code)}', this)">＋ 今日自選</button>`}</td></tr>`).join('') +
+      <td>${trackBtns(s, 'top')}</td></tr>`).join('') +
     '</table></div>';
   if (errs !== undefined) {
     const saved = JSON.parse(localStorage.getItem('dtTop') || '{}');
     document.getElementById('scan-meta').innerHTML = `上次掃描：${fmtTime(saved.time || Date.now())}` + (errs && errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(errs.join('；'))}</span>` : '');
   }
 }
+// 加入追蹤：① 今日自選（本頁 SOP 卡片）② 戰情室主面板（Target Trend 多空與進出場建議）
+const CORE_WATCH = ['2344', '2351', '2449', '2472', '6451', '3363', '4991'];
+function trackBtns(s, src) {
+  const inList = getList().some(x => x.code === s.code);
+  const inWatch = CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code);
+  const c = esc(s.code);
+  return `<span class="track">` +
+    (inList ? '<span class="sub">✅ 今日自選</span>' : `<button class="btn small primary" onclick="trackDay('${src}','${c}',this)">＋ 今日自選</button>`) +
+    (inWatch ? '<span class="sub">✅ 戰情室</span>' : `<button class="btn small" onclick="trackWatch('${src}','${c}',this)">＋ 戰情室追蹤</button>`) +
+    `</span>`;
+}
+function findScanned(src, code) {
+  const arr = src === 'top' ? TOP : src === 'mkt' ? (MKT_NIGHT && MKT_NIGHT.rows) || [] : getList();
+  return arr.find(x => x.code === code);
+}
+function trackDay(src, code, btn) {
+  const s = findScanned(src, code);
+  if (s && addToList({ code: s.code, name: s.name, mkt: s.mkt })) btn.outerHTML = '<span class="sub">✅ 今日自選</span>';
+}
+function trackWatch(src, code, btn) {
+  const s = findScanned(src, code);
+  if (!s) return;
+  addExtraStock({ code: s.code, name: s.name, mkt: s.mkt });
+  btn.outerHTML = '<span class="sub">✅ 戰情室</span>';
+}
+
 function addTop(code, btn) {
   const s = TOP.find(x => x.code === code);
   if (s && addToList(s)) btn.outerHTML = '<span class="sub">✅ 已加入</span>';
@@ -550,7 +576,8 @@ function card(s, r) {
     <div class="verdict ${r.verdict}">${esc(r.verdictText)}</div>
     <ul class="steps">${r.steps.map(x => `<li><span class="s-${x.state}">${ICON[x.state] || '•'}</span><span class="t">${x.time}</span><span><b>${x.title}</b>　${x.text}</span></li>`).join('')}</ul>
     <div class="card-foot"><span>${r.src === 'fugle' ? '富果即時 5 分 K' : r.src === 'yahoo' ? 'Yahoo 5 分 K（上市延遲約 20 分）' : (r.err ? '讀不到：' + esc(r.err) : '載入中…')}</span>
-      <button class="btn small" onclick="removeFromList('${esc(s.code)}')">✕ 移出</button></div>
+      <span>${CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code) ? '<span class="sub">✅ 戰情室</span>' : `<button class="btn small" onclick="trackWatch('day','${esc(s.code)}',this)">＋ 戰情室追蹤</button>`}
+      <button class="btn small" onclick="removeFromList('${esc(s.code)}')">✕ 移出</button></span></div>
   </div>`;
 }
 

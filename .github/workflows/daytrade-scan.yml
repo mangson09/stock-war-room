@@ -20,6 +20,7 @@ jobs:
       - name: 掃描
         env:
           FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+          ONLY_INDEX: "1"
         run: node daytrade-scan/scan.js
       - name: 存回分支
         run: |

@@ -1,3 +1,4 @@
 daytrade-scan/output/
 *.png
 backtest-overnight/.cache/
+backtest-books/.cache/

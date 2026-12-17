@@ -1,0 +1,38 @@
+# 波段＋當沖 一起回測：在 GitHub 主機上抓選股池、Yahoo 日 K、富果歷史 5 分／60 分／日 K，跑 backtest-books/run.js，結果存回同一分支
+name: 波段＋當沖回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest-books/*.js', '.github/workflows/books-backtest.yml']
+permissions:
+  contents: write
+concurrency: books-bt-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 富果／Yahoo 資料快取（重跑時不用重抓）
+        uses: actions/cache@v4
+        with:
+          path: backtest-books/.cache
+          key: books-${{ github.run_id }}
+          restore-keys: books-
+      - name: 跑回測
+        env:
+          FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+        run: node backtest-books/run.js
+      - name: 把結果存回分支
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add backtest-books/output || true
+          git commit -m "波段＋當沖回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git pull --rebase || true
+          git push

@@ -110,7 +110,8 @@ async function fugleCandles(request, url, env, cors) {
 // 監控名單（跟面板一樣）。指數只看日線，避免太多雜訊。
 const WATCH = [
   { code: 'TAIEX', name: '加權指數', yf: '^TWII',  index: true },
-  { code: 'TPEx',  name: '櫃買指數', yf: '^TWOII', index: true },
+  // Yahoo 沒有櫃買指數（^TWOII 會 404），改用元大富櫃50（006201）的日線代替判斷多空
+  { code: 'TPEx',  name: '櫃買指數', yf: '006201.TWO', index: true, proxyName: '元大富櫃50' },
   { code: '2344', name: '華邦電',   yf: '2344.TW',  mis: 'tse_2344.tw' },
   { code: '2351', name: '順德',     yf: '2351.TW',  mis: 'tse_2351.tw' },
   { code: '2449', name: '京元電子', yf: '2449.TW',  mis: 'tse_2449.tw' },
@@ -135,7 +136,8 @@ const DISCLAIMER = '⚠️ 僅供參考，最終決策請自行判斷';
 //   🟢 日線多＋站上季線 → 正常風險；🟡 只符合一個 → 風險減半；🔴 日線空＋跌破季線 → 不開新倉
 function regimeOf(state) {
   const t = state.sym.TAIEX || {};
-  if (!t.dTrend || t.ma60 == null || t.dClose == null) return { color: 'na', icon: '⚪', label: '資料不足', mult: 1 };
+  // 資料不足時保守處理：先當黃燈，新倉風險減半
+  if (!t.dTrend || t.ma60 == null || t.dClose == null) return { color: 'na', icon: '⚪', label: '資料不足', mult: 0.5, text: '還沒算出大盤季線，先保守處理：新倉風險減半' };
   const above = t.dClose >= t.ma60;
   if (t.dTrend === 1 && above) return { color: 'green', icon: '🟢', label: '綠燈', mult: 1, text: '大盤日線多、站上季線：新倉正常風險' };
   if (t.dTrend === -1 && !above) return { color: 'red', icon: '🔴', label: '紅燈', mult: 0, text: '大盤日線空、跌破季線：不開新倉，只處理持股' };
@@ -369,7 +371,9 @@ async function runCheck(env, now, opts = {}) {
     const budgetBefore = budget;
     try {
       // 日線：每天早上算一次（用昨天以前的收盤），14:00 後再算一次（確認今天收盤）
-      if (st.dSlot !== dSlot && budget > 0) {
+      // 加權指數還沒有季線資料（剛更新程式時）就立刻補算，燈號才不會一直是「資料不足」
+      const needMa = sym.code === 'TAIEX' && st.ma60 == null;
+      if ((st.dSlot !== dSlot || needMa) && budget > 0) {
         budget--;
         const dBars = confirmedOnly(await fetchBars(sym, true), true, now);
         const r = targetTrend(dBars);
@@ -532,9 +536,10 @@ function dailyMsg(sym, r) {
   const s = r.sig, ix = !!sym.index, n = ix ? sym.name : `${sym.name} ${sym.code}`;
   const when = `${fmt(s.t)} 日 K 收盤確認`;
   if (ix) {
-    return s.dir === 1
-      ? `🟢【大盤日線翻多】${n} ${px(s.entry, true)}\n大盤轉強，個股進場訊號可信度較高；可解除避險部位。\n${when}\n${DISCLAIMER}`
-      : `🔴【大盤日線翻空】${n} ${px(s.entry, true)}\n大盤轉弱：持股降低${sym.code === 'TAIEX' ? '，可考慮小台指／微台指放空或 00632R 避險' : '，上櫃持股先減碼'}。\n翻多門檻 ${px(s.stop, true)}\n${when}\n${DISCLAIMER}`;
+    const ref = sym.proxyName ? `（以${sym.proxyName}代替判斷，價格為 ETF 價）` : '';
+    return (s.dir === 1
+      ? `🟢【大盤日線翻多】${n}${ref} ${px(s.entry, true)}\n大盤轉強，個股進場訊號可信度較高；可解除避險部位。\n${when}\n${DISCLAIMER}`
+      : `🔴【大盤日線翻空】${n}${ref} ${px(s.entry, true)}\n大盤轉弱：持股降低${sym.code === 'TAIEX' ? '，可考慮小台指／微台指放空或 00632R 避險' : '，上櫃持股先減碼'}。\n翻多門檻 ${px(s.stop, true)}\n${when}\n${DISCLAIMER}`);
   }
   return s.dir === 1
     ? `🟢【日線翻多】${n} ${px(s.entry)}\n日線轉多，等 1 小時也翻多再進場（會另外通知）。\n日線停損 ${px(s.stop)}｜目標 ${s.targets.map(x => px(x)).join(' / ')}\n${when}\n${DISCLAIMER}`

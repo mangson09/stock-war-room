@@ -1,0 +1,36 @@
+# 隔日沖回測：在 GitHub 主機上抓選股池、Yahoo 日 K、富果 5 分 K，跑 backtest-overnight/run.js，結果存回同一分支
+name: 隔日沖回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest-overnight/*.js', '.github/workflows/overnight-backtest.yml']
+permissions:
+  contents: write
+concurrency: overnight-bt-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 富果 5 分 K 快取（重跑時不用重抓）
+        uses: actions/cache@v4
+        with:
+          path: backtest-overnight/.cache
+          key: overnight-5m-${{ github.run_id }}
+          restore-keys: overnight-5m-
+      - name: 跑回測
+        env:
+          FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+        run: node backtest-overnight/run.js
+      - name: 把結果存回分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add backtest-overnight/output
+          git commit -m "隔日沖回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git push

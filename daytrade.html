@@ -125,7 +125,7 @@ td.left { text-align: left; white-space: normal; }
 
   <!-- ① 盤前 -->
   <div class="section-header">
-    <span class="section-title">① 8:30 盤前掃描：候選 ＋ 隔日沖風險名單</span>
+    <span class="section-title">① 8:30 盤前掃描：當沖候選 ＋ 昨漲停倒貨名單（只看不買）</span>
     <button class="btn small" id="scan-btn" onclick="scanTop()">掃描</button>
     <button class="btn small" onclick="clearTop()">🗑 清除結果</button>
     <span class="section-sub" id="scan-meta">上市＋上櫃普通股，股價 10 元以上</span>
@@ -155,19 +155,19 @@ td.left { text-align: left; white-space: normal; }
 
   <!-- ④ 隔日衝 -->
   <div class="section-header">
-    <span class="section-title">④ 13:00 隔日衝候選</span>
-    <span class="section-sub">初版規則：今天漲 3%~9.5%（沒鎖漲停）＋ 收在當日高點 1% 內 ＋ 站上均價線 → 尾盤 13:20 前後買、隔天早上賣</span>
+    <span class="section-title">④ 13:00 隔日衝候選（v2 規則）</span>
+    <span class="section-sub">回測過的 v2 規則：今天漲 3%~8% ＋ 收在當日高點 1% 內 ＋ 成交量 ≥ 2,000 張且 ≥ 5 日均量 2 倍 ＋ 昨天沒漲停 ＋ 加權 1 小時不是空 → 量比最高的前 3 檔，13:25~13:30 收盤競價買，<b>隔天開盤直接賣</b></span>
   </div>
   <div class="controls" style="margin-bottom:8px">
     <button class="btn small primary" id="mkt-btn" onclick="scanMarketNight()">🔍 掃描今天全市場強勢股</button>
     <button class="btn small" onclick="clearMkt()">🗑 清除結果</button>
-    <span class="sub" id="mkt-meta">13:00 後按：上市＋上櫃今日漲幅排行各前 100 名 → 即時價篩選 → 成交量最大的 15 檔算均價線</span>
+    <span class="sub" id="mkt-meta">13:00 後按，13:20 再按一次確認：上市＋上櫃今日漲幅排行各前 100 名 → 即時價篩選 → 查 5 日均量、昨天有沒有漲停</span>
   </div>
   <div id="mkt-night-box"></div>
   <div class="sub" style="margin:12px 0 6px">今日自選的隔日衝判讀：</div>
   <div id="night-box"><div class="empty">自選股有資料後會顯示</div></div>
   <div class="notice">
-    <b>隔天怎麼賣（隔日衝不留倉）：</b>① 9:00~9:15 開高衝高就分批賣，不貪；② 開盤就跌破昨天的均價線（表格裡的「停損」）→ 開盤直接出；③ 最晚 9:30 前全部出清。目標先抓收盤價 +3%。
+    <b>隔天怎麼賣（隔日衝不留倉）：</b>回測一年的結果，<b>隔天開盤直接全部賣掉</b>最好（每筆約 +0.16%，手續費 2.8 折約 +0.36%）；抱到 9:30 或分批停利反而是賠的。做法：隔天 8:30～8:59 掛「跌停價」賣單，開盤會用開盤價成交。目前是小量實單，每筆風險預設總資金 0.25%。
   </div>
 
   <!-- ⑤ 復盤 -->
@@ -251,7 +251,7 @@ async function scanTop() {
   } catch (e) { /* 櫃買中心常擋國外連線，改用 Yahoo 排行 */ }
 
   const clean = a => a.filter(s => /^[1-9]\d{3}$/.test(s.code) && s.close >= 10 && s.pct != null && s.pct > 0 && s.pct < 10.5).sort((a, b) => b.pct - a.pct);
-  // ⚠ 隔日沖風險名單：昨天漲幅前 20 名（幾乎都是漲停股）→ 只觀察，不加入
+  // ⚠ 昨漲停倒貨名單：昨天漲幅前 20 名（幾乎都是漲停股）→ 只觀察，不加入
   let risk = clean(all).slice(0, 20);
   if (!otcOk) {
     try {
@@ -351,6 +351,14 @@ async function misBatch(list) {
   return out;
 }
 let MKT_NIGHT = null;
+const TF60 = { key: 'h1', label: '1 小時', interval: '60m', range: '1y', min: 60 };
+// 加權指數 1 小時 Target Trend（只看收完的 K 棒）：-1 = 空
+async function taiex1h() {
+  const b = await fetchYahoo({ yf: '^TWII' }, TF60);
+  const closed = b.filter(x => barEnd(x.t, 60) <= Date.now());
+  const r = TT.targetTrend(closed, 10);
+  return r && r.ready ? r.trend : 0;
+}
 async function scanMarketNight() {
   const btn = document.getElementById('mkt-btn'), meta = document.getElementById('mkt-meta');
   btn.disabled = true; btn.textContent = '掃描中…（約 30 秒）';
@@ -362,23 +370,33 @@ async function scanMarketNight() {
     }
     const seen = new Set(); list = list.filter(s => !seen.has(s.code) && seen.add(s.code));
     if (!list.length) throw new Error('讀不到漲幅排行');
+    let idx = 0;
+    try { idx = await taiex1h(); } catch (e) { errs.push('加權 1 小時：' + e.message); }
     const q = await misBatch(list);
-    // 第一輪：漲 3%~9.5%、離當日高點 1% 內、股價 10 元以上、成交量 2,000 張以上（隔天才好賣）
+    // 第一輪：漲 3%~8%、離當日高點 1% 內、股價 10 元以上、成交量 2,000 張以上
     const pass = list.map(s => ({ ...s, ...(q[s.code] || {}), name: (q[s.code] && q[s.code].name) || s.name }))
       .filter(s => s.z && s.y && s.h)
       .map(s => ({ ...s, pct: (s.z / s.y - 1) * 100 }))
-      .filter(s => s.pct >= 3 && s.pct < 9.5 && s.z >= s.h * 0.99 && s.z >= 10 && (s.v || 0) >= 2000)
-      .sort((a, b) => b.v - a.v).slice(0, 15);
-    // 第二輪：抓今天的 5 分 K 算均價線，要站上均價線
-    await pool(pass, 3, async s => {
+      .filter(s => s.pct >= 3 && s.pct < 8 && s.z >= s.h * 0.99 && s.z >= 10 && (s.v || 0) >= 2000)
+      .sort((a, b) => b.v - a.v).slice(0, 20);
+    // 第二輪：日 K 算 5 日均量、昨天有沒有漲停
+    const today = twDayStart(Date.now());
+    await pool(pass, 4, async s => {
       try {
-        let b = await fetchFugleToday(s.code, TF5);
-        if (!b || !b.length) b = await fetchYahoo(makeStock(s), TF5_TODAY);
-        const day = b.length ? twDayStart(b[b.length - 1].t) : null;
-        s.night = DT.overnight(b.filter(x => twDayStart(x.t) === day), { prevClose: s.y, price: s.z });
+        const d = (await fetchYahoo(makeStock(s), TFD)).filter(x => x.t < today);
+        if (d.length < 6) throw new Error('日 K 不足');
+        const avg5 = d.slice(-5).reduce((a, x) => a + (x.v || 0), 0) / 5 / 1000;   // Yahoo 量是股，換成張
+        s.ratio = avg5 ? s.v / avg5 : 0;
+        s.prevLimit = d[d.length - 1].c / d[d.length - 2].c - 1 >= 0.095;
       } catch (e) { s.err = e.message; }
     });
-    MKT_NIGHT = { time: Date.now(), rows: pass, scanned: list.length, errs };
+    pass.forEach(s => {
+      s.why = s.err ? '讀不到日 K' : s.prevLimit ? '昨天漲停（倒貨風險）' : s.ratio < 2 ? `量比 ${s.ratio.toFixed(1)} 倍，不到 2 倍` : idx === -1 ? '加權 1 小時偏空，今天不做' : '';
+      s.ok = !s.why;
+    });
+    pass.sort((a, b) => (b.ok - a.ok) || ((b.ratio || 0) - (a.ratio || 0)));
+    pass.filter(s => s.ok).forEach((s, i) => { s.rank = i + 1; });
+    MKT_NIGHT = { time: Date.now(), rows: pass, scanned: list.length, errs, idx, v: 2 };
     localStorage.setItem('dtMktNight', JSON.stringify(MKT_NIGHT));
     renderMarketNight();
   } catch (e) {
@@ -388,25 +406,29 @@ async function scanMarketNight() {
 }
 function renderMarketNight() {
   const res = MKT_NIGHT;
-  if (!res) return;
+  if (!res || res.v !== 2) return;
   const box = document.getElementById('mkt-night-box');
-  const rows = res.rows.filter(s => s.night);
-  const ok = rows.filter(s => s.night.ok), no = rows.filter(s => !s.night.ok);
+  const rows = res.rows;
+  const ok = rows.filter(s => s.ok);
   const tr = s => {
-    const n = s.night;
+    const top = s.ok && s.rank <= 3;
+    // 張數：每筆風險 ÷（假設隔天最多開低 3%）
+    const z = top ? RISK.size(s.z, s.z * 0.97, 'overnight') : null;
     return `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
-      <td class="mono">${DT.fmt(n.price)}</td><td class="mono ${cls(n.pct)}">${DT.sign(n.pct)}</td>
+      <td class="mono">${DT.fmt(s.z)}</td><td class="mono ${cls(s.pct)}">${DT.sign(s.pct)}</td>
       <td class="mono">${Math.round(s.v).toLocaleString()}</td>
-      <td class="mono">${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
-      <td class="mono">${n.checks.aboveVwap ? '✅' : '✖'} ${DT.fmt(n.vwap)}</td>
-      <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : `<span class="pill none">${!n.checks.aboveVwap ? '在均價線下' : !n.checks.nearHigh ? '離高點超過 1%' : '漲幅不符'}</span>`}</td>
-      <td class="mono">${n.ok ? '≤ ' + DT.fmt(n.price * 1.005) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td>
+      <td class="mono">${s.ratio != null ? s.ratio.toFixed(1) + ' 倍' : '—'}</td>
+      <td>${top ? `<span class="pill long">✅ 第 ${s.rank} 名・下單</span>` : s.ok ? `<span class="pill none">第 ${s.rank} 名（只做前 3）</span>` : `<span class="pill none">${esc(s.why)}</span>`}</td>
+      <td class="mono">${top ? '≤ ' + DT.fmt(s.z * 1.005) : '—'}</td>
+      <td>${top ? (z ? RISK.fmtShares(z) : RISK.getCfg().capital ? '—' : '<span class="sub">首頁 ⚙ 填總資金</span>') : '—'}</td>
+      <td>${top ? '隔天開盤全賣' : '—'}</td>
       <td>${trackBtns(s, 'mkt')}</td></tr>`;
   };
-  box.innerHTML = !rows.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
-    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅</th><th>成交量(張)</th><th>離當日高點</th><th>均價線</th><th>判讀</th><th>進場價<br><span class="sub">13:20~13:25 買</span></th><th>隔天停損<br><span class="sub">今天均價線</span></th><th>隔天目標<br><span class="sub">現價 +3%</span></th><th></th></tr>` +
-    ok.concat(no).map(tr).join('') + '</table></div>';
-  document.getElementById('mkt-meta').innerHTML = `上次掃描：${fmtTime(res.time)}（排行 ${res.scanned} 檔 → 第一輪 ${res.rows.length} 檔 → 候選 ${ok.length} 檔）。尾盤 13:20~13:25 再按一次確認；已經鎖漲停（9.5% 以上）的不列入。` +
+  box.innerHTML = (res.idx === -1 ? '<div class="notice warn">⚠ 加權指數 1 小時偏空：回測顯示這種日子隔日沖是賠的，今天全部不做。</div>' : '') +
+    (!rows.length ? '<div class="empty">這次沒有符合條件的股票（寧缺勿濫）</div>' :
+    `<div class="table-wrap"><table><tr><th>股票</th><th>現價</th><th>漲幅<br><span class="sub">3%~8%</span></th><th>成交量(張)</th><th>量比<br><span class="sub">÷5 日均量，≥ 2 倍</span></th><th>判讀</th><th>進場價<br><span class="sub">13:25~13:30 收盤競價</span></th><th>股數<br><span class="sub">隔日沖每筆風險</span></th><th>出場</th><th></th></tr>` +
+    rows.map(tr).join('') + '</table></div>');
+  document.getElementById('mkt-meta').innerHTML = `上次掃描：${fmtTime(res.time)}（排行 ${res.scanned} 檔 → 第一輪 ${rows.length} 檔 → 符合 ${ok.length} 檔，只做量比最高的前 3 檔）。加權 1 小時：${res.idx === 1 ? '多' : res.idx === -1 ? '空' : '—'}。` +
     (res.errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(res.errs.join('；'))}</span>` : '');
 }
 function addMkt(code, btn) {
@@ -460,7 +482,7 @@ function renderTop(errs) {
   box.innerHTML =
     `<div class="sub" style="margin:4px 0 6px;color:var(--long)">✅ 盤前候選：昨天漲 3%~8%（沒漲停、沒有隔日沖倒貨壓力）、收在高點附近、量比前幾天放大 1.5 倍以上。加入今日自選後，一樣要等 SOP 9:40 過關才進場。</div>` +
     (cand.length ? head('') + cand.map(s => row(s, trackBtns(s, 'top'))).join('') + '</table></div>' : '<div class="empty">今天沒有符合的盤前候選（寧缺勿濫）</div>') +
-    `<div class="sub" style="margin:14px 0 6px;color:#fca5a5">⚠ 隔日沖風險名單：昨天漲幅前 20 名，幾乎都是漲停股。今天常常「開高被倒貨」，<b>只觀察、不做多</b>。用來看族群和大人的動向。</div>` +
+    `<div class="sub" style="margin:14px 0 6px;color:#fca5a5">⚠ 昨漲停倒貨名單（跟隔日沖策略無關）：昨天漲幅前 20 名，幾乎都是漲停股。今天常常「開高被倒貨」，<b>只觀察、不做多</b>。用來看族群和大人的動向。</div>` +
     head('') + risk.map(s => row(s, '<span class="pill hot">只觀察</span>')).join('') + '</table></div>';
   if (errs !== undefined) {
     const saved = JSON.parse(localStorage.getItem('dtTop') || '{}');

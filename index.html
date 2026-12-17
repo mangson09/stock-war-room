@@ -97,6 +97,13 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 .td-mono { font-family: var(--mono); white-space: nowrap; }
 
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; position: relative; z-index: 1; }
+.notice.regime { font-size: 14px; }
+.notice.regime.green { border-color: var(--long); }
+.notice.regime.yellow { border-color: #eab308; }
+.notice.regime.red { border-color: var(--short); }
+.risk-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.risk-form label { display: flex; flex-direction: column; font-size: 12px; color: var(--text2); }
+.risk-form input { width: 120px; margin: 2px 0 0; }
 @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } .plan-row { grid-template-columns: 58px 1fr; } }
 </style>
 </head>
@@ -132,11 +139,24 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
     <button class="btn" onclick="saveProxy()">儲存</button>
     <button class="btn" onclick="clearProxy()">清除（改用公用代理）</button>
     <span id="proxy-status" style="margin-left:8px;"></span>
+    <div style="margin-top:12px;"><b>部位計算（只存在這台裝置，不會上傳）</b><br>
+      填了總資金，卡片上的「建議股數」會依每筆風險自動算張數；不填就只顯示價位。
+      <div class="risk-form">
+        <label>總資金（元）<input id="risk-capital" inputmode="numeric" placeholder="例如 1000000"></label>
+        <label>波段每筆風險 %<input id="risk-swing" inputmode="decimal"></label>
+        <label>隔日沖 %<input id="risk-overnight" inputmode="decimal"></label>
+        <label>當沖 %<input id="risk-day" inputmode="decimal"></label>
+        <label>單筆金額上限 %<input id="risk-maxpos" inputmode="decimal"></label>
+      </div>
+      <button class="btn" onclick="saveRisk()">儲存部位設定</button>
+      <span id="risk-status" style="margin-left:8px;"></span>
+    </div>
   </div>
 
   <div class="notice" id="data-status">資料載入中...</div>
 
   <div class="section-header"><span class="section-title">// 大盤</span></div>
+  <div class="notice regime" id="regime">盤勢燈號計算中...</div>
   <div class="grid" id="index-grid"></div>
 
   <div class="section-header"><span class="section-title">// 監控個股</span></div>
@@ -166,6 +186,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 
 <script src="tt.js"></script>
 <script src="data.js"></script>
+<script src="risk.js"></script>
 <script>
 // ══════════════════════════════════════════════
 // 設定
@@ -352,7 +373,13 @@ function compute() {
       results[sym.code][tf.key] = r;
     });
   });
+  // 盤勢燈號：加權指數日線 Target Trend ＋ 季線（60 日均線）
+  const tx = results.TAIEX && results.TAIEX.d1, txBars = rawBars.TAIEX && rawBars.TAIEX.d1;
+  const txClose = (live.TAIEX && live.TAIEX.z) || (txBars && txBars.length && txBars[txBars.length - 1].c);
+  REG = RISK.regime(tx && tx.ready ? tx.trend : 0, txClose, RISK.ma(txBars, 60));
+  REG.ma60 = RISK.ma(txBars, 60);
 }
+let REG = RISK.regime(0);
 
 // ══════════════════════════════════════════════
 // 進出場建議（依你的方法：日線方向、1 小時進場、15 分微調）
@@ -417,10 +444,23 @@ function buildPlan(sym) {
     }
     rows.push(['進場區', entryTxt]);
     rows.push(['停損', `1 小時收盤跌破 <b>${px(sym, h.lower)}</b>（${pct(h.lower, price)}）先減碼一半；日線收盤跌破 <b>${px(sym, d.lower)}</b>（${pct(d.lower, price)}）全部出場`]);
+    // 下單票：追價上限、建議股數（停損用日線翻空價，T1 用 1 小時多方訊號的目標 1）
+    const t1 = h.signal && h.signal.dir === 1 ? h.signal.targets[0] : (d.signal && d.signal.dir === 1 ? d.signal.targets[0] : null);
+    if (t1 && price > d.lower) {
+      const cap = RISK.maxEntry(t1, d.lower);
+      rows.push(['追價上限', price <= cap
+        ? `<b>${px(sym, cap)}</b> 以下才買（現價 ${px(sym, price)} 在範圍內）`
+        : `<b>${px(sym, cap)}</b>：現價 ${px(sym, price)} 已超過，<b>不追</b>，等回到上限以下`]);
+      const z = RISK.size(Math.min(price, cap), d.lower, 'swing', REG.mult);
+      if (REG.mult === 0) rows.push(['建議股數', `${REG.icon} 盤勢${REG.label}：不開新倉`]);
+      else if (z) rows.push(['建議股數', RISK.sizeText(z) + `　波段每筆 ${z.pctRisk}% 風險`]);
+      else if (!RISK.getCfg().capital) rows.push(['建議股數', '到「⚙ 資料設定」填總資金，就會自動算張數']);
+      rows.push(['時間停損', '買進後 10 個交易日還沒到 T1 → 出場，換下一檔']);
+    }
     rows.push(['停利', allHit(d)
       ? `日線三個目標都已達成 → 改用<b>移動停利</b>：抱到 1 小時收盤跌破 <b>${px(sym, h.lower)}</b> 先出一半，日線翻空門檻 <b>${px(sym, d.lower)}</b> 全出`
       : `日線 ${targetList(sym, d, price)}` + (allHit(h) ? '' : `；短線可參考 1 小時 ${targetList(sym, h, price)}`)]);
-    size = idxWeak ? '半倉（大盤偏弱）' : '正常部位';
+    size = REG.mult === 0 ? `${REG.icon} 不開新倉（盤勢${REG.label}）` : REG.mult < 1 || idxWeak ? `${REG.icon} 半份風險（${idxWeak ? '大盤 1 小時偏弱' : '盤勢' + REG.label}）` : `${REG.icon} 正常風險`;
   } else if (D === 1 && H === -1) {
     title = '🟡 日線多、1 小時回檔';
     action = '不加碼；持股續抱，但守住日線翻空門檻';
@@ -527,6 +567,11 @@ function card(sym) {
 }
 
 function render() {
+  const rg = document.getElementById('regime');
+  rg.className = 'notice regime ' + REG.color;
+  rg.innerHTML = `<b>${REG.icon} 盤勢${REG.label}</b>：${REG.text}` +
+    (REG.ma60 ? `（加權季線 ${Math.round(REG.ma60).toLocaleString('en-US')}）` : '') +
+    `　允許新倉風險：<b>${REG.mult * 100}%</b>`;
   document.getElementById('index-grid').innerHTML = INDICES.map(card).join('');
   document.getElementById('stock-grid').innerHTML = STOCKS.map(card).join('');
   const open = isMarketOpen();
@@ -615,6 +660,21 @@ async function loadAlerts() {
 function toggleSettings() {
   document.getElementById('settings').classList.toggle('show');
   document.getElementById('proxy-input').value = getProxy();
+  const c = RISK.getCfg();
+  document.getElementById('risk-capital').value = c.capital || '';
+  document.getElementById('risk-swing').value = c.swing;
+  document.getElementById('risk-overnight').value = c.overnight;
+  document.getElementById('risk-day').value = c.day;
+  document.getElementById('risk-maxpos').value = c.maxPos;
+}
+function saveRisk() {
+  const num = id => parseFloat(String(document.getElementById(id).value).replace(/[,，\s]/g, ''));
+  const c = { capital: num('risk-capital') || 0, swing: num('risk-swing'), overnight: num('risk-overnight'), day: num('risk-day'), maxPos: num('risk-maxpos') };
+  const st = document.getElementById('risk-status');
+  if ([c.swing, c.overnight, c.day].some(v => !(v > 0 && v <= 5)) || !(c.maxPos > 0 && c.maxPos <= 100)) { st.textContent = '❌ 每筆風險要在 0～5% 之間、金額上限 0～100%'; return; }
+  RISK.setCfg(c);
+  st.textContent = c.capital ? '✅ 已儲存（只存在這台裝置）' : '✅ 已儲存（沒填總資金，不會算張數）';
+  render();
 }
 async function saveProxy() {
   const v = document.getElementById('proxy-input').value.trim();

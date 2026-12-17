@@ -93,6 +93,21 @@ https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳�
 **免費額度**：Cloudflare 免費方案每次執行有 10 毫秒運算上限，所以每分鐘只抓 2 份 K 線分批算。
 如果 Worker 的 Logs 出現「Exceeded CPU」，加一個 Text 變數 `BUDGET` 值填 `1`。
 
+## 下單票：自動算張數＋盤勢燈號（選填，約 3 分鐘）
+
+設定後，Telegram 的「🟢 波段・買進下單票」會直接告訴你：限價上限、要買幾張幾股、停損價、停利價、有效到什麼時候。
+張數 = 總資金 × 每筆風險 ÷（進場價 − 停損價），而且會照**盤勢燈號**自動調整：🟢 綠燈正常、🟡 黃燈減半、🔴 紅燈不開新倉。
+
+1. Cloudflare → Workers & Pages → stock-proxy → **Settings → Variables and Secrets → Add**
+2. Type 選 **Secret**（機密），名稱 `CAPITAL`，值填你的總資金（只填數字，例如 `1000000`）→ Save
+   - 一定要選 Secret：這樣金額不會出現在程式碼、GitHub 或公開網頁上
+3. （選填）Text 變數 `RISK_PCT`：波段每筆願意賠總資金的幾 %，預設 `1`
+4. （選填）Text 變數 `MAX_POS_PCT`：單筆最多買總資金的幾 %，預設 `25`
+5. 把 Worker 程式碼換成最新的 [`worker.js`](worker.js)，按 **Deploy**
+6. 打開 `https://你的worker網址/test`，第一行會顯示「盤勢 🟢 綠燈…｜張數計算：已設定」
+
+網頁面板也能算張數：右上「⚙ 資料設定」→「部位計算」填總資金。這個數字只存在那台手機或電腦的瀏覽器裡，不會上傳；每台裝置要各自填一次。
+
 ## 富果即時 K 線（選填，讓上市股 15 分、1 小時 K 不延遲）
 
 Yahoo 的上市股 K 線延遲約 20 分鐘。設定富果（Fugle）免費 API Key 之後：

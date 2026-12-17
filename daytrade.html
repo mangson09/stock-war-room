@@ -191,6 +191,7 @@ td.left { text-align: left; white-space: normal; }
 <script src="tt.js"></script>
 <script src="data.js"></script>
 <script src="dt.js"></script>
+<script src="risk.js"></script>
 <script>
 const MAX_LIST = 8;
 const TF5 = { key: 'm5', label: '5 分', interval: '5m', range: '5d', min: 5 };
@@ -618,6 +619,15 @@ function analyzeOne(s) {
   return r;
 }
 
+// 建議股數：當沖每筆風險（預設總資金 0.3%）÷ 每股風險；總資金在戰情室首頁「⚙ 資料設定」填，只存在這台裝置
+function shareLine(p) {
+  if (!p || !p.side || p.state === 'exit' || p.state === 'off') return '';
+  const entry = p.side === 'long' ? p.entryHi : p.entryLo;
+  const z = RISK.size(entry, p.side === 'long' ? p.stop : 2 * entry - p.stop, 'day');
+  if (!z) return RISK.getCfg().capital ? '' : `<div class="plan-n">建議股數：到戰情室首頁「⚙ 資料設定」填總資金就會自動算</div>`;
+  return `<div class="plan-n">建議股數 ${RISK.sizeText(z)}　當沖每筆 ${z.pctRisk}% 風險</div>`;
+}
+
 // 進場計畫：明確的進場價、停損價、停利價
 function planBox(p, title) {
   if (!p) return '';
@@ -632,6 +642,7 @@ function planBox(p, title) {
       <div><span>停利 1</span><b class="up">${DT.fmt(p.t1)}</b><i>先賣一半</i></div>
       <div><span>停利 2</span><b class="up">${DT.fmt(p.t2)}</b><i>2 倍風險</i></div>
     </div>
+    ${shareLine(p)}
     ${p.notes && p.notes.length ? `<div class="plan-n">⚠ ${p.notes.map(esc).join('；')}</div>` : ''}
     ${p.text ? `<div class="plan-n">${esc(p.text)}</div>` : ''}</div>`;
 }

@@ -125,6 +125,42 @@ const DAILY_CLOSE_MIN = 14 * 60;  // 台北 14:00 之後，當天日 K 才當作
 const DISCLAIMER = '⚠️ 僅供參考，最終決策請自行判斷';
 
 // ══════════════════════════════════════════════
+// 下單票：盤勢燈號＋部位計算
+// ══════════════════════════════════════════════
+// Cloudflare 變數（選填）：
+//   CAPITAL      總資金（元），請用「機密」類型，不會出現在程式碼或網頁。沒設定就不算張數。
+//   RISK_PCT     波段每筆風險佔總資金 %，預設 1
+//   MAX_POS_PCT  單筆金額上限佔總資金 %，預設 25
+// 盤勢燈號（跟面板同一套）：加權指數日線 Target Trend ＋ 季線（60 日均線）
+//   🟢 日線多＋站上季線 → 正常風險；🟡 只符合一個 → 風險減半；🔴 日線空＋跌破季線 → 不開新倉
+function regimeOf(state) {
+  const t = state.sym.TAIEX || {};
+  if (!t.dTrend || t.ma60 == null || t.dClose == null) return { color: 'na', icon: '⚪', label: '資料不足', mult: 1 };
+  const above = t.dClose >= t.ma60;
+  if (t.dTrend === 1 && above) return { color: 'green', icon: '🟢', label: '綠燈', mult: 1, text: '大盤日線多、站上季線：新倉正常風險' };
+  if (t.dTrend === -1 && !above) return { color: 'red', icon: '🔴', label: '紅燈', mult: 0, text: '大盤日線空、跌破季線：不開新倉，只處理持股' };
+  return { color: 'yellow', icon: '🟡', label: '黃燈', mult: 0.5, text: `大盤${t.dTrend === 1 ? '日線多但跌破季線' : '日線空但還在季線上'}：新倉風險減半` };
+}
+function sizeOf(env, entry, stop, mult) {
+  const cap = parseFloat(env.CAPITAL), per = entry - stop;
+  if (!(cap > 0) || !(per > 0)) return null;
+  const riskPct = parseFloat(env.RISK_PCT) || 1, maxPos = parseFloat(env.MAX_POS_PCT) || 25;
+  const shares = Math.max(0, Math.min(Math.floor(cap * riskPct / 100 * mult / per), Math.floor(cap * maxPos / 100 / entry)));
+  return { shares, riskAmt: shares * per, amount: shares * entry, pct: riskPct * mult };
+}
+function sharesTxt(n) {
+  const lots = Math.floor(n / 1000), odd = n % 1000;
+  return [lots && `${lots} 張`, odd && `${odd} 股零股`].filter(Boolean).join('＋') || '0 股';
+}
+function money(v) { return 'NT$' + Math.round(v).toLocaleString('en-US'); }
+// 台股下一個交易日（只跳過週末，國定假日請自行留意）
+function nextTradeDay(ms) {
+  let t = dayStart(ms) + 86400000;
+  while ([0, 6].includes(twParts(t).dow)) t += 86400000;
+  return t;
+}
+
+// ══════════════════════════════════════════════
 // 台北時間工具（UTC+8）
 // ══════════════════════════════════════════════
 const TW = 8 * 3600 * 1000;
@@ -335,9 +371,14 @@ async function runCheck(env, now, opts = {}) {
       // 日線：每天早上算一次（用昨天以前的收盤），14:00 後再算一次（確認今天收盤）
       if (st.dSlot !== dSlot && budget > 0) {
         budget--;
-        const r = targetTrend(confirmedOnly(await fetchBars(sym, true), true, now));
+        const dBars = confirmedOnly(await fetchBars(sym, true), true, now);
+        const r = targetTrend(dBars);
         if (r) {
           Object.assign(st, { dTrend: r.trend, dUpper: r.upper, dLower: r.lower, dSlot });
+          if (sym.code === 'TAIEX' && dBars.length >= 60) {
+            st.ma60 = dBars.slice(-60).reduce((a, b) => a + b.c, 0) / 60;
+            st.dClose = dBars[dBars.length - 1].c;
+          }
           if (r.sig) {
             if (st.dSig != null && r.sig.t > st.dSig) msgs.push(dailyMsg(sym, r));
             else if (st.dSig == null && r.sig.isLast && r.sig.t >= dayStart(now) - 4 * 86400000) msgs.push(dailyMsg(sym, r));
@@ -364,7 +405,7 @@ async function runCheck(env, now, opts = {}) {
           Object.assign(st, { hTrend: r.trend, hUpper: r.upper, hLower: r.lower, hSlot: slot });
           if (r.sig) {
             const fresh = r.sig.isLast && barEnd60(r.sig.t) >= now - 3 * 3600000;
-            if ((st.hSig != null && r.sig.t > st.hSig) || (st.hSig == null && fresh)) msgs.push(hourMsg(sym, r, st));
+            if ((st.hSig != null && r.sig.t > st.hSig) || (st.hSig == null && fresh)) msgs.push(hourMsg(sym, r, st, env, regimeOf(state), now));
             st.hSig = r.sig.t;
             keepTargets(st, 'h', r.sig);
           }
@@ -372,6 +413,16 @@ async function runCheck(env, now, opts = {}) {
       }
     } catch (e) { log.push(`${sym.name}：${e.message}`); }
     if (budget !== budgetBefore) await flush();
+  }
+
+  // 盤勢燈號換顏色時通知一次
+  const rg = regimeOf(state);
+  if (rg.color !== 'na' && state.regime !== rg.color) {
+    if (state.regime) {
+      const t = state.sym.TAIEX;
+      msgs.push(`${rg.icon}【盤勢燈號轉為${rg.label}】\n${rg.text}。\n加權 ${px(t.dClose, true)}／季線 ${px(t.ma60, true)}／日線${t.dTrend === 1 ? '多' : '空'}\n新倉風險：${rg.mult * 100}%（買進下單票的股數會自動照這個比例調整）\n${DISCLAIMER}`);
+    }
+    state.regime = rg.color;
   }
 
   // 盤中即時價：碰到減碼價／跌破出場價（每檔每種每天只提醒一次）
@@ -409,7 +460,11 @@ async function runCheck(env, now, opts = {}) {
           if (k < 0) continue;
           for (let j = 0; j <= k; j++) hit[j] = true;
           {
-            msgs.push(`🎯【到達 ${label}目標 T${k + 1}】${head}\n${label}多方訊號（${fmt(st[tf + 'Sig'], tf === 'h')} 進場 ${px(st[tf + 'Entry'])}）的目標 T${k + 1} ${px(tg[k])} 已到。\n${k < 2 ? `可先分批停利；下一個目標 T${k + 2} ${px(tg[k + 1])}。` : '三個目標都到了，剩下的部位改用移動停利。'}\n${DISCLAIMER}`);
+            const tk = tf === 'h' && st.ticket && st.ticket.t === st.hSig ? st.ticket : null;
+            const act = k === 0
+              ? `動作：賣出一半${tk && tk.shares ? `（照下單票 ${sharesTxt(tk.shares)} → 賣 ${sharesTxt(Math.floor(tk.shares / 2))}）` : ''}，其餘守日線翻空價 ${px(st.dLower)}（收盤跌破全出）。`
+              : k === 1 ? `動作：剩下的再賣一半，其餘守 1 小時翻空價 ${px(st.hLower)}。` : '動作：三個目標都到了，剩下的跌破 1 小時翻空價就全出。';
+            msgs.push(`🎯【到達 ${label}目標 T${k + 1}】${head}\n${label}多方訊號（${fmt(st[tf + 'Sig'], tf === 'h')} 進場 ${px(st[tf + 'Entry'])}）的目標 T${k + 1} ${px(tg[k])} 已到。\n${act}\n${DISCLAIMER}`);
           }
         }
       }
@@ -433,14 +488,45 @@ function keepTargets(st, tf, sig) {
   st[tf + 'Hit'] = sig.hits.map((h, k) => h || (same && st[tf + 'Hit'][k]));
 }
 
-function hourMsg(sym, r, st) {
+function hourMsg(sym, r, st, env, rg, now) {
   const s = r.sig, n = `${sym.name} ${sym.code}`, when = `${fmt(s.t, true)} 那根 1 小時 K 收盤確認`;
   const tg = s.targets.map(x => px(x)).join(' / ');
-  if (s.dir === 1 && st.dTrend === 1)
-    return `🟢【翻多進場訊號】${n}\n1 小時翻多，日線也偏多（多頭共振）。\n進場參考 ${px(s.entry)}｜停損 ${px(s.stop)}（跌破就出場）\n目標 ${tg}\n${when}\n${DISCLAIMER}`;
+  if (s.dir === 1 && st.dTrend === 1) return buyTicket(sym, s, st, env, rg || { color: 'na', icon: '⚪', label: '資料不足', mult: 1 }, now || Date.now(), when);
   if (s.dir === 1)
     return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n持股可在 ${px(s.entry)} 附近先減碼一半；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
-  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}，短線單出場或減碼。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（收盤跌破才全出）。` : '日線也偏空，反彈先減碼。'}\n${when}\n${DISCLAIMER}`;
+  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}。動作：波段單先賣一半，短線單全部出場。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（收盤跌破才全出）。` : '日線也偏空，反彈先減碼。'}\n${when}\n${DISCLAIMER}`;
+}
+// 波段買進下單票：進場上限、股數、停損、停利、有效時間一次給齊
+// 停損 = 日線翻空價（收盤跌破全出）；T1 = 1 小時多方訊號的目標 1（到了賣一半）
+function buyTicket(sym, s, st, env, rg, now, when) {
+  const n = `${sym.name} ${sym.code}`, stop = st.dLower, t1 = s.targets[0];
+  const lines = [`🟢【波段・買進下單票】${n}`, `盤勢 ${rg.icon} ${rg.label}${rg.mult === 1 ? '' : rg.mult ? '（新倉風險減半）' : ''}`];
+  if (!(stop < s.entry)) {
+    lines.push(`1 小時翻多 ${px(s.entry)}，但日線翻空價 ${px(stop)} 不在進場價下方，無法設停損，這次不下單。`);
+    return lines.concat([when, DISCLAIMER]).join('\n');
+  }
+  let cap = (t1 + 1.5 * stop) / 2.5;     // 追價上限：到 T1 的空間至少是到停損的 1.5 倍
+  cap = Math.floor(cap / tick(cap) + 1e-9) * tick(cap);   // 往下取到跳動單位，掛單價不會超過上限
+  const buyAt = Math.min(s.entry, cap);
+  const valid = `${fmt(nextTradeDay(now))} 13:30`;
+  if (rg.mult === 0) {
+    lines[0] = `⚪【波段・訊號（紅燈不下單）】${n}`;
+    lines.push(`動作：盤勢紅燈，不開新倉，只記下這個訊號。`, `（訊號價 ${px(s.entry)}｜停損 ${px(stop)}｜T1 ${px(t1)}）`);
+    st.ticket = { t: s.t, shares: 0 };
+    return lines.concat([when, DISCLAIMER]).join('\n');
+  }
+  lines.push(s.entry <= cap
+    ? `限價 ≤ ${px(cap)}（訊號價 ${px(s.entry)}），有效到 ${valid}`
+    : `訊號價 ${px(s.entry)} 已超過追價上限 ${px(cap)}：不追，掛 ${px(cap)} 等回檔，有效到 ${valid}`);
+  const z = sizeOf(env, buyAt, stop, rg.mult);
+  if (z) lines.push(z.shares ? `股數 ${sharesTxt(z.shares)}（約 ${money(z.amount)}；停損約賠 ${money(z.riskAmt)} = 總資金 ${z.pct}%）` : '股數 0：停損太遠，這筆放棄');
+  else lines.push('股數：在 Cloudflare 設定 CAPITAL（總資金）後會自動計算');
+  lines.push(`停損 ${px(stop)}：日線收盤跌破就全出（${((stop / buyAt - 1) * 100).toFixed(1)}%）`);
+  lines.push(`停利 T1 ${px(t1)} 賣一半；其餘守日線翻空價，T2 ${px(s.targets[1])}／T3 ${px(s.targets[2])}`);
+  lines.push('時間停損：10 個交易日沒到 T1 就出場');
+  lines.push('買進成交後，記得在元大 App 同時掛好停損觸價單');
+  st.ticket = { t: s.t, shares: z ? z.shares : 0 };
+  return lines.concat([when, DISCLAIMER]).join('\n');
 }
 function dailyMsg(sym, r) {
   const s = r.sig, ix = !!sym.index, n = ix ? sym.name : `${sym.name} ${sym.code}`;
@@ -452,7 +538,7 @@ function dailyMsg(sym, r) {
   }
   return s.dir === 1
     ? `🟢【日線翻多】${n} ${px(s.entry)}\n日線轉多，等 1 小時也翻多再進場（會另外通知）。\n日線停損 ${px(s.stop)}｜目標 ${s.targets.map(x => px(x)).join(' / ')}\n${when}\n${DISCLAIMER}`
-    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n日線翻空：依計畫持股全部出場，不攤平。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
+    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n動作：持有的話，下個交易日開盤前掛限價賣出全部（參考今天收盤 ${px(s.entry)}），不攤平。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
 }
 
 // 推播測試：送一則測試訊息，並把目前每檔的狀態顯示在瀏覽器（1 分鐘最多一次）
@@ -474,6 +560,8 @@ async function testPush(env) {
       : `${s.name}：日線${tr(st.dTrend)}（${st.dTrend === -1 ? '翻多門檻 ' + px(st.dUpper) : '出場價 ' + px(st.dLower)}）／1小時${tr(st.hTrend)}（${st.hTrend === -1 ? '減碼價 ' + px(st.hUpper) : '翻空價 ' + px(st.hLower)}）`;
   });
   const pending = WATCH.some(s => { const st = state.sym[s.code] || {}; return st.dTrend == null || (!s.index && st.hTrend == null); });
+  const rg = regimeOf(state);
+  lines.unshift(`盤勢 ${rg.icon} ${rg.label}（新倉風險 ${rg.mult * 100}%）｜張數計算：${parseFloat(env.CAPITAL) > 0 ? `已設定，波段每筆 ${parseFloat(env.RISK_PCT) || 1}%` : '未設定 CAPITAL'}`);
   const report = `✅ 戰情室推播連線成功（${fmt(now, true)}）\n\n${lines.join('\n')}\n${pending ? '\n（顯示 - 的還在背景計算，排程每分鐘算幾檔，約 10 分鐘內會全部算完）\n' : ''}\n每分鐘自動檢查，出現訊號才會通知。\n${DISCLAIMER}`;
   try { await sendTelegram(env, report); }
   catch (e) { return new Response('Telegram 傳送失敗，請檢查 BOT_TOKEN 和 CHAT_ID：\n' + e.message, { status: 500, headers: TEXT }); }

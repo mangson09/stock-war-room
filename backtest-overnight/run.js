@@ -145,7 +145,8 @@ function stats(trades, key) {
   const gw = wins.reduce((a, b) => a + b, 0), gl = -loss.reduce((a, b) => a + b, 0);
   let streak = 0, maxStreak = 0;
   for (const x of r) { streak = x <= 0 ? streak + 1 : 0; maxStreak = Math.max(maxStreak, streak); }
-  return { n, win: wins.length / n, avg: r.reduce((a, b) => a + b, 0) / n, avgWin: wins.length ? gw / wins.length : 0, avgLoss: loss.length ? -gl / loss.length : 0, pf: gl ? gw / gl : Infinity, maxStreak };
+  const sorted = [...r].sort((a, b) => a - b);
+  return { n, med: sorted[Math.floor(n / 2)], win: wins.length / n, avg: r.reduce((a, b) => a + b, 0) / n, avgWin: wins.length ? gw / wins.length : 0, avgLoss: loss.length ? -gl / loss.length : 0, pf: gl ? gw / gl : Infinity, maxStreak };
 }
 const pct = x => (x * 100).toFixed(2) + '%';
 
@@ -225,7 +226,7 @@ const pct = x => (x * 100).toFixed(2) + '%';
   for (const [rk, rule] of Object.entries(RULES)) {
     const byDay = pick(rule);
     const trades = [];
-    let missing = 0;
+    let missing = 0, mismatch = 0;
     for (const day of Object.keys(byDay).map(Number).sort((a, b) => a - b)) {
       let list = byDay[day].sort((a, b) => b.ratio - a.ratio);
       if (rule.noBreakOpenLow) {
@@ -236,21 +237,28 @@ const pct = x => (x * 100).toFixed(2) + '%';
         });
       }
       for (const c of list.slice(0, 3)) {
-        const nb = barsOn(c.code, c.next.t);
-        const stopLv = Math.max(c.entry * 0.98, c.typ);
+        const nb = barsOn(c.code, c.next.t), db = barsOn(c.code, day);
+        // 進出場價一律用富果的原始成交價（Yahoo 日 K 會因除權、減資回頭調整，價格對不上）
+        if (!db.length || !nb.length) { missing++; continue; }
+        const entry = db[db.length - 1].c;
+        if (Math.abs(entry / c.entry - 1) > 0.03) { mismatch++; continue; }
+        const stopLv = Math.max(entry * 0.98, c.typ * entry / c.entry);
+        const nextDay = { c: nb[nb.length - 1].c };
         const ret = {};
         let ok = true;
         for (const ek of Object.keys(EXITS)) {
-          const legs = exitTrade(ek, c.entry, stopLv, nb, c.next);
+          const legs = exitTrade(ek, entry, stopLv, nb, nextDay);
           if (!legs) { ok = false; break; }
-          for (const [ck, co] of Object.entries(COSTS)) ret[ek + '_' + ck] = net(c.entry, legs, co.fee);
+          for (const [ck, co] of Object.entries(COSTS)) ret[ek + '_' + ck] = net(entry, legs, co.fee);
         }
         if (!ok) { missing++; continue; }
-        trades.push({ code: c.code, name: c.name, day: ymd(day), chg: c.chg, ratio: c.ratio, entry: c.entry, ret });
+        // 隔天報酬超過 ±10.5%（漲跌停）一定是資料錯誤，例如除權或減資當天
+        if (Object.values(ret).some(x => Math.abs(x) > 0.105)) { mismatch++; continue; }
+        trades.push({ code: c.code, name: c.name, day: ymd(day), chg: c.chg, ratio: c.ratio, entry, ret });
       }
     }
     const half = trades.length ? trades[Math.floor(trades.length / 2)].day : '';
-    const res = { label: rule.label, trades: trades.length, missing, splitAt: half, exits: {} };
+    const res = { label: rule.label, trades: trades.length, missing, mismatch, splitAt: half, exits: {} };
     for (const ek of Object.keys(EXITS)) for (const ck of Object.keys(COSTS)) {
       const k = ek + '_' + ck;
       res.exits[k] = { all: stats(trades, k), h1: stats(trades.filter(t => t.day < half), k), h2: stats(trades.filter(t => t.day >= half), k) };
@@ -271,12 +279,12 @@ const pct = x => (x * 100).toFixed(2) + '%';
   L.push(`選股池 ${uni.length} 檔（今天成交量 ≥ 500 張）。每天最多取量比最高的 3 檔，收盤價買進，隔天出場。`, '');
   L.push('出場方式：', ...Object.entries(EXITS).map(([k, v]) => `- ${k}：${v}`), '');
   for (const [rk, r] of Object.entries(results)) {
-    L.push(`## ${rk}：${r.label}`, '', `交易 ${r.trades} 筆（缺 5 分 K 跳過 ${r.missing} 筆），前後半分界 ${r.splitAt}`, '');
-    L.push('| 出場 | 成本 | 筆數 | 勝率 | 每筆平均 | 平均賺 | 平均賠 | 獲利因子 | 最多連賠 | 前半每筆 | 後半每筆 |', '|---|---|---|---|---|---|---|---|---|---|---|');
+    L.push(`## ${rk}：${r.label}`, '', `交易 ${r.trades} 筆（缺 5 分 K 跳過 ${r.missing} 筆、價格對不上（除權／減資）跳過 ${r.mismatch} 筆），前後半分界 ${r.splitAt}`, '');
+    L.push('| 出場 | 成本 | 筆數 | 勝率 | 每筆平均 | 中位數 | 平均賺 | 平均賠 | 獲利因子 | 最多連賠 | 前半每筆 | 後半每筆 |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const ek of Object.keys(EXITS)) for (const [ck, co] of Object.entries(COSTS)) {
       const e = r.exits[ek + '_' + ck], a = e.all;
       if (!a.n) continue;
-      L.push(`| ${ek} | ${co.label} | ${a.n} | ${pct(a.win)} | ${pct(a.avg)} | ${pct(a.avgWin)} | ${pct(a.avgLoss)} | ${a.pf === Infinity ? '∞' : a.pf.toFixed(2)} | ${a.maxStreak} | ${e.h1.n ? pct(e.h1.avg) : '-'} | ${e.h2.n ? pct(e.h2.avg) : '-'} |`);
+      L.push(`| ${ek} | ${co.label} | ${a.n} | ${pct(a.win)} | ${pct(a.avg)} | ${pct(a.med)} | ${pct(a.avgWin)} | ${pct(a.avgLoss)} | ${a.pf === Infinity ? '∞' : a.pf.toFixed(2)} | ${a.maxStreak} | ${e.h1.n ? pct(e.h1.avg) : '-'} | ${e.h2.n ? pct(e.h2.avg) : '-'} |`);
     }
     L.push('', '每月（出場 A、手續費原價）：', '', '| 月份 | 筆數 | 勝率 | 每筆平均 |', '|---|---|---|---|');
     for (const [m, s] of Object.entries(r.months)) L.push(`| ${m} | ${s.n} | ${pct(s.win)} | ${pct(s.avg)} |`);

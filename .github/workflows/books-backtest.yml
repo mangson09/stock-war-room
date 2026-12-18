@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['backtest-books/*.js', '.github/workflows/books-backtest.yml']
+    paths: ['backtest-books/run.js', 'backtest-books/paper.js', '.github/workflows/books-backtest.yml']
 permissions:
   contents: write
 concurrency: books-bt-${{ github.ref }}

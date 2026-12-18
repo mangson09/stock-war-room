@@ -1,0 +1,38 @@
+# 深套持股出場規則回測：舊（日線翻空全出）vs 新（分 3 批減碼），結果存回同一分支
+name: 深套持股出場規則回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest-books/holdings.js', '.github/workflows/holdings-backtest.yml']
+permissions:
+  contents: write
+concurrency: holdings-bt-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 富果／Yahoo 資料快取（重跑時不用重抓）
+        uses: actions/cache@v4
+        with:
+          path: backtest-books/.cache
+          key: holdings-${{ github.run_id }}
+          restore-keys: books-
+      - name: 跑回測
+        env:
+          FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+        run: node backtest-books/holdings.js
+      - name: 把結果存回分支
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add backtest-books/output || true
+          git commit -m "深套持股出場規則回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git pull --rebase || true
+          git push

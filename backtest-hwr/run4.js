@@ -185,7 +185,7 @@ function portfolio(cands, cal, o) {
   const sorted = mr.map(x => x.r).sort((a, b) => a - b);
   return { eq, dd: dd * 100, cagr: (Math.pow(eq, 1 / Math.max(yrs, 0.1)) - 1) * 100, mAvg: mr.reduce((s, x) => s + x.r, 0) / Math.max(1, mr.length) * 100,
     mMed: (sorted[sorted.length >> 1] || 0) * 100, mPos: mr.filter(x => x.r > 0).length / Math.max(1, mr.length) * 100, mWorst: (sorted[0] || 0) * 100, mBest: (sorted[sorted.length - 1] || 0) * 100,
-    n: taken.length, win: taken.length ? wins / taken.length * 100 : 0, perM: taken.length / Math.max(1, mr.length), skipped, mr, curve,
+    takenList: taken, n: taken.length, win: taken.length ? wins / taken.length * 100 : 0, perM: taken.length / Math.max(1, mr.length), skipped, mr, curve,
     m10: mr.filter(x => x.r >= 0.1).length / Math.max(1, mr.length) * 100 };
 }
 
@@ -302,6 +302,20 @@ async function main() {
     for (const [nm, s] of [['冒1%・5檔・20%', { risk: 0.01, maxPos: 5, cap: 0.2 }], ['冒1%・8檔・15%', { risk: 0.01, maxPos: 8, cap: 0.15 }], ['冒1.5%・8檔・20%', { risk: 0.015, maxPos: 8, cap: 0.2 }], ['冒2%・8檔・25%', { risk: 0.02, maxPos: 8, cap: 0.25 }], ['冒3%・5檔・40%', { risk: 0.03, maxPos: 5, cap: 0.4 }]]) {
       const p = portfolio(b0.c, cal, { ...s, slip: 0.001, from: SPLIT, to: END });
       md.push(`| ${nm} | ${sg(p.cagr)}% | ${sg(p.mAvg)}% | ${f1(p.mPos)}% | ${f1(p.dd)}% | ${sg(p.mWorst)}% | ${f1(p.m10)}% |`);
+    }
+    md.push('');
+  }
+  // 持有天數（高報酬版：E 不分批，前三輪名單與前 200 大；最多 8 檔）
+  {
+    md.push('### 持有天數（實際有買進的交易，交易日）', '', '| 組合 | 期間 | 筆數 | 平均 | 中位數 | 25% | 75% | 90% | 停損出場平均 | 移動停利出場平均 | 抱滿 60 天比例 |', '|---|---|---|---|---|---|---|---|---|---|---|');
+    for (const r of [pick[0], ...rows.filter(x => x.un === '當時成交值前 200').sort((a, b) => calmar(b.ins) - calmar(a.ins)).slice(0, 1)]) for (const sz of [SIZES[r.sn], { risk: 0.01, maxPos: 8, cap: 0.15 }]) for (const [pn, a, b] of [['2005～2026', FROM, END], ['2015～2026', SPLIT, END]]) {
+      const p = portfolio(r.c, cal, { ...sz, slip: 0.001, from: a, to: b });
+      const tk = r.c.filter(T => T.t >= a && T.t < b);
+      // 重跑一次拿到實際買進的清單
+      const taken = p.takenList.map(T => T.xi - T.e + 1).sort((x, y) => x - y);
+      const q = f => taken[Math.min(taken.length - 1, Math.floor(f * taken.length))];
+      const avgBy = w => { const v = p.takenList.filter(T => T.why === w).map(T => T.xi - T.e + 1); return v.length ? (v.reduce((s, x) => s + x, 0) / v.length).toFixed(1) : '-'; };
+      md.push(`| ${r.un}・${r.key.split('|')[0].slice(0, 1)}・停損${r.key.split('|')[1]}・冒${sz.risk * 100}%・${sz.maxPos}檔 | ${pn} | ${taken.length} | ${(taken.reduce((s, x) => s + x, 0) / taken.length).toFixed(1)} | ${q(0.5)} | ${q(0.25)} | ${q(0.75)} | ${q(0.9)} | ${avgBy('停損')} | ${avgBy('移動停利')} | ${(p.takenList.filter(T => T.why === '到期').length / taken.length * 100).toFixed(0)}% |`);
     }
     md.push('');
   }

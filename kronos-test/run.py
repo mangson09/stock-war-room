@@ -29,12 +29,15 @@ PROXY = 'https://stock-proxy.mangshin.workers.dev'
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'}
 TPE = timezone(timedelta(hours=8))
 
-CTX = int(os.environ.get('KRONOS_CTX', 400))          # 給模型看幾根 K 線（模型上限 512）
+# 給模型看幾根 K 線（模型上限 512）。日線用 400 根時，大漲大跌過的股票預測會失真（第一輪測試：台積電隔天預測中位數差 14%），
+# 所以日線改用最近 100 根（約 5 個月），1 小時維持 400 根（約 80 個交易日）
+CTX_D = int(os.environ.get('CTX_D', 100))
+CTX_H = int(os.environ.get('CTX_H', 400))
 H = 5                                                 # 預測幾根
 TEST_DAYS = int(os.environ.get('TEST_DAYS', 250))     # 日線回測：最近幾個交易日
-STEP_D = int(os.environ.get('STEP_D', 3))             # 日線回測：每幾天測一次
+STEP_D = int(os.environ.get('STEP_D', 1))             # 日線回測：每幾天測一次
 TEST_DAYS_1H = int(os.environ.get('TEST_DAYS_1H', 120))
-STEP_1H = int(os.environ.get('STEP_1H', 2))           # 1 小時回測：每幾個交易日測一次（在當天收盤時）
+STEP_1H = int(os.environ.get('STEP_1H', 1))           # 1 小時回測：每幾個交易日測一次（在當天收盤時）
 SAMPLES_BT = int(os.environ.get('SAMPLES_BT', 5))     # 回測時每次讓模型模擬幾條路徑取平均
 PATHS_LIVE = int(os.environ.get('PATHS_LIVE', 30))    # 最新預測：模擬幾條路徑（用來算看漲機率）
 BATCH = int(os.environ.get('BATCH', 16))
@@ -116,7 +119,7 @@ def load(name):
 COLS = ['open', 'high', 'low', 'close', 'volume', 'amount']
 
 
-def run_batch(pred, df, ends, y_times, samples):
+def run_batch(pred, df, ends, y_times, samples, CTX):
     """ends: 每個測試點最後一根 K 的位置；y_times: 每個測試點要預測的 5 個時間。回傳 [n, H] 收盤預測"""
     out = []
     for k in range(0, len(ends), BATCH):
@@ -149,7 +152,7 @@ def next_hours(last, n):
     return out[:n]
 
 
-def live(pred, df, ys, paths):
+def live(pred, df, ys, paths, CTX):
     e = len(df) - 1
     dfs = [df.iloc[e - CTX + 1:e + 1][COLS].reset_index(drop=True)] * paths
     xts = [df.iloc[e - CTX + 1:e + 1].time.reset_index(drop=True)] * paths
@@ -186,9 +189,9 @@ def main():
 
     # ── 日線回測 ──
     N = len(d)
-    ends = [e for e in range(N - 1 - H - TEST_DAYS, N - H) if e >= CTX - 1][::STEP_D]
+    ends = [e for e in range(N - 1 - H - TEST_DAYS, N - H) if e >= 400][::STEP_D]
     t1 = time.time()
-    preds = run_batch(small, d, ends, [d.time.iloc[e + 1:e + 1 + H].tolist() for e in ends], SAMPLES_BT)
+    preds = run_batch(small, d, ends, [d.time.iloc[e + 1:e + 1 + H].tolist() for e in ends], SAMPLES_BT, CTX_D)
     print('日線回測', len(ends), '點', round(time.time() - t1), '秒')
     daily = [{
         'date': str(d.time.iloc[e].date()), 'close': float(d.close.iloc[e]), 'pred': [round(x, 3) for x in p],
@@ -198,10 +201,10 @@ def main():
     # ── 1 小時回測：在每個交易日最後一根（13:00）收盤時預測下一天 5 根 ──
     h1['day'] = h1.time.dt.normalize()
     last_of_day = h1.groupby('day').tail(1).index.to_numpy()
-    cand = [e for e in last_of_day if e >= CTX - 1 and e + H < len(h1)]
+    cand = [e for e in last_of_day if e >= CTX_H - 1 and e + H < len(h1)]
     ends_h = cand[-TEST_DAYS_1H:][::STEP_1H]
     t1 = time.time()
-    preds_h = run_batch(small, h1, ends_h, [h1.time.iloc[e + 1:e + 1 + H].tolist() for e in ends_h], SAMPLES_BT)
+    preds_h = run_batch(small, h1, ends_h, [h1.time.iloc[e + 1:e + 1 + H].tolist() for e in ends_h], SAMPLES_BT, CTX_H)
     print('1小時回測', len(ends_h), '點', round(time.time() - t1), '秒')
     hourly = [{
         'time': str(h1.time.iloc[e]), 'close': float(h1.close.iloc[e]), 'pred': [round(x, 3) for x in p],
@@ -213,16 +216,16 @@ def main():
     yd = next_trading_days(d.time.iloc[-1], H)
     yh = next_hours(h1.time.iloc[-1], H)
     fc = {
-        'daily_small': live(small, d, yd, PATHS_LIVE),
-        'daily_base': live(base, d, yd, PATHS_LIVE),
-        'hourly_small': live(small, h1, yh, PATHS_LIVE),
-        'hourly_base': live(base, h1, yh, PATHS_LIVE),
+        'daily_small': live(small, d, yd, PATHS_LIVE, CTX_D),
+        'daily_base': live(base, d, yd, PATHS_LIVE, CTX_D),
+        'hourly_small': live(small, h1, yh, PATHS_LIVE, CTX_H),
+        'hourly_base': live(base, h1, yh, PATHS_LIVE, CTX_H),
         'tt_daily': int(d_tr[-1]), 'tt_1h': int(h_tr[-1]),
         'tt_daily_flip_up': float(d_up[-1]), 'tt_daily_flip_dn': float(d_dn[-1]),
     }
 
     os.makedirs(os.path.join(os.path.dirname(__file__), 'output'), exist_ok=True)
-    out = {'code': code, 'name': name, 'ctx': CTX, 'samples_bt': SAMPLES_BT, 'kronos_commit': os.environ.get('KRONOS_SHA', ''),
+    out = {'code': code, 'name': name, 'ctx_d': CTX_D, 'ctx_h': CTX_H, 'samples_bt': SAMPLES_BT, 'kronos_commit': os.environ.get('KRONOS_SHA', ''),
            'run_at': datetime.now(TPE).isoformat(timespec='minutes'), 'seconds': round(time.time() - t0),
            'daily_bt': daily, 'hourly_bt': hourly, 'forecast': fc}
     with open(os.path.join(os.path.dirname(__file__), 'output', f'{code}.json'), 'w', encoding='utf-8') as f:

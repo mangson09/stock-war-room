@@ -88,10 +88,12 @@ export default {
 // 只給你自己的戰情室網頁用：其他網站的網頁不能呼叫（富果的資料不能轉給別人用）。
 // 免費方案每分鐘 60 次，所以同一份資料快取 20 秒，多開幾個分頁也不會超過。
 const PAGE_ORIGINS = ['https://mangson09.github.io'];
+// Cloudflare Pages 的網址（正式站 stock-war-room.pages.dev，和每次更新的預覽網址 xxxx.stock-war-room.pages.dev）
+const PAGES_RE = /^https:\/\/([a-z0-9-]+\.)?stock-war-room(-[a-z0-9]+)?\.pages\.dev$/;
 async function fugleCandles(request, url, env, cors) {
   const json = { ...cors, 'Content-Type': 'application/json; charset=utf-8' };
   const origin = request.headers.get('Origin');
-  if (origin && !PAGE_ORIGINS.includes(origin)) return new Response('{"error":"不允許的網站"}', { status: 403, headers: json });
+  if (origin && !PAGE_ORIGINS.includes(origin) && !PAGES_RE.test(origin)) return new Response('{"error":"不允許的網站"}', { status: 403, headers: json });
   if (!env.FUGLE_KEY) return new Response('{"error":"還沒設定 FUGLE_KEY"}', { status: 501, headers: json });
   const symbol = url.searchParams.get('symbol') || '';
   const tf = url.searchParams.get('tf') || '';

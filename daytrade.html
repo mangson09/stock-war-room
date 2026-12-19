@@ -27,6 +27,7 @@ header { border-bottom: 1px solid var(--border); padding: 14px 0; background: rg
 .btn { background: transparent; border: 1px solid var(--border2); color: var(--text2); padding: 5px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; font-family: var(--sans); text-decoration: none; display: inline-block; }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
 .btn:disabled { opacity: .5; cursor: default; }
+.btn.on { border-color: var(--accent); color: var(--accent); }
 .btn.primary { border-color: var(--long); color: var(--long); }
 .btn.small { padding: 2px 8px; font-size: 11px; }
 input[type=text] { background: var(--bg3); color: var(--text); border: 1px solid var(--border2); border-radius: 4px; padding: 5px 8px; font-size: 12px; width: 90px; font-family: var(--mono); }
@@ -107,8 +108,7 @@ td.left { text-align: left; white-space: normal; }
     <div class="header-right">
       <span class="update-time" id="update-time">—</span>
       <button class="btn" onclick="refreshIntraday(true)">↻ 更新</button>
-      <a class="btn" href="candidates.html">⭐ 優質候選</a>
-      <a class="btn" href="index.html">← 回戰情室</a>
+      <span id="war-nav"></span>
     </div>
   </div>
 </header>
@@ -192,6 +192,7 @@ td.left { text-align: left; white-space: normal; }
 <script src="data.js"></script>
 <script src="dt.js"></script>
 <script src="risk.js"></script>
+<script src="war.js"></script>
 <script>
 const MAX_LIST = 8;
 const TF5 = { key: 'm5', label: '5 分', interval: '5m', range: '5d', min: 5 };

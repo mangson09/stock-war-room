@@ -1,6 +1,6 @@
 /*
  * 戰情室共用的資料工具：台北時間換算、透過代理抓 Yahoo／FinMind 資料、自選監控名單
- * index.html（主面板）和 candidates.html（優質候選）都會用到
+ * holdings.html（處理帳）和 daytrade.html（當沖・隔日沖）會用到
  */
 // 三個週期：Yahoo 一次能抓的最長期間（15 分最多 60 天）
 const TFS = [

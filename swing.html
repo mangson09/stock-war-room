@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>波段帳 · 股市戰情室</title>
+<link rel="stylesheet" href="war.css">
+</head>
+<body>
+<header>
+  <div class="container header-inner">
+    <div class="logo"><span class="logo-badge">SWING</span><h1>波段帳・高報酬版</h1></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <span id="war-nav"></span>
+      <button class="btn" onclick="load()">↻ 更新</button>
+      <button class="btn" onclick="toggleSet()">⚙ 設定</button>
+    </div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="notice warn">⚠️ <b>免責聲明：</b>名單、股數和停損價都是照回測規則自動算出來的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
+
+  <div class="notice" id="settings" style="display:none">
+    <b>設定（只存在這台裝置的瀏覽器）</b>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
+      <label class="fld">戰情室密碼（跟 Worker 的 WAR_KEY 一樣）<input id="s-key" type="password" style="width:240px"></label>
+      <label class="fld">總資金（元）<input id="s-cap" inputmode="numeric" placeholder="例如 600000"></label>
+      <label class="fld">每筆風險 %<input id="s-risk" inputmode="decimal" placeholder="0.5"></label>
+      <label class="fld">Worker 網址<input id="s-worker" style="width:300px" placeholder="https://stock-proxy.你的帳號.workers.dev"></label>
+    </div>
+    <div style="margin-top:8px"><button class="btn primary" onclick="saveSet()">儲存</button> <span id="s-msg" class="muted"></span></div>
+    <div class="muted" style="margin-top:6px">每筆風險：碰到停損時，大約賠總資金的幾 %。建議先用 0.5%，實際累積 30 筆之後再考慮調回 1%。</div>
+  </div>
+
+  <div id="status"></div>
+  <div id="regime"></div>
+  <div class="stats" id="stats"></div>
+
+  <h2>🟢 明天買進名單 <span class="sub" id="cand-sub"></span></h2>
+  <div id="cands"></div>
+
+  <h2 id="pos">📌 我的持倉 <span class="sub" id="pos-sub"></span></h2>
+  <div id="pos-list"></div>
+
+  <h2>📒 交易紀錄 <span class="sub" id="log-sub"></span></h2>
+  <div id="log"></div>
+
+  <h2>📖 規則</h2>
+  <div class="notice" style="margin-top:0">
+    <b>進場（每天收盤後判斷，隔天開盤買）：</b>① 個股日線 Target Trend 多 ② RSI(2) 收盤 &lt; 25（強勢股短暫回檔）③ 加權指數日線 Target Trend 多 ④ 個股 60 日漲幅比大盤強。
+    選股池是成交值前 200 大＋73 檔核心股。同一天好幾檔時，先買 60 日最強的。<br>
+    <b>買法：</b>08:30～09:00 掛零股限價（昨收 +1% 以內），09:00 第一次撮合。沒成交就不追。<br>
+    <b>出場（只看收盤）：</b>停損線 = 買進價 − 2.5×ATR；漲上去之後改成「買進後最高收盤 − 3×ATR」，只往上、不往下。
+    <b>收盤跌破停損線就賣</b>；持有滿 60 個交易日也賣。<b>不分批、不設停利、日線翻空不賣。</b><br>
+    <b>零股要提早賣：</b>零股沒有收盤集合競價，13:30 就收了。所以 13:20 時，如果價格在停損線下面，就先掛限價賣出（Telegram 會提醒）。<br>
+    <b>部位：</b>最多 8 檔；單檔最多總資金 15%；只用現金。<br>
+    <b>回測參考（2015～2026）：</b>勝率約 42～45%，賺的平均 +16%、賠的平均 −8.5%，平均抱 27 天，年化約 +10～15%，最大回落約 −22～−26%。賠錢的次數比賺錢多是正常的，靠少數大賺的單補回來。
+  </div>
+</div>
+<div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 波段帳 · 資料：Yahoo Finance 日線（GitHub 每天 14:45 掃描）＋證交所即時價</div>
+
+<script src="risk.js"></script>
+<script src="war.js"></script>
+<script>
+let S = null, LIVE = {};
+const $ = id => document.getElementById(id);
+const W = WAR;
+
+function toggleSet() {
+  const el = $('settings'), show = el.style.display === 'none';
+  el.style.display = show ? 'block' : 'none';
+  if (show) {
+    const c = W.swingCfg();
+    $('s-key').value = W.getKey(); $('s-cap').value = c.capital || ''; $('s-risk').value = c.risk;
+    $('s-worker').value = localStorage.getItem('ttProxy') || '';
+  }
+}
+function saveSet() {
+  W.setKey($('s-key').value);
+  W.setSwingCfg(parseFloat($('s-cap').value) || 0, parseFloat($('s-risk').value) || 0.5);
+  const w = $('s-worker').value.trim();
+  if (w) localStorage.setItem('ttProxy', w.replace(/\/+$/, ''));
+  $('s-msg').textContent = '已儲存 ✅';
+  load();
+}
+
+async function load() {
+  try {
+    S = await W.api('state');
+    $('status').innerHTML = '';
+  } catch (e) {
+    S = null;
+    const why = e.code === 'nokey' ? '還沒輸入戰情室密碼。按右上角「⚙ 設定」輸入密碼（就是 Cloudflare Worker 的 WAR_KEY）。'
+      : e.code === 'badkey' ? '密碼不對，請到「⚙ 設定」重新輸入。'
+      : e.code === 'nosetup' ? 'Worker 還沒設定好：' + W.esc(e.message) : '讀不到資料：' + W.esc(e.message);
+    $('status').innerHTML = `<div class="notice err">${why}</div>`;
+    if (e.code === 'nokey' || e.code === 'badkey') { if ($('settings').style.display === 'none') toggleSet(); }
+    return;
+  }
+  await refreshLive();
+  render();
+}
+async function refreshLive() {
+  if (!S || !S.positions.length) return;
+  try { LIVE = await W.livePrices(S.positions); } catch (e) { /* 拿不到即時價就用收盤價 */ }
+}
+
+function render() {
+  const sc = S.scan, P = S.positions, cfg = W.swingCfg();
+  if (!sc) {
+    $('regime').innerHTML = '<div class="notice">還沒有收盤掃描資料。GitHub 每個交易日 14:45 左右會自動掃描一次。</div>';
+  } else {
+    const m = sc.market;
+    $('regime').innerHTML = sc.buyOk
+      ? `<div class="regime go"><div class="big">✅ 可以買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>多方</b>，${m.flip ? W.md(m.flip) + ' 翻多' : ''}<br>日線收盤跌破 <b>${W.idx(m.lower)}</b> 就暫停買進（已買的照停損線處理）</div></div>`
+      : `<div class="regime stop"><div class="big">⛔ 今天不買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>空方</b>${m.flip ? '，' + W.md(m.flip) + ' 翻空' : ''}<br>日線收盤站上 <b>${W.idx(m.upper)}</b> 才恢復買進；已買的照停損線處理，不因大盤翻空就賣</div></div>`;
+  }
+  const st = W.stats(S.closed);
+  const cash = W.cashLeft(P);
+  const inv = P.reduce((a, p) => a + p.price * p.shares, 0);
+  $('stats').innerHTML = [
+    ['持倉', `${P.length} / 8`, `空位 ${Math.max(0, 8 - P.length)} 格`],
+    ['每筆風險', cfg.risk + '%', cfg.capital ? `碰到停損約賠 ${W.money(cfg.capital * cfg.risk / 100)}` : '到 ⚙ 設定填總資金'],
+    ['已投入', cfg.capital ? `${(inv / cfg.capital * 100).toFixed(0)}%` : '-', cfg.capital ? `剩現金 ${W.money(cash)}` : ''],
+    ['已實現筆數', st ? `${st.n} 筆` : '0 筆', `滿 30 筆再檢討風險 %`],
+    ['勝率', st ? st.win.toFixed(0) + '%' : '-', '回測約 42～45%'],
+  ].map(([k, v, s]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  renderCands(); renderPos(); renderLog();
+}
+
+function renderCands() {
+  const sc = S.scan, P = S.positions;
+  if (!sc) { $('cands').innerHTML = ''; return; }
+  const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
+  const free = Math.max(0, 8 - P.length);
+  $('cand-sub').textContent = `${W.md(sc.date)} 收盤掃描 ${sc.universe.fresh} 檔 → 符合 ${list.length} 檔　依 60 日強度排序`;
+  if (!list.length) {
+    $('cands').innerHTML = `<div class="notice" style="margin-top:0">今天沒有符合四個條件的股票。${(sc.nearMiss || []).length ? '快符合的（RSI2 還沒跌到 25 以下）：' + sc.nearMiss.slice(0, 6).map(c => `${W.esc(c.name)} ${c.code}（RSI2 ${c.rsi2.toFixed(0)}）`).join('、') : ''}</div>`;
+    return;
+  }
+  let cash = W.cashLeft(P);
+  $('cands').innerHTML = `<div class="grid">${list.map((c, i) => {
+    const pick = sc.buyOk && i < free;
+    const z = W.swingSize(c.limit, c.stop, pick ? cash : null);
+    if (pick && z) cash -= z.amount;
+    const sz = z ? (z.shares ? `<b>${W.sharesTxt(z.shares)}</b>（約 ${W.money(z.amount)}；停損約賠 ${W.money(z.riskAmt)}）${z.short ? '<span class="tag yellow">現金不夠已減量</span>' : ''}` : '<b>0 股</b>：現金不夠，跳過')
+      : '<span class="muted">到 ⚙ 設定填總資金就會算</span>';
+    const label = !sc.buyOk ? '<span class="tag short">大盤空：不買</span>' : pick ? '<span class="tag long">明天買</span>' : '<span class="tag">備選</span>';
+    return `<div class="card ${pick ? 'go' : 'dim'}">
+      <div class="card-top"><div><span class="rank">#${i + 1}</span><span class="name">${W.esc(c.name)}</span><span class="code">${c.code}${c.mkt === 'otc' ? ' 上櫃' : ''}</span>${label}</div><div class="price">${W.px(c.close)}</div></div>
+      <div class="rows">
+        <span class="k">限價</span><span>≤ <b>${W.px(c.limit)}</b>（昨收 +1%；開盤跳更高就不追）</span>
+        <span class="k">股數</span><span>${sz}</span>
+        <span class="k">停損</span><span>收盤 &lt; <b>${W.px(c.stop)}</b>（−${c.riskPct.toFixed(1)}%）${c.riskPct > 15 ? '<span class="tag yellow">停損很遠</span>' : ''}</span>
+        <span class="k">之後</span><span>漲上去改用移動停利：最高收盤 − 3×ATR（ATR ${W.px(c.A)}）</span>
+        <span class="k">指標</span><span class="muted">RSI2 ${c.rsi2.toFixed(1)}｜60 日 ${W.pct(c.rs60)}（大盤 ${W.pct(sc.market.rs60)}）｜日線翻空價 ${W.px(c.ttLower)}</span>
+      </div>
+      <div class="actions"><button class="btn good" onclick="showBuy('${c.code}')">✓ 已買</button></div>
+      <form class="inline" id="buy-${c.code}" onsubmit="doBuy(event,'${c.code}')"><div class="f">
+        <label class="fld">買進日<input name="date" value="${W.todayYmd()}"></label>
+        <label class="fld">成交價<input name="price" inputmode="decimal" value="${W.px(c.limit)}"></label>
+        <label class="fld">股數<input name="shares" inputmode="numeric" value="${z && z.shares ? z.shares : ''}"></label>
+      </div><div class="actions"><button class="btn" type="button" onclick="showBuy('${c.code}')">取消</button><button class="btn primary">記錄買進</button></div></form>
+    </div>`;
+  }).join('')}</div>`;
+}
+function showBuy(code) { $('buy-' + code).classList.toggle('show'); }
+async function doBuy(ev, code) {
+  ev.preventDefault();
+  const f = ev.target, c = S.scan.cands.find(x => x.code === code);
+  try {
+    S = await W.api('buy', { code, name: c.name, mkt: c.mkt, A: c.A, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10) });
+    await refreshLive(); render();
+  } catch (e) { alertBox(e.message); }
+}
+function alertBox(msg) { $('status').innerHTML = `<div class="notice err">${W.esc(msg)}</div>`; window.scrollTo(0, 0); }
+
+function renderPos() {
+  const P = S.positions;
+  $('pos-sub').textContent = P.length ? `${P.length} / 8 檔・停損線每天收盤後自動上調${W.marketOpen() ? '・現價每 30 秒更新' : ''}` : '';
+  const manual = `<details style="margin-top:10px;font-size:12.5px"><summary class="muted" style="cursor:pointer">＋ 手動新增（不在名單上的買進）</summary>
+    <form class="inline show" onsubmit="doManual(event)"><div class="f">
+      <label class="fld">代號<input name="code" placeholder="2330"></label><label class="fld">名稱<input name="name"></label>
+      <label class="fld">市場<select name="mkt"><option value="tse">上市</option><option value="otc">上櫃</option></select></label>
+      <label class="fld">買進日<input name="date" value="${W.todayYmd()}"></label><label class="fld">成交價<input name="price" inputmode="decimal"></label>
+      <label class="fld">股數<input name="shares" inputmode="numeric"></label></div>
+      <div class="muted" style="margin-top:6px">ATR 和停損線會在下一次收盤掃描時自動算出來。</div>
+      <div class="actions"><button class="btn primary">新增</button></div></form></details>`;
+  if (!P.length) { $('pos-list').innerHTML = `<div class="notice" style="margin-top:0">目前沒有波段持倉。在上面的名單按「✓ 已買」就會出現在這裡。</div>${manual}`; return; }
+  $('pos-list').innerHTML = `<div class="grid">${P.map(p => {
+    const lv = LIVE[p.code], now = lv ? lv.z : p.last;
+    const dist = p.stop ? (now / p.stop - 1) * 100 : null;
+    const pnl = (now / p.price - 1) * 100;
+    const today = W.todayYmd();
+    const day = (p.days || 1) + (p.lastDate && p.lastDate < today && W.marketOpen() ? 1 : 0);
+    let cls = '', badge = '';
+    if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
+    else if (day >= 60 || p.expire) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
+    else if (lv && now < p.stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
+    else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
+    else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">明天滿 60 天</span>`; }
+    return `<div class="card ${cls}">
+      <div class="card-top"><div><span class="name">${W.esc(p.name)}</span><span class="code">${p.code}</span>${badge}</div>
+        <div class="price ${pnl >= 0 ? 'up' : 'down'}">${W.px(now)}<span style="font-size:12px"> ${W.pct(pnl)}</span></div></div>
+      <div class="rows">
+        <span class="k">買進</span><span>${W.md(p.date)} @ <b>${W.px(p.price)}</b>・${W.sharesTxt(p.shares)}（${W.money(p.price * p.shares)}）</span>
+        <span class="k">停損線</span><span>${p.stop ? `收盤 &lt; <b>${W.px(p.stop)}</b>（距離 ${W.pct(dist)}）${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
+        <span class="k">持有</span><span>第 <b>${day}</b> / 60 天<div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
+        <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜ATR ${W.px(p.A)}` : ''}${p.err ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="toggle('edit-${p.id}')">修改</button>
+        <button class="btn bad" onclick="toggle('sell-${p.id}')">已賣</button>
+      </div>
+      <form class="inline" id="sell-${p.id}" onsubmit="doSell(event,'${p.id}')"><div class="f">
+        <label class="fld">賣出日<input name="date" value="${today}"></label>
+        <label class="fld">成交價<input name="price" inputmode="decimal" value="${W.px(now)}"></label>
+        <label class="fld">原因<select name="why"><option>停損</option><option>移動停利</option><option>滿60天</option><option>其他</option></select></label>
+      </div><div class="actions"><button class="btn primary">記錄賣出</button></div></form>
+      <form class="inline" id="edit-${p.id}" onsubmit="doEdit(event,'${p.id}')"><div class="f">
+        <label class="fld">買進日<input name="date" value="${p.date}"></label>
+        <label class="fld">成交價<input name="price" inputmode="decimal" value="${p.price}"></label>
+        <label class="fld">股數<input name="shares" inputmode="numeric" value="${p.shares}"></label>
+      </div><div class="actions"><button class="btn bad" type="button" onclick="doDel('${p.id}')">刪除（輸入錯誤）</button><button class="btn primary">儲存</button></div></form>
+    </div>`;
+  }).join('')}</div>${manual}`;
+}
+function toggle(id) { $(id).classList.toggle('show'); }
+async function doSell(ev, id) {
+  ev.preventDefault();
+  const f = ev.target;
+  try { S = await W.api('sell', { id, date: f.date.value.trim(), price: parseFloat(f.price.value), why: f.why.value }); render(); } catch (e) { alertBox(e.message); }
+}
+async function doEdit(ev, id) {
+  ev.preventDefault();
+  const f = ev.target;
+  try { S = await W.api('edit', { id, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10) }); render(); } catch (e) { alertBox(e.message); }
+}
+async function doDel(id) {
+  if (!confirm('確定要刪除這筆嗎？（不會留在交易紀錄裡）')) return;
+  try { S = await W.api('delete', { id }); render(); } catch (e) { alertBox(e.message); }
+}
+async function doManual(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    S = await W.api('buy', { code: f.code.value.trim(), name: f.name.value.trim(), mkt: f.mkt.value, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10) });
+    await refreshLive(); render();
+  } catch (e) { alertBox(e.message); }
+}
+
+function renderLog() {
+  const C = S.closed, st = W.stats(C);
+  if (!C.length) { $('log-sub').textContent = ''; $('log').innerHTML = '<div class="notice" style="margin-top:0">還沒有賣出的紀錄。每次按「已賣」，就會自動記在這裡，並統計勝率和平均賺賠。</div>'; return; }
+  $('log-sub').textContent = `${st.n} 筆・勝率 ${st.win.toFixed(0)}%・賺的平均 ${W.pct(st.avgWin)}・賠的平均 ${W.pct(st.avgLoss)}・合計 ${W.money(st.pnl)}`;
+  const prog = Math.min(100, st.n / 30 * 100);
+  $('log').innerHTML = `<div class="notice" style="margin:0 0 10px">累積 <b>${st.n} / 30</b> 筆<div class="bar"><i style="width:${prog}%"></i></div>
+    ${st.n >= 30 ? (st.win >= 35 && st.avgWin > -st.avgLoss * 1.4 ? '✅ 已滿 30 筆，成績跟回測差不多，可以考慮把每筆風險調高到 0.75～1%。' : '⚠ 已滿 30 筆，但成績比回測差，先維持 0.5%，回頭檢查有沒有照規則執行。') : '滿 30 筆之前先維持小風險，重點是「每一筆都照規則」。'}
+    　平均每筆 ${W.pct(st.avg)}${st.avgR != null ? `・平均 ${st.avgR.toFixed(2)}R（1R = 碰到初始停損賠的金額）` : ''}</div>
+  <div class="table-wrap"><table><tr><th>股票</th><th>買進</th><th>賣出</th><th>天數</th><th>報酬（扣成本）</th><th>R</th><th>損益</th><th>原因</th></tr>
+  ${C.map(t => `<tr><td>${W.esc(t.name)} ${t.code}</td><td>${W.md(t.date)} @${W.px(t.price)}</td><td>${W.md(t.sellDate)} @${W.px(t.sellPrice)}</td><td>${t.days || '-'}</td>
+    <td class="${t.retPct >= 0 ? 'up' : 'down'}">${W.pct(t.retPct)}</td><td>${t.R != null ? t.R.toFixed(2) : '-'}</td><td>${W.money(t.pnl || 0)}</td><td>${W.esc(t.why)}</td></tr>`).join('')}
+  </table></div>`;
+}
+
+load();
+setInterval(async () => { if (S && W.marketOpen() && !document.querySelector('form[id].show')) { await refreshLive(); renderPos(); } }, 30000);
+</script>
+</body>
+</html>

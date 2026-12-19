@@ -3,742 +3,131 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>股市戰情室 · Target Trend</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
-
-:root {
-  --bg: #0a0e1a; --bg2: #0f1525; --bg3: #141c30; --card: #111827;
-  --border: #1e2d4a; --border2: #243552;
-  --accent: #3b82f6;
-  --long: #14b8a6;  --long-bg: rgba(20,184,166,0.12);    /* 綠色三角形 */
-  --short: #c27a14; --short-bg: rgba(194,122,20,0.14);   /* 棕色三角形 */
-  --red: #ef4444; --green: #10b981; --yellow: #f59e0b;
-  --text: #e2e8f0; --text2: #94a3b8; --text3: #64748b;
-  --mono: 'Space Mono', monospace; --sans: 'Noto Sans TC', sans-serif;
-}
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; overflow-x: hidden; }
-body::before {
-  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  background-image: linear-gradient(rgba(59,130,246,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(59,130,246,0.03) 1px, transparent 1px);
-  background-size: 40px 40px;
-}
-.container { max-width: 1400px; margin: 0 auto; padding: 0 20px; position: relative; z-index: 1; }
-
-header { border-bottom: 1px solid var(--border); padding: 14px 0; background: rgba(10,14,26,0.95); position: sticky; top: 0; z-index: 100; backdrop-filter: blur(10px); }
-.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.logo { display: flex; align-items: center; gap: 10px; }
-.logo-badge { background: var(--long); color: #04221f; font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px; }
-.logo h1 { font-family: var(--mono); font-size: 16px; letter-spacing: 1px; }
-.header-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.badge { font-family: var(--mono); font-size: 11px; padding: 4px 10px; border-radius: 4px; border: 1px solid; }
-.b-open { border-color: var(--green); color: var(--green); background: rgba(16,185,129,0.08); }
-.b-closed { border-color: var(--text3); color: var(--text3); }
-.update-time { font-size: 12px; color: var(--text3); font-family: var(--mono); }
-.btn { background: transparent; border: 1px solid var(--border2); color: var(--text2); padding: 5px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; font-family: var(--sans); }
-.btn:hover { border-color: var(--accent); color: var(--accent); }
-.btn:disabled { opacity: .5; cursor: default; }
-
-.notice { margin: 16px 0 0; padding: 10px 14px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg2); font-size: 12px; color: var(--text2); line-height: 1.7; }
-.notice b { color: var(--text); }
-.notice.warn { border-color: rgba(245,158,11,.5); color: #fcd34d; }
-
-.section-header { display: flex; align-items: center; gap: 10px; margin: 24px 0 12px; }
-.section-title { font-family: var(--mono); font-size: 13px; color: var(--text2); letter-spacing: 1px; }
-
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 14px; }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
-.card.index { border-color: var(--border2); background: linear-gradient(180deg, #13203a, var(--card)); }
-.card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.name { font-size: 17px; font-weight: 700; }
-.code { font-family: var(--mono); font-size: 11px; color: var(--text3); margin-left: 6px; }
-.mkt { font-size: 10px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--border2); color: var(--text2); margin-left: 6px; vertical-align: middle; }
-.price { font-family: var(--mono); font-size: 20px; font-weight: 700; text-align: right; }
-.chg { font-family: var(--mono); font-size: 12px; text-align: right; }
-.up { color: var(--red); } .down { color: var(--green); } .flat { color: var(--text2); }
-.src { font-size: 10px; color: var(--text3); text-align: right; margin-top: 2px; }
-
-.tfs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 10px; }
-.tf { border: 1px solid var(--border); border-radius: 6px; padding: 8px; text-align: center; }
-.tf.long { background: var(--long-bg); border-color: rgba(20,184,166,.45); }
-.tf.short { background: var(--short-bg); border-color: rgba(194,122,20,.5); }
-.tf-name { font-size: 11px; color: var(--text2); }
-.tf-state { font-size: 15px; font-weight: 700; margin: 2px 0; }
-.tf.long .tf-state { color: var(--long); } .tf.short .tf-state { color: var(--short); }
-.tf-meta { font-size: 10px; color: var(--text3); line-height: 1.5; font-family: var(--mono); }
-.tentative { color: var(--yellow); font-size: 10px; }
-
-.plan { border-top: 1px dashed var(--border2); padding-top: 10px; }
-.plan-title { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
-.plan-row { display: grid; grid-template-columns: 68px 1fr; gap: 6px; font-size: 12.5px; line-height: 1.6; padding: 2px 0; }
-.plan-row .k { color: var(--text3); }
-.plan-row .v b { font-family: var(--mono); color: var(--text); }
-.hit { color: var(--text3); text-decoration: line-through; }
-
-details { margin-top: 8px; font-size: 12px; color: var(--text2); }
-summary { cursor: pointer; color: var(--text3); font-size: 11px; }
-.dt { width: 100%; border-collapse: collapse; margin-top: 6px; font-family: var(--mono); font-size: 11px; }
-.dt th, .dt td { border-bottom: 1px solid var(--border); padding: 4px; text-align: right; }
-.dt th:first-child, .dt td:first-child { text-align: left; }
-.card-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
-
-.err { color: var(--red); font-size: 12px; margin-top: 8px; }
-.loading { color: var(--text3); font-size: 12px; padding: 18px 0; text-align: center; font-family: var(--mono); }
-
-.settings { display: none; margin-top: 12px; }
-.settings.show { display: block; }
-.settings input { width: 100%; background: var(--bg3); border: 1px solid var(--border2); color: var(--text); padding: 7px 9px; border-radius: 4px; font-family: var(--mono); font-size: 12px; margin: 6px 0; }
-
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
-table.log { width: 100%; border-collapse: collapse; font-size: 12px; }
-table.log th, table.log td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
-.td-mono { font-family: var(--mono); white-space: nowrap; }
-
-.footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; position: relative; z-index: 1; }
-.notice.regime { font-size: 14px; }
-.notice.regime.green { border-color: var(--long); }
-.notice.regime.yellow { border-color: #eab308; }
-.notice.regime.red { border-color: var(--short); }
-.risk-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.risk-form label { display: flex; flex-direction: column; font-size: 12px; color: var(--text2); }
-.risk-form input { width: 120px; margin: 2px 0 0; }
-@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } .plan-row { grid-template-columns: 58px 1fr; } }
-</style>
+<title>今日戰情 · 股市戰情室</title>
+<link rel="stylesheet" href="war.css">
 </head>
 <body>
-
 <header>
   <div class="container header-inner">
-    <div class="logo">
-      <span class="logo-badge">TARGET TREND</span>
-      <h1>股市戰情室</h1>
-    </div>
-    <div class="header-right">
-      <span class="badge b-closed" id="market-badge">—</span>
-      <span class="update-time" id="update-time">—</span>
-      <button class="btn" id="refresh-btn" onclick="loadAll(true)">↻ 更新</button>
-      <a class="btn" href="candidates.html" style="text-decoration:none">⭐ 優質候選</a>
-      <a class="btn" href="daytrade.html" style="text-decoration:none">⚡ 當沖・隔日衝</a>
-      <button class="btn" onclick="toggleSettings()">⚙ 資料設定</button>
+    <div class="logo"><span class="logo-badge">WAR ROOM</span><h1>股市戰情室</h1></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <span id="war-nav"></span>
+      <button class="btn" onclick="load()">↻ 更新</button>
     </div>
   </div>
 </header>
 
 <div class="container">
+  <div class="notice warn">⚠️ <b>免責聲明：</b>本頁所有名單、價位和提醒都是照規則自動計算的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
+  <div id="status"></div>
+  <div id="regime"></div>
 
-  <div class="notice warn">
-    ⚠️ <b>免責聲明：</b>本面板的多空標記與進出場價位，是依 Target Trend 公式自動計算的<b>技術面參考</b>，不構成投資建議。最後的交易決定和風險都由你自己負責。下單前請以元大 App 的即時報價再確認一次。
-  </div>
+  <h2>✅ 今天要做的事 <span class="sub" id="todo-sub"></span></h2>
+  <div class="todo" id="todo"></div>
 
-  <div class="notice settings" id="settings">
-    <b>資料代理網址（Cloudflare Worker）</b><br>
-    瀏覽器不能直接讀取 Yahoo 和證交所的資料，所以要透過一個「代理網址」轉一手。照 <a href="https://github.com/mangson09/stock-war-room/blob/main/SETUP.md" target="_blank" style="color:var(--accent)">SETUP.md</a> 建好自己的免費 Worker 後，把網址貼在下面按「儲存」。沒有設定時，會先用公用代理（比較不穩定）。
-    <input id="proxy-input" placeholder="https://stock-proxy.你的帳號.workers.dev">
-    <button class="btn" onclick="saveProxy()">儲存</button>
-    <button class="btn" onclick="clearProxy()">清除（改用公用代理）</button>
-    <span id="proxy-status" style="margin-left:8px;"></span>
-    <div style="margin-top:12px;"><b>部位計算（只存在這台裝置，不會上傳）</b><br>
-      填了總資金，卡片上的「建議股數」會依每筆風險自動算張數；不填就只顯示價位。
-      <div class="risk-form">
-        <label>總資金（元）<input id="risk-capital" inputmode="numeric" placeholder="例如 1000000"></label>
-        <label>波段每筆風險 %<input id="risk-swing" inputmode="decimal"></label>
-        <label>隔日沖 %<input id="risk-overnight" inputmode="decimal"></label>
-        <label>當沖 %<input id="risk-day" inputmode="decimal"></label>
-        <label>單筆金額上限 %<input id="risk-maxpos" inputmode="decimal"></label>
-      </div>
-      <button class="btn" onclick="saveRisk()">儲存部位設定</button>
-      <span id="risk-status" style="margin-left:8px;"></span>
-    </div>
-  </div>
+  <h2>🕘 每天的流程</h2>
+  <div class="timeline" id="timeline"></div>
 
-  <div class="notice" id="data-status">資料載入中...</div>
-
-  <div class="section-header"><span class="section-title">// 大盤</span></div>
-  <div class="notice regime" id="regime">盤勢燈號計算中...</div>
-  <div class="grid" id="index-grid"></div>
-
-  <div class="section-header"><span class="section-title">// 監控個股</span></div>
-  <div class="grid" id="stock-grid"></div>
-
-  <div class="notice" style="margin-top:20px;">
-    <b>怎麼看：</b>
-    🟢 <b>多</b> = 目前是綠色三角形之後的多方趨勢；🟤 <b>空</b> = 棕色三角形之後的空方趨勢。<br>
-    <b>翻空門檻 / 翻多門檻</b>：該週期 K 棒「收盤」跌破 / 站上這個價位，就會出現新的三角形。<br>
-    <b>使用分工（你的方法）</b>：日線定方向 → 1 小時找進場 → 15 分只用來微調買點，不單獨當進場理由。小週期跟大週期反方向時，當作雜訊。<br>
-    <b>停利目標</b>沿用 Target Trend 原版：訊號價 ± ATR 值 × 5 / 10 / 15；已達成的目標會被劃掉。<br>
-    <b>多空只看收完的 K 棒</b>，不會一下轉多、一下又變空。<b>⚡ 盤中可能轉多／轉空</b>：還沒收完的這根 K 棒正在穿越門檻，收盤前可能消失，要等後面寫的時間收完才算數。
-  </div>
-
-  <div class="section-header">
-    <span class="section-title">// 最新 5 筆警報記錄（Google Sheets）</span>
-    <button class="btn" onclick="loadAlerts()">重新整理</button>
-  </div>
-  <div id="table-container"><div class="loading">載入中...</div></div>
-
+  <h2>📦 處理帳・日線狀態 <span class="sub">舊持股 9 檔，不加碼，只看出場（詳細看「處理帳」頁）</span></h2>
+  <div id="hold"></div>
 </div>
+<div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 今日戰情</div>
 
-<div class="footer">
-  ⚠️ 以上資訊僅供參考，最終交易決策請自行負責<br>
-  股市戰情室 · Target Trend 多週期面板 · 資料來源：Yahoo Finance（K 線，上市股約延遲 20 分鐘）＋ 證交所基本市況報導（即時成交價）＋ FinMind（日線備援）
-</div>
-
-<script src="tt.js"></script>
-<script src="data.js"></script>
 <script src="risk.js"></script>
+<script src="war.js"></script>
 <script>
-// ══════════════════════════════════════════════
-// 設定
-// ══════════════════════════════════════════════
-const SHEET_ID   = '1YLdYoXehvpHA_PT5wT-qw2qnPFY1jPA4uape1HCVHEc';
-const SHEET_URL  = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=Sheet1`;
-const WEBHOOK    = 'https://hook.us2.make.com/7giwak8asrrvcpbwqfqpncf16cp8yhmz';
+const $ = id => document.getElementById(id);
+const W = WAR;
+let S = null, LIVE = {};
 
-// 監控名單：mkt = tse(上市) / otc(上櫃)；yf = Yahoo 代號；mis = 證交所即時報價代號；fm = FinMind 代號
-const INDICES = [
-  { code:'TAIEX', name:'加權指數', mkt:'tse', isIndex:true, yf:'^TWII',  mis:'tse_t00.tw', fm:'TAIEX' },
-  // Yahoo 沒有櫃買指數的 15 分／1 小時 K 線，改用「元大富櫃50（006201）」的 K 線，依兩者價格比例換算成指數點數
-  { code:'TPEx',  name:'櫃買指數', mkt:'otc', isIndex:true, yf:'^TWOII', mis:'otc_o00.tw', fm:'TPEx',
-    proxyYf:'006201.TWO', proxyMis:'otc_006201.tw', proxyName:'元大富櫃50（006201）' },
+const STEPS = [
+  [480, 540, '08:30～09:00', '波段帳：照名單掛<b>零股限價</b>（昨收 +1% 以內）。當沖頁看盤前候選。'],
+  [540, 600, '09:00～10:00', '當沖・隔日沖：9:15～10:00 看進場訊號；隔日沖的單開盤就賣。'],
+  [600, 800, '10:00～13:20', '不用盯盤。持股接近停損線時 Telegram 會提醒（規則看收盤，先不用賣）。'],
+  [800, 815, '13:20～13:30', '<b>波段帳</b>：價格在停損線下 → 掛零股限價賣出（零股沒有收盤競價）。13:00 隔日沖掃描。'],
+  [815, 1440, '14:45 之後', '收到 Telegram 收盤名單：明天買什麼、停損線上調多少、哪檔要賣。'],
 ];
-const STOCKS = [
-  { code:'2344', name:'華邦電',   mkt:'tse' },
-  { code:'2351', name:'順德',     mkt:'tse' },
-  { code:'2449', name:'京元電子', mkt:'tse' },
-  { code:'2472', name:'立隆電',   mkt:'tse' },
-  { code:'6451', name:'訊芯-KY',  mkt:'tse' },
-  { code:'3363', name:'上詮',     mkt:'otc' },
-  { code:'4991', name:'環宇-KY',  mkt:'otc' },
-].map(makeStock);
-// 從「優質候選」頁加入的自選股（重複的不再加）
-getExtraStocks().forEach(x => { if (!STOCKS.some(s => s.code === x.code)) STOCKS.push({ ...makeStock(x), extra: true }); });
-const ALL = [...INDICES, ...STOCKS];
 
-// ══════════════════════════════════════════════
-// 狀態
-// ══════════════════════════════════════════════
-const rawBars = {};    // rawBars[code][tf] = Yahoo / FinMind 抓到的 K 線（有富果時，今天這段換成富果）
-const yahooBars = {};  // yahooBars[code][tf] = Yahoo 原始 K 線（歷史）
-const fugleBars = {};  // fugleBars[code][tf] = 富果今天的即時 K 線
-const fugleAt = { m15: 0, h1: 0 };   // 上次抓富果的時間
-const live = {};       // live[code] = 即時報價（個股優先用富果，抓不到用證交所）
-const results = {};    // results[code][tf] = Target Trend 計算結果
-const errors = {};
-let lastBarsLoad = 0;
-let fugleErr = '';
-let liveOk = false;
-
-// 富果今天的 K 棒接在 Yahoo 歷史 K 線後面
-function withFugle(sym, tf, bars) {
-  const today = fugleBars[sym.code] && fugleBars[sym.code][tf.key];
-  if (!tf.min || !today || !today.length) return bars;
-  const out = mergeToday(bars, today);
-  out.fugle = true;
-  return out;
-}
-// 富果免費方案每分鐘 60 次：15 分 K 每 15 秒抓一次（7 檔 × 4 = 28 次），1 小時 K 每 60 秒（7 次）
-async function loadFugle(tf) {
-  await Promise.all(STOCKS.map(async sym => {
-    try {
-      const today = await fetchFugleToday(sym.code, tf);
-      if (!today) return;
-      (fugleBars[sym.code] = fugleBars[sym.code] || {})[tf.key] = today;
-      const y = yahooBars[sym.code] && yahooBars[sym.code][tf.key];
-      if (y) rawBars[sym.code][tf.key] = withFugle(sym, tf, y);
-    } catch (e) { fugleErr = e.message; }
-  }));
-}
-// 個股即時價：用富果 15 分 K 最後一根的收盤價（就是最新成交價），只在今天、盤中有效
-function fugleQuote(sym, now) {
-  const b = fugleBars[sym.code] && fugleBars[sym.code].m15;
-  if (!b || !b.length || twDayStart(b[b.length - 1].t) !== twDayStart(now)) return null;
-  const mis = live[sym.code];
-  return {
-    z: b[b.length - 1].c, o: b[0].o,
-    h: Math.max(...b.map(x => x.h)), l: Math.min(...b.map(x => x.l)),
-    y: mis && mis.y, t: fugleAt.m15, src: 'fugle',
-  };
-}
-
-async function loadBarsFor(sym) {
-  rawBars[sym.code] = rawBars[sym.code] || {};
-  const errs = [];
-  await Promise.all(TFS.map(async tf => {
-    try {
-      if (tf.min && sym.proxyYf) {
-        rawBars[sym.code][tf.key] = await fetchYahoo({ yf: sym.proxyYf }, tf);
-        rawBars[sym.code][tf.key].scaled = true;
-        return;
-      }
-      const bars = await fetchYahoo(sym, tf);
-      (yahooBars[sym.code] = yahooBars[sym.code] || {})[tf.key] = bars;
-      rawBars[sym.code][tf.key] = withFugle(sym, tf, bars);
-    } catch (e) {
-      if (tf.key === 'd1') {
-        try { rawBars[sym.code][tf.key] = await fetchFinMindDaily(sym); return; } catch (e2) { /* fallthrough */ }
-      }
-      errs.push(`${tf.label}：${e.message}`);
-    }
-  }));
-  errors[sym.code] = errs;
-}
-
-// 證交所「基本市況報導」：一次抓全部，約 5 秒更新一次，是真正的即時價
-async function loadLive() {
-  const ex = ALL.map(s => s.mis).concat(ALL.filter(s => s.proxyMis).map(s => s.proxyMis)).join('|');
-  const u = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`;
-  try {
-    const j = await fetchViaProxy(u);
-    (j.msgArray || []).forEach(m => {
-      const proxyOf = ALL.find(s => s.proxyMis && s.proxyMis.split('_')[1].split('.')[0] === m.c);
-      const sym = proxyOf ? { code: proxyOf.code + ':proxy' } : ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
-      if (!sym) return;
-      const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
-      let z = num(m.z);
-      if (z == null && m.b) z = num(String(m.b).split('_')[0]);   // 剛好沒成交時，用最佳買價
-      if (z == null) return;
-      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) || Date.now() };
-    });
-    liveOk = Object.keys(live).length > 0;
-  } catch (e) { liveOk = false; }
-}
-
-// 把即時價補進最後一根 K 棒（Yahoo 的上市股 K 線會延遲）
-function withLive(bars, tf, lv, now) {
-  if (!bars || !bars.length) return bars;
-  const out = bars.map(b => ({ ...b }));
-  if (lv && twDayStart(lv.t) === twDayStart(now) && isMarketOpen(lv.t)) {
-    const start = barStart(lv.t, tf.min);
-    const last = out[out.length - 1];
-    if (!tf.min) {
-      const o = lv.o || lv.z, h = Math.max(lv.h || lv.z, lv.z), l = Math.min(lv.l || lv.z, lv.z);
-      if (last.t === start) Object.assign(last, { o, h, l, c: lv.z });
-      else if (start > last.t) out.push({ t: start, o, h, l, c: lv.z, live: true });
-    } else if (last.t === start) {
-      last.c = lv.z; last.h = Math.max(last.h, lv.z); last.l = Math.min(last.l, lv.z);
-    } else if (start === last.t + tf.min * 60000) {
-      out.push({ t: start, o: lv.z, h: lv.z, l: lv.z, c: lv.z, live: true });
-    } else if (start > last.t) {
-      // Yahoo 的 K 線延遲（上市股約 20 分鐘），中間缺了好幾根：
-      // 不能用即時價硬接一根假 K 棒（會算出 TradingView 上沒有的翻多/翻空），
-      // 改成只用「確定收完」的 K 棒計算，並標示資料截至幾點。
-      if (out.length > 1 && barEnd(last.t, tf.min) + 22 * 60000 > now) out.pop();   // 最後一根可能還沒收齊
-      const l2 = out[out.length - 1];
-      l2.forming = false;
-      out.delayedTo = barEnd(l2.t, tf.min);
-      return out;
-    }
+async function load() {
+  try { S = await W.api('state'); $('status').innerHTML = ''; }
+  catch (e) {
+    S = null;
+    $('status').innerHTML = `<div class="notice err">${e.code === 'nokey' || e.code === 'badkey'
+      ? `${e.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
+      : '讀不到資料：' + W.esc(e.message)}</div>`;
   }
-  const last = out[out.length - 1];
-  last.forming = now < barEnd(last.t, tf.min) && isMarketOpen(now);
-  return out;
-}
-
-// 代用 ETF 的 K 線 × (指數 ÷ ETF) 的價格比例 → 換算成指數點數（多空翻轉的時間點不受比例影響）
-function scaleRatio(sym) {
-  const idxLive = live[sym.code], etfLive = live[sym.code + ':proxy'];
-  if (idxLive && etfLive) return idxLive.z / etfLive.z;
-  const d = rawBars[sym.code] && rawBars[sym.code].d1;
-  const m = rawBars[sym.code] && rawBars[sym.code].m15;
-  if (d && d.length && m && m.length) return d[d.length - 1].c / m[m.length - 1].c;
-  return null;
-}
-
-function compute() {
-  const now = Date.now();
-  ALL.forEach(sym => {
-    results[sym.code] = {};
-    TFS.forEach(tf => {
-      let bars = rawBars[sym.code] && rawBars[sym.code][tf.key];
-      if (!bars || !bars.length) return;
-      if (bars.scaled) {
-        const k = scaleRatio(sym);
-        if (!k) return;
-        bars = bars.map(b => ({ t: b.t, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
-      }
-      const used = withLive(bars, tf, live[sym.code], now);
-      // 多空只看「收完的 K 棒」：還在跑的那根不算，才不會一下轉多、一下又變空
-      const forming = used.length > 1 && used[used.length - 1].forming;
-      const closed = forming ? used.slice(0, -1) : used;
-      const r = TT.targetTrend(closed, 10);
-      if (used.delayedTo) r.delayedTo = used.delayedTo;
-      if (forming) {
-        // 把還在跑的那根也算進去看看：如果會翻轉，就另外標「盤中可能轉多／轉空」
-        const rl = TT.targetTrend(used, 10);
-        if (rl.ready && r.ready && rl.trend && rl.trend !== r.trend) {
-          r.pending = { dir: rl.trend, at: barEnd(used[used.length - 1].t, tf.min) };
-        }
-      }
-      results[sym.code][tf.key] = r;
-    });
-  });
-  // 盤勢燈號：加權指數日線 Target Trend ＋ 季線（60 日均線）
-  const tx = results.TAIEX && results.TAIEX.d1, txBars = rawBars.TAIEX && rawBars.TAIEX.d1;
-  const txClose = (live.TAIEX && live.TAIEX.z) || (txBars && txBars.length && txBars[txBars.length - 1].c);
-  REG = RISK.regime(tx && tx.ready ? tx.trend : 0, txClose, RISK.ma(txBars, 60));
-  REG.ma60 = RISK.ma(txBars, 60);
-}
-let REG = RISK.regime(0);
-
-// ══════════════════════════════════════════════
-// 進出場建議（依你的方法：日線方向、1 小時進場、15 分微調）
-// ══════════════════════════════════════════════
-function px(sym, v) {
-  const r = TT.roundTick(v, sym.isIndex);
-  if (r == null) return '—';
-  return sym.isIndex ? r.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(r);
-}
-function targetList(sym, r, price) {
-  if (!r || !r.signal) return '';
-  return r.signal.targets.map((tg, k) => {
-    const s = `T${k + 1} <b>${px(sym, tg)}</b>`;
-    return r.signal.hits[k] ? `<span class="hit">${s}</span>` : s;
-  }).join('、');
-}
-function allHit(r) { return r && r.signal && r.signal.hits.every(Boolean); }
-function pct(a, b) { return ((a - b) / b * 100).toFixed(1) + '%'; }
-
-function buildPlan(sym) {
-  const R = results[sym.code] || {};
-  const d = R.d1, h = R.h1, m = R.m15;
-  const price = (live[sym.code] && live[sym.code].z) || (h && h.close) || (d && d.close);
-  if (!d || !h || !d.ready || !h.ready || !d.trend || !h.trend) {
-    return { title: '⚪ 資料不足，暫時無法判斷', rows: [] };
-  }
-  const D = d.trend, H = h.trend, M = m && m.ready ? m.trend : 0;
-  const rows = [];
-  let title, action, size;
-
-  // 大盤狀態（個股才看）
-  let idxNote = '';
-  let idxWeak = false;
-  if (!sym.isIndex) {
-    const idx = INDICES.find(i => i.mkt === sym.mkt);
-    const IR = results[idx.code] || {};
-    const iD = IR.d1 && IR.d1.trend, iH = IR.h1 && IR.h1.trend;
-    if (iD === -1 || iH === -1) {
-      idxWeak = true;
-      idxNote = `${idx.name} ${iD === -1 ? '日線' : '1 小時'}偏空 → 部位降到一半以下` +
-        (sym.mkt === 'tse' ? '，可用小台指／微台指放空或 00632R（台灣 50 反 1）避險' : '，上櫃股優先減碼');
-    } else if (iD === 1 && iH === 1 && IR.h1) {
-      idxNote = `${idx.name}日線、1 小時都偏多。若${idx.name} 1 小時收盤跌破 <b>${px(idx, IR.h1.lower)}</b>，再啟動減碼／避險`;
-    } else if (iD === 1 && IR.d1) {
-      idxNote = `${idx.name}日線偏多。若${idx.name}日線收盤跌破 <b>${px(idx, IR.d1.lower)}</b>，再啟動減碼／避險`;
-    }
-  }
-
-  if (D === 1 && H === 1) {
-    title = M === -1 ? '🟢 日線、1 小時偏多（15 分回檔中）' : '🟢 多頭共振（日線＋1 小時＋15 分同向）';
-    action = M === -1 ? '先不追價，等 15 分線轉綠再分批進場' : '可依計畫分批進場或續抱';
-    const lo = h.lower;
-    let entryTxt;
-    if (price <= lo) {
-      entryTxt = `現價已跌到 1 小時翻空門檻 <b>${px(sym, lo)}</b> 下方，1 小時收盤確認就會轉空，<b>先不進場</b>`;
-    } else {
-      const hi = Math.min(h.signal ? h.signal.entry : price, price);
-      entryTxt = hi > lo
-        ? `<b>${px(sym, lo)} ~ ${px(sym, hi)}</b>（1 小時翻空門檻 ~ 1 小時轉多價）`
-        : `<b>不追高</b>，回檔到 <b>${px(sym, lo)}</b> 附近（1 小時翻空門檻）再分批買，跌破就不買`;
-      if (hi > lo && h.signal && h.signal.hits[0]) entryTxt += '；1 小時目標 1 已達成，<b>不追高</b>，等回檔';
-    }
-    rows.push(['進場區', entryTxt]);
-    rows.push(['停損', `1 小時收盤跌破 <b>${px(sym, h.lower)}</b>（${pct(h.lower, price)}）先減碼一半；日線收盤跌破 <b>${px(sym, d.lower)}</b>（${pct(d.lower, price)}）全部出場`]);
-    // 下單票：追價上限、建議股數（停損用日線翻空價，T1 用 1 小時多方訊號的目標 1）
-    const t1 = h.signal && h.signal.dir === 1 ? h.signal.targets[0] : (d.signal && d.signal.dir === 1 ? d.signal.targets[0] : null);
-    if (t1 && price > d.lower) {
-      const cap = RISK.maxEntry(t1, d.lower);
-      rows.push(['追價上限', price <= cap
-        ? `<b>${px(sym, cap)}</b> 以下才買（現價 ${px(sym, price)} 在範圍內）`
-        : `<b>${px(sym, cap)}</b>：現價 ${px(sym, price)} 已超過，<b>不追</b>，等回到上限以下`]);
-      const z = RISK.size(Math.min(price, cap), d.lower, 'swing', REG.mult);
-      if (REG.mult === 0) rows.push(['建議股數', `${REG.icon} 盤勢${REG.label}：不開新倉`]);
-      else if (z) rows.push(['建議股數', RISK.sizeText(z) + `　波段每筆 ${z.pctRisk}% 風險`]);
-      else if (!RISK.getCfg().capital) rows.push(['建議股數', '到「⚙ 資料設定」填總資金，就會自動算張數']);
-      rows.push(['時間停損', '買進後 10 個交易日還沒到 T1 → 出場，換下一檔']);
-    }
-    rows.push(['停利', allHit(d)
-      ? `日線三個目標都已達成 → 改用<b>移動停利</b>：抱到 1 小時收盤跌破 <b>${px(sym, h.lower)}</b> 先出一半，日線翻空門檻 <b>${px(sym, d.lower)}</b> 全出`
-      : `日線 ${targetList(sym, d, price)}` + (allHit(h) ? '' : `；短線可參考 1 小時 ${targetList(sym, h, price)}`)]);
-    size = REG.mult === 0 ? `${REG.icon} 不開新倉（盤勢${REG.label}）` : REG.mult < 1 || idxWeak ? `${REG.icon} 半份風險（${idxWeak ? '大盤 1 小時偏弱' : '盤勢' + REG.label}）` : `${REG.icon} 正常風險`;
-  } else if (D === 1 && H === -1) {
-    title = '🟡 日線多、1 小時回檔';
-    action = '不加碼；持股續抱，但守住日線翻空門檻';
-    rows.push(['加碼條件', `1 小時收盤站回 <b>${px(sym, h.upper)}</b>（1 小時翻多）再考慮加碼`]);
-    rows.push(['停損', `日線收盤跌破 <b>${px(sym, d.lower)}</b>（${pct(d.lower, price)}）出場`]);
-    rows.push(['停利', allHit(d) ? `日線三個目標都已達成，反彈接近前高可先減碼；守日線翻空門檻 <b>${px(sym, d.lower)}</b>` : `日線 ${targetList(sym, d, price)}`]);
-    size = '半倉，等 1 小時轉綠';
-  } else if (D === -1 && H === 1) {
-    title = '🟠 空頭中的反彈（日線空、1 小時多）';
-    action = '只做短線，或趁反彈分批減碼';
-    rows.push(['減碼區', `${allHit(h) ? '1 小時目標都已達成，已在壓力區' : '1 小時 ' + targetList(sym, h, price)}；日線翻多門檻 <b>${px(sym, d.upper)}</b>（${pct(d.upper, price)}）是最強壓力`]);
-    rows.push(['停損', `1 小時收盤跌破 <b>${px(sym, h.lower)}</b>（${pct(h.lower, price)}）短單出場`]);
-    rows.push(['翻多條件', `日線收盤站上 <b>${px(sym, d.upper)}</b> 才算翻多，屆時剩餘部位可改續抱`]);
-    size = '最多半倉，短進短出';
-  } else {
-    title = '🔴 空方（日線、1 小時都偏空）';
-    action = '不進場；持股逢反彈減碼';
-    rows.push(['壓力', `1 小時翻多門檻 <b>${px(sym, h.upper)}</b>（${pct(h.upper, price)}）、日線翻多門檻 <b>${px(sym, d.upper)}</b>（${pct(d.upper, price)}）`]);
-    rows.push(['下跌目標', allHit(d) ? '日線三個下跌目標都已達成，跌勢可能接近尾聲，留意日線翻多門檻' : `日線 ${targetList(sym, d, price)}`]);
-    size = '不新倉';
-  }
-
-  if (sym.isIndex) {
-    const hedgeTool = sym.mkt === 'tse' ? '小台指／微台指放空或 00632R' : '減碼上櫃持股（上詮、環宇-KY）';
-    rows.push(['避險', D === 1
-      ? (H === 1 ? `指數 1 小時收盤跌破 <b>${px(sym, h.lower)}</b> → 持股先減碼；` : '1 小時已轉空，持股先減碼；') +
-        `日線收盤跌破 <b>${px(sym, d.lower)}</b> → 啟動避險（${hedgeTool}）`
-      : `日線偏空，持股應已減碼／避險（${hedgeTool}）。日線收盤站回翻多門檻 <b>${px(sym, d.upper)}</b> 再解除避險`]);
-  } else {
-    rows.push(['避險', idxNote || '—']);
-  }
-  rows.unshift(['建議動作', action]);
-  rows.push(['建議倉位', size]);
-  return { title, rows };
-}
-
-// ══════════════════════════════════════════════
-// 畫面
-// ══════════════════════════════════════════════
-function tfBox(sym, tf, r) {
-  if (!r) return `<div class="tf"><div class="tf-name">${tf.label}</div><div class="tf-state" style="color:var(--text3)">—</div><div class="tf-meta">無資料</div></div>`;
-  if (!r.ready || !r.trend) return `<div class="tf"><div class="tf-name">${tf.label}</div><div class="tf-state" style="color:var(--text3)">—</div><div class="tf-meta">K 線不足（${r.bars} 根）</div></div>`;
-  const cls = r.trend === 1 ? 'long' : 'short';
-  const st = r.trend === 1 ? '▲ 多' : '▼ 空';
-  const since = r.signal ? (tf.min ? fmtTime(r.signal.t) : fmtDate(r.signal.t)) : '';
-  const flip = r.trend === 1 ? `翻空 ${px(sym, r.lower)}` : `翻多 ${px(sym, r.upper)}`;
-  const tent = (r.pending ? `<div class="tentative">⚡ 盤中可能${r.pending.dir === 1 ? '轉多' : '轉空'}（${fmtTime(r.pending.at, false)} 收盤確認）</div>` : '')
-    + (r.delayedTo ? `<div class="tentative">延遲：算到 ${fmtTime(r.delayedTo, false)}</div>` : '');
-  return `<div class="tf ${cls}"><div class="tf-name">${tf.label}</div><div class="tf-state">${st}</div>
-    <div class="tf-meta">自 ${since} @${r.signal ? px(sym, r.signal.entry) : '—'}<br>${flip}</div>${tent}</div>`;
-}
-
-function detailTable(sym, R) {
-  const rows = TFS.map(tf => {
-    const r = R[tf.key];
-    if (!r || !r.signal) return `<tr><td>${tf.label}</td><td colspan="5">—</td></tr>`;
-    const s = r.signal;
-    const t = s.targets.map((v, k) => s.hits[k] ? `<span class="hit">${px(sym, v)}</span>` : px(sym, v));
-    return `<tr><td>${tf.label}${s.dir === 1 ? '▲' : '▼'}</td><td>${px(sym, s.entry)}</td><td>${px(sym, s.stop)}</td><td>${t[0]}</td><td>${t[1]}</td><td>${t[2]}</td></tr>`;
-  }).join('');
-  const hist = TFS.map(tf => {
-    const r = R[tf.key];
-    if (!r || !r.history || !r.history.length) return '';
-    return `<div style="margin-top:4px;">${tf.label}最近三角形：` + r.history.slice(-3).reverse().map(x =>
-      `<span style="color:${x.dir === 1 ? 'var(--long)' : 'var(--short)'}">${x.dir === 1 ? '▲' : '▼'}${tf.min ? fmtTime(x.t) : fmtDate(x.t)}(${px(sym, x.price)})</span>`).join('　') + '</div>';
-  }).join('');
-  return `<details><summary>各週期最後一次訊號（Target Trend 原版的進場／停損／目標）</summary>
-    <table class="dt"><tr><th>週期</th><th>進場</th><th>停損</th><th>T1</th><th>T2</th><th>T3</th></tr>${rows}</table>${hist}</details>`;
-}
-
-function card(sym) {
-  const R = results[sym.code] || {};
-  const lv = live[sym.code];
-  const dBars = rawBars[sym.code] && rawBars[sym.code].d1;
-  let price = lv ? lv.z : (R.h1 && R.h1.close) || (R.d1 && R.d1.close);
-  let prev = lv && lv.y;
-  if (!prev && dBars && dBars.length > 1) {
-    const today = twDayStart(Date.now());
-    const lastIsToday = dBars[dBars.length - 1].t >= today;
-    prev = dBars[dBars.length - (lastIsToday ? 2 : 1)].c;
-  }
-  const chg = price && prev ? price - prev : 0;
-  const chgCls = chg > 0 ? 'up' : chg < 0 ? 'down' : 'flat';
-  const chgTxt = price && prev ? `${chg > 0 ? '+' : ''}${px(sym, chg)}（${chg > 0 ? '+' : ''}${(chg / prev * 100).toFixed(2)}%）` : '';
-  const srcTxt = (lv ? `即時（${lv.src === 'fugle' ? '富果' : '證交所'}）${fmtTime(lv.t, false)}` : '延遲報價') + (sym.proxyName ? `<br>15 分／1 小時以 ${sym.proxyName} 換算` : '');
-  const plan = buildPlan(sym);
-  const errs = (errors[sym.code] || []).length ? `<div class="err">⚠ ${errors[sym.code].join('；')}</div>` : '';
-  const mktTxt = sym.isIndex ? '指數' : sym.mkt === 'otc' ? '上櫃' : '上市';
-
-  return `<div class="card ${sym.isIndex ? 'index' : ''}">
-    <div class="card-top">
-      <div><span class="name">${sym.name}</span>${sym.extra ? '<span class="mkt" style="border-color:var(--long);color:var(--long)">候選加入</span>' : ''}<span class="code">${sym.isIndex ? '' : sym.code}</span><span class="mkt">${mktTxt}</span></div>
-      <div><div class="price ${chgCls}">${price ? px(sym, price) : '—'}</div><div class="chg ${chgCls}">${chgTxt}</div><div class="src">${srcTxt}</div></div>
-    </div>
-    <div class="tfs">${TFS.map(tf => tfBox(sym, tf, R[tf.key])).join('')}</div>
-    <div class="plan">
-      <div class="plan-title">${plan.title}</div>
-      ${plan.rows.map(([k, v]) => `<div class="plan-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}
-    </div>
-    ${detailTable(sym, R)}
-    ${errs}
-    <div class="card-actions">${sym.extra ? `<button class="btn" style="margin-right:auto" onclick="removeFromWatch('${sym.code}')">✕ 移出戰情室</button>` : ''}<button class="btn" onclick="sendToClaude('${sym.code}', this)">🤖 送 Claude 分析 → Telegram</button></div>
-  </div>`;
+  if (S && S.positions.length) { try { LIVE = await W.livePrices(S.positions); } catch (e) { LIVE = {}; } }
+  render();
 }
 
 function render() {
-  const rg = document.getElementById('regime');
-  rg.className = 'notice regime ' + REG.color;
-  rg.innerHTML = `<b>${REG.icon} 盤勢${REG.label}</b>：${REG.text}` +
-    (REG.ma60 ? `（加權季線 ${Math.round(REG.ma60).toLocaleString('en-US')}）` : '') +
-    `　允許新倉風險：<b>${REG.mult * 100}%</b>`;
-  document.getElementById('index-grid').innerHTML = INDICES.map(card).join('');
-  document.getElementById('stock-grid').innerHTML = STOCKS.map(card).join('');
-  const open = isMarketOpen();
-  const badge = document.getElementById('market-badge');
-  badge.textContent = open ? '交易中' : '休市中';
-  badge.className = 'badge ' + (open ? 'b-open' : 'b-closed');
-  document.getElementById('update-time').textContent = '更新 ' + fmtTime(Date.now(), false);
-  const anyBars = ALL.some(s => rawBars[s.code] && Object.keys(rawBars[s.code]).length);
-  const st = document.getElementById('data-status');
-  const proxyTxt = getProxy() ? '自己的 Worker 代理' : '公用代理（建議改用自己的 Worker，見 ⚙ 資料設定）';
-  if (!anyBars) {
-    st.className = 'notice warn';
-    st.innerHTML = '⚠️ 抓不到 K 線資料。多半是代理網址連不上，請到右上角「⚙ 資料設定」貼上你的 Cloudflare Worker 網址（做法見 SETUP.md）。';
-  } else {
-    st.className = 'notice';
-    const fugleOn = STOCKS.some(s => rawBars[s.code] && rawBars[s.code].m15 && rawBars[s.code].m15.fugle);
-    const kSrc = fugleOn ? '個股報價和今天的 15 分、1 小時 K：✅ 富果即時；歷史 K 線：Yahoo'
-      : `Yahoo，上市股約延遲 20 分鐘${fugleErr ? '（富果抓不到：' + fugleErr + '）' : ''}`;
-    st.innerHTML = `資料：K 線 ${fmtTime(lastBarsLoad, false)} 更新（${kSrc}）；指數即時價 ${liveOk ? '✅ 證交所' : '❌ 抓不到，改用延遲價'}；連線方式：${proxyTxt}。` +
-      (isMarketOpen() ? (fugleOn ? '盤中個股報價和 15 分 K 每 15 秒更新（富果）、1 小時 K 每 60 秒、指數每 10 秒（證交所）。' : '盤中每 10 秒更新即時價（證交所）、每 30 秒重抓 K 線（上市股 15 分 K 因 Yahoo 延遲，只算到確定收完的 K 棒）。') : '目前休市，按「↻ 更新」可手動重抓。');
+  renderTimeline();
+  if (!S) { $('regime').innerHTML = ''; $('todo').innerHTML = ''; $('hold').innerHTML = ''; return; }
+  const sc = S.scan, P = S.positions;
+  if (sc) {
+    const m = sc.market;
+    $('regime').innerHTML = sc.buyOk
+      ? `<div class="regime go"><div class="big">🟢 大盤多方：波段帳可以買</div><div class="meta">加權 ${W.idx(m.close)}（${W.md(sc.date)}）・日線收盤跌破 <b>${W.idx(m.lower)}</b> 就暫停買進</div></div>`
+      : `<div class="regime stop"><div class="big">⛔ 大盤空方：今天不買</div><div class="meta">加權 ${W.idx(m.close)}（${W.md(sc.date)}）・日線收盤站上 <b>${W.idx(m.upper)}</b> 才恢復買進・已買的照停損線處理</div></div>`;
   }
-}
+  $('todo-sub').textContent = sc ? `根據 ${W.md(sc.date)} 收盤` : '';
 
-function removeFromWatch(code) {
-  removeExtraStock(code);
-  const i = STOCKS.findIndex(s => s.code === code);
-  if (i >= 0) STOCKS.splice(i, 1);
-  const j = ALL.findIndex(s => s.code === code);
-  if (j >= 0) ALL.splice(j, 1);
-  render();
-}
-
-// ══════════════════════════════════════════════
-// 送 Claude 分析（沿用原本的 Make.com 流程）
-// ══════════════════════════════════════════════
-async function sendToClaude(code, btn) {
-  const sym = ALL.find(s => s.code === code);
-  const R = results[code] || {};
-  const st = k => R[k] && R[k].trend ? (R[k].trend === 1 ? '多' : '空') : '—';
-  const plan = buildPlan(sym);
-  const strip = s => s.replace(/<[^>]+>/g, '');
-  const price = (live[code] && live[code].z) || (R.h1 && R.h1.close) || 0;
-  const payload = {
-    ticker: sym.isIndex ? sym.name : code,
-    price,
-    rsi: '—',
-    signal: `Target Trend 15分:${st('m15')} / 1小時:${st('h1')} / 日線:${st('d1')}`,
-    extra: strip(plan.title + '。' + plan.rows.map(([k, v]) => `${k}:${v}`).join('。')),
-    time: new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }),
-  };
-  btn.disabled = true; btn.textContent = '發送中...';
-  try {
-    await fetch(WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    btn.textContent = '✅ 已送出，請看 Telegram';
-  } catch (e) {
-    btn.textContent = '❌ 發送失敗'; btn.disabled = false;
+  // 1. 波段帳：要賣的
+  const sell = [];
+  for (const p of P) {
+    const lv = LIVE[p.code], now = lv ? lv.z : p.last;
+    if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> 收盤跌破停損線 ${W.px(p.stop)} → 開盤前掛零股賣出`);
+    else if (p.expire || p.expireTomorrow) sell.push(`⏰ <b>${W.esc(p.name)}</b> ${p.expire ? '已' : '明天'}滿 60 天 → 13:20 前賣出`);
+    else if (lv && now < p.stop) sell.push(`🔴 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)} 在停損線 ${W.px(p.stop)} 下面 → 13:20 還在下面就賣`);
+    else if (p.stop && now / p.stop < 1.02) sell.push(`🟠 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)}，離停損線 ${W.px(p.stop)} 不到 2%`);
   }
+  // 2. 波段帳：要買的
+  const free = Math.max(0, 8 - P.length);
+  const list = sc ? (sc.cands || []).filter(c => !P.some(p => p.code === c.code)) : [];
+  let cash = W.cashLeft(P);
+  const buys = sc && sc.buyOk ? list.slice(0, free).map(c => {
+    const z = W.swingSize(c.limit, c.stop, cash); if (z) cash -= z.amount;
+    return `🟢 <b>${W.esc(c.name)}</b> ${c.code}：限價 ≤ <b>${W.px(c.limit)}</b>${z && z.shares ? `・${W.sharesTxt(z.shares)}` : ''}・停損 ${W.px(c.stop)}`;
+  }) : [];
+  const buyNote = !sc ? '還沒有收盤掃描資料' : !sc.buyOk ? '大盤空方，今天不買' : !free ? '8 格都滿了，不買' : !list.length ? '今天沒有符合條件的股票' : '';
+  // 3. 處理帳
+  const H = sc ? sc.hold || [] : [];
+  const hLong = H.filter(h => h.trend === 1), hShort = H.filter(h => h.trend === -1);
+
+  $('todo').innerHTML = `
+  <div class="card ${sell.some(x => /^(🔴|⏰)/.test(x)) ? 'alert' : sell.length ? 'warnc' : ''}"><h3>📈 波段帳・持倉 ${P.length}/8</h3><ul>
+    ${sell.length ? sell.map(x => `<li>${x}</li>`).join('') : `<li>${P.length ? `持倉 ${P.length} 檔都在停損線上方，照抱` : '目前沒有持倉'}</li>`}
+  </ul><div class="actions"><a class="btn" href="swing.html#pos">看持倉 →</a></div></div>
+  <div class="card ${buys.length ? 'go' : ''}"><h3>🛒 波段帳・明天買進</h3><ul>
+    ${buys.length ? buys.map(x => `<li>${x}</li>`).join('') : `<li>${buyNote}</li>`}
+  </ul><div class="actions"><a class="btn" href="swing.html">看名單 →</a></div></div>
+  <div class="card"><h3>📦 處理帳（舊持股）</h3><ul>
+    <li>日線多 ${hLong.length} 檔：${hLong.map(h => W.esc(h.name)).join('、') || '無'}</li>
+    <li>日線空 ${hShort.length} 檔：反彈到減碼價分批賣 1/3，不要殺低</li>
+    <li class="muted">盤中碰到減碼價、出場價時 Telegram 會提醒</li>
+  </ul><div class="actions"><a class="btn" href="holdings.html">看處理帳 →</a></div></div>
+  <div class="card"><h3>⚡ 當沖・隔日沖</h3><ul>
+    <li>盤前看候選名單，9:15～10:00 才看進場訊號</li>
+    <li>標示有「大人」進場的股票優先觀察</li>
+    <li>13:00 按全市場隔日沖掃描</li>
+  </ul><div class="actions"><a class="btn" href="daytrade.html">打開 →</a></div></div>`;
+
+  $('hold').innerHTML = H.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>日線</th><th>翻空出場價</th><th>翻多門檻</th><th>上次翻轉</th></tr>
+    ${H.map(h => h.err ? `<tr><td>${W.esc(h.name)}</td><td colspan="5" class="muted">${W.esc(h.err)}</td></tr>`
+      : `<tr><td>${W.esc(h.name)} <span class="muted">${h.code}</span></td><td>${W.px(h.close)}</td>
+      <td>${h.trend === 1 ? '<span class="tag long">多</span>' : '<span class="tag short">空</span>'}</td>
+      <td>${h.trend === 1 ? `<b>${W.px(h.lower)}</b>（${W.pct((h.lower / h.close - 1) * 100)}）` : '-'}</td>
+      <td>${h.trend === -1 ? `<b>${W.px(h.upper)}</b>（${W.pct((h.upper / h.close - 1) * 100)}）` : '-'}</td><td>${W.md(h.flip)}</td></tr>`).join('')}
+  </table></div>` : '';
 }
 
-// ══════════════════════════════════════════════
-// 警報記錄（Google Sheets）
-// ══════════════════════════════════════════════
-async function loadAlerts() {
-  const box = document.getElementById('table-container');
-  try {
-    const text = await (await fetch(SHEET_URL)).text();
-    const json = JSON.parse(text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*?)\);/)[1]);
-    const rows = (json.table.rows || []).map(r => ({
-      time: r.c[0] && (r.c[0].f || r.c[0].v) || '', ticker: r.c[1] && r.c[1].v || '',
-      price: r.c[2] && r.c[2].v || '', signal: r.c[4] && r.c[4].v || '', analysis: r.c[5] && r.c[5].v || '',
-    })).filter(r => (r.ticker || r.signal) && /Target Trend/i.test(r.signal))   // 只留 Target Trend 新制的記錄，舊指標（v5.2H 等）的不顯示
-      .reverse().slice(0, 5);                                                   // 只顯示最新 5 筆
-    if (!rows.length) { box.innerHTML = '<div class="loading">尚無 Target Trend 警報記錄（按卡片上的「送 Claude 分析」後會出現在這裡）</div>'; return; }
-    const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-    box.innerHTML = `<div class="table-wrap"><table class="log"><tr><th>時間</th><th>股票</th><th>價格</th><th>訊號</th><th>Claude 分析</th></tr>` +
-      rows.map(d => `<tr><td class="td-mono">${esc(d.time)}</td><td class="td-mono">${esc(d.ticker)}</td><td class="td-mono">${esc(d.price)}</td><td>${esc(d.signal)}</td><td>${esc(String(d.analysis).slice(0, 200))}${String(d.analysis).length > 200 ? '...' : ''}</td></tr>`).join('') +
-      `</table></div>`;
-  } catch (e) {
-    box.innerHTML = '<div class="loading" style="color:var(--red)">載入失敗：確認 Google Sheets 已設為公開</div>';
-  }
+function renderTimeline() {
+  const d = new Date(Date.now() + 8 * 3600e3), m = d.getUTCHours() * 60 + d.getUTCMinutes(), wk = d.getUTCDay() >= 1 && d.getUTCDay() <= 5;
+  $('timeline').innerHTML = STEPS.map(([a, b, t, txt]) => `<div class="t ${wk && m >= a && m < b ? 'now' : ''}"><b>${t}</b><br>${txt}</div>`).join('');
 }
 
-// ══════════════════════════════════════════════
-// 設定
-// ══════════════════════════════════════════════
-function toggleSettings() {
-  document.getElementById('settings').classList.toggle('show');
-  document.getElementById('proxy-input').value = getProxy();
-  const c = RISK.getCfg();
-  document.getElementById('risk-capital').value = c.capital || '';
-  document.getElementById('risk-swing').value = c.swing;
-  document.getElementById('risk-overnight').value = c.overnight;
-  document.getElementById('risk-day').value = c.day;
-  document.getElementById('risk-maxpos').value = c.maxPos;
-}
-function saveRisk() {
-  const num = id => parseFloat(String(document.getElementById(id).value).replace(/[,，\s]/g, ''));
-  const c = { capital: num('risk-capital') || 0, swing: num('risk-swing'), overnight: num('risk-overnight'), day: num('risk-day'), maxPos: num('risk-maxpos') };
-  const st = document.getElementById('risk-status');
-  if ([c.swing, c.overnight, c.day].some(v => !(v > 0 && v <= 5)) || !(c.maxPos > 0 && c.maxPos <= 100)) { st.textContent = '❌ 每筆風險要在 0～5% 之間、金額上限 0～100%'; return; }
-  RISK.setCfg(c);
-  st.textContent = c.capital ? '✅ 已儲存（只存在這台裝置）' : '✅ 已儲存（沒填總資金，不會算張數）';
-  render();
-}
-async function saveProxy() {
-  const v = document.getElementById('proxy-input').value.trim();
-  const status = document.getElementById('proxy-status');
-  if (!/^https:\/\//.test(v)) { status.textContent = '❌ 網址要以 https:// 開頭'; return; }
-  localStorage.setItem('ttProxy', v);
-  status.textContent = '測試中...';
-  try {
-    await fetchViaProxy('https://query1.finance.yahoo.com/v8/finance/chart/2330.TW?interval=1d&range=5d');
-    status.textContent = '✅ 連線成功，重新載入資料中';
-    loadAll(true);
-  } catch (e) {
-    status.textContent = '❌ 連不上（' + e.message + '），請確認 Worker 網址和程式碼';
-  }
-}
-function clearProxy() {
-  localStorage.removeItem('ttProxy');
-  document.getElementById('proxy-input').value = '';
-  document.getElementById('proxy-status').textContent = '已清除';
-  loadAll(true);
-}
-
-// ══════════════════════════════════════════════
-// 主程式
-// ══════════════════════════════════════════════
-let loading = false;
-async function loadAll(force) {
-  if (loading) return;
-  loading = true;
-  const btn = document.getElementById('refresh-btn');
-  btn.disabled = true; btn.textContent = '載入中...';
-  try {
-    const now = Date.now(), open = isMarketOpen();
-    const fugleOn = getProxy() && !fugleOff;
-    // 有富果時，Yahoo 只用來補歷史，每 5 分鐘抓一次；沒有富果時每 30 秒抓一次
-    const needBars = force || !lastBarsLoad || (open && now - lastBarsLoad > (fugleOn ? 300000 : 30000));
-    const jobs = [loadLive()];
-    if (needBars) { fugleErr = ''; jobs.push(...ALL.map(loadBarsFor)); }
-    await Promise.all(jobs);
-    if (needBars) lastBarsLoad = now;
-    if (getProxy() && !fugleOff) {
-      const fj = [];
-      if (force || now - fugleAt.m15 >= 14000) { fugleAt.m15 = now; fj.push(loadFugle(TFS[0])); }
-      if (force || now - fugleAt.h1 >= 59000) { fugleAt.h1 = now; fj.push(loadFugle(TFS[1])); }
-      await Promise.all(fj);
-    }
-    // 個股即時價改用富果（抓不到時保留證交所的）
-    STOCKS.forEach(sym => { const q = fugleQuote(sym, now); if (q) live[sym.code] = q; });
-    compute();
-    render();
-  } finally {
-    loading = false; btn.disabled = false; btn.textContent = '↻ 更新';
-  }
-}
-
-// 網址帶 ?proxy=... 時，自動存起來（方便手機設定）
-(function () {
-  const p = new URLSearchParams(location.search).get('proxy');
-  if (p && /^https:\/\//.test(p)) { localStorage.setItem('ttProxy', p); history.replaceState(null, '', location.pathname); }
-})();
-
-loadAll(true);
-loadAlerts();
-setInterval(() => { if (isMarketOpen()) loadAll(false); }, 5000);   // 每 5 秒檢查：證交所 10 秒內的快取、富果 15 分 K 每 15 秒、1 小時 K 每 60 秒
+load();
+setInterval(() => { if (W.marketOpen()) load(); else renderTimeline(); }, 60000);
 </script>
 </body>
 </html>

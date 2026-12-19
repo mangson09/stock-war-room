@@ -3,12 +3,12 @@
 // 總資金和每筆風險只存在「這台裝置的瀏覽器」（localStorage），不會上傳、也不會出現在公開網頁的程式碼裡。
 // 推播（Telegram）的張數由 Cloudflare Worker 的 CAPITAL 機密變數另外計算，兩邊互不影響。
 //
-// 三本帳的預設每筆風險（佔總資金）：波段 1%、隔日沖 0.25%（剛上線，先小量）、當沖 0.3%。
+// 三本帳的預設每筆風險（佔總資金）：波段 0.5%（高報酬版先小量，累積 30 筆再考慮 1%；波段帳頁另存在 swingRisk）、隔日沖 0.25%（剛上線，先小量）、當沖 0.3%。
 // 張數公式：股數 = 總資金 × 每筆風險 × 盤勢倍數 ÷（進場價 − 停損價），
 //          而且單筆金額不超過總資金的 maxPos%（預設 25%）。
 (function (root) {
   const KEY = 'ttRisk';
-  const DEF = { capital: 0, swing: 1, overnight: 0.25, day: 0.3, maxPos: 25 };   // 隔日沖先小量：0.25%
+  const DEF = { capital: 0, swing: 0.5, overnight: 0.25, day: 0.3, maxPos: 25 };   // 隔日沖先小量：0.25%
   const BOOK = { swing: '波段', overnight: '隔日沖', day: '當沖' };
 
   function getCfg() {

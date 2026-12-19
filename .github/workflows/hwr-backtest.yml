@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['backtest-hwr/run.js', '.github/workflows/hwr-backtest.yml']
+    paths: ['backtest-hwr/run.js', 'backtest-hwr/run2.js', '.github/workflows/hwr-backtest.yml']
 permissions:
   contents: write
 concurrency: hwr-bt-${{ github.ref }}
@@ -18,7 +18,9 @@ jobs:
         with:
           node-version: 20
       - name: 跑回測
-        run: node backtest-hwr/run.js
+        run: |
+          node backtest-hwr/run2.js
+          if git log -1 --pretty=%B | grep -q '\[r1\]'; then node backtest-hwr/run.js; fi
       - name: 把結果存回分支
         if: always()
         run: |

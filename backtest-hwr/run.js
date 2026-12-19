@@ -347,4 +347,5 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(res, null, 1));
   console.log(md.join('\n'));
 }
+module.exports = { yahooDaily, prep, ymd, yearOf, sleep, f1, sg, BASKET, ttTrend };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

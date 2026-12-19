@@ -78,6 +78,7 @@ export default {
     const now = event.scheduledTime || Date.now();
     ctx.waitUntil(runCheck(env, now).catch(e => console.log('排程錯誤', e && e.stack || e)));
     ctx.waitUntil(swingIntraday(env, now).catch(e => console.log('波段盤中檢查錯誤', e && e.stack || e)));
+    ctx.waitUntil(swingMorning(env, now).catch(e => console.log('波段開盤前提醒錯誤', e && e.stack || e)));
   },
 };
 
@@ -444,12 +445,12 @@ async function runCheck(env, now, opts = {}) {
         };
         const head = `${sym.name} ${sym.code} 現價 ${px(lv.z)}`;
         if (st.hTrend === -1 && st.hUpper && lv.z >= st.hUpper)
-          fire('hUp', `🟠【碰到減碼價】${head}\n已碰到 1 小時翻多價 ${px(st.hUpper)}（日線${st.dTrend === 1 ? '偏多' : '偏空'}）。\n持股可考慮先減碼一半；要等這根 1 小時 K 收在 ${px(st.hUpper)} 之上才算正式翻多。\n${DISCLAIMER}`);
+          fire('hUp', `🟠【碰到減碼價】${head}\n已碰到 1 小時翻多價 ${px(st.hUpper)}（日線${st.dTrend === 1 ? '偏多' : '偏空'}）。\n處理帳動作：反彈到這裡，賣 1/3（不要一次全賣）。要等這根 1 小時 K 收在 ${px(st.hUpper)} 之上才算正式翻多。\n${DISCLAIMER}`);
         const z = zones[sym.code];
         if (z && lv.z >= z[0])
           fire('zone', `🟠【進入週線減碼區】${head}\n週線壓力區 ${z[0]}～${z[1]}，反彈到這裡容易遇到賣壓，持股可考慮分批減碼。\n${DISCLAIMER}`);
         if (st.dTrend === 1 && st.dLower && lv.z <= st.dLower)
-          fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，持股全部出場。\n（以收盤為準，14:00 後會再確認一次）\n${DISCLAIMER}`);
+          fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。規則看收盤：盤中碰到先不賣，不要殺低。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，下一次反彈時賣 1/3。\n（14:00 後會再確認一次）\n${DISCLAIMER}`);
         if (st.dTrend === -1 && st.dUpper && lv.z >= st.dUpper)
           fire('dUp', `🟢【盤中站上日線翻多門檻】${head}\n日線翻多門檻 ${px(st.dUpper)}，收盤站穩才算正式轉多。\n${DISCLAIMER}`);
         if (st.hTrend === 1 && st.hLower && lv.z <= st.hLower)
@@ -495,8 +496,8 @@ function hourMsg(sym, r, st, env, rg, now) {
   if (s.dir === 1 && st.dTrend === 1)
     return `🟢【處理帳・1 小時翻多】${n} ${px(s.entry)}\n日線、1 小時都偏多。處理帳不加碼：照出場規則，反彈到減碼價或週線壓力區時分批（1/3）減碼。\n日線出場價 ${px(st.dLower)}（收盤跌破才算）｜T1 ${px(s.targets[0])}\n${when}\n${DISCLAIMER}`;
   if (s.dir === 1)
-    return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n持股可在 ${px(s.entry)} 附近先減碼一半；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
-  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}。動作：波段單先賣一半，短線單全部出場。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（收盤跌破才全出）。` : '日線也偏空，反彈先減碼。'}\n${when}\n${DISCLAIMER}`;
+    return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n處理帳動作：在 ${px(s.entry)} 附近賣 1/3；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
+  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}。處理帳動作：這波反彈結束，還沒減碼的部分等下一次反彈（碰到 1 小時翻多價）再賣 1/3，不要殺低。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（看收盤）。` : '日線也偏空。'}\n${when}\n${DISCLAIMER}`;
 }
 function dailyMsg(sym, r) {
   const s = r.sig, ix = !!sym.index, n = ix ? sym.name : `${sym.name} ${sym.code}`;
@@ -509,7 +510,7 @@ function dailyMsg(sym, r) {
   }
   return s.dir === 1
     ? `🟢【日線翻多】${n} ${px(s.entry)}\n日線轉多，等 1 小時也翻多再進場（會另外通知）。\n日線停損 ${px(s.stop)}｜目標 ${s.targets.map(x => px(x)).join(' / ')}\n${when}\n${DISCLAIMER}`
-    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n動作：持有的話，下個交易日開盤前掛限價賣出全部（參考今天收盤 ${px(s.entry)}），不攤平。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
+    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n處理帳動作：不攤平。下個交易日開盤前掛限價賣 1/3（參考今天收盤 ${px(s.entry)} 往上約 +3%，掛在反彈的位置），其餘等反彈再分批，每天最多賣 1/3。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
 }
 
 // 推播測試：送一則測試訊息，並把目前每檔的狀態顯示在瀏覽器（1 分鐘最多一次）
@@ -659,7 +660,7 @@ function swingReport(env, s) {
   // 要賣的先講
   const sell = P.filter(p => p.broke || p.expire), soon = P.filter(p => !p.broke && !p.expire && p.expireTomorrow);
   if (sell.length) {
-    L.push('', '🔴 明天要賣（09:00 前掛零股限價，參考今天收盤）：');
+    L.push('', '🔴 明天要賣・全部賣（09:00 前掛零股限價，參考今天收盤）：');
     for (const p of sell) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}｜${sharesTxt(p.shares)}`);
   }
   if (soon.length) { L.push('', '⏰ 明天滿 60 天（明天 13:20 前賣出）：'); for (const p of soon) L.push(`・${p.name} ${p.code}`); }
@@ -692,6 +693,34 @@ function swingReport(env, s) {
 }
 
 // 盤中（每分鐘）：持倉接近停損線、13:20 預估收盤會跌破、滿 60 天
+// 早上 08:35：提醒掛單（照昨天收盤名單：要賣的、要買的）
+async function swingMorning(env, now) {
+  const p = twParts(now);
+  if (!env.KV || p.dow < 1 || p.dow > 5 || p.min < 515 || p.min > 535) return;
+  const s = (await env.KV.get('swing', 'json')) || {};
+  if (!s.scan || s.morning === todayYmd(now)) return;
+  s.morning = todayYmd(now);
+  await env.KV.put('swing', JSON.stringify(s));
+  const P = s.positions || [], sc = s.scan;
+  const sell = P.filter(x => x.broke || x.expire);
+  const free = Math.max(0, SW.slots - P.length);
+  const list = sc.buyOk ? (sc.cands || []).filter(c => !P.some(x => x.code === c.code)).slice(0, free) : [];
+  if (!sell.length && !list.length) return;
+  const L = ['⏰【波段帳・開盤前掛單】09:00 第一次撮合（零股限價）'];
+  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${sharesTxt(x.shares)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); }
+  if (list.length) {
+    L.push('', '🟢 買進（照昨天收盤名單）：');
+    let cash = swingCash(env, P);
+    for (const c of list) {
+      const z = swingSize(env, c.limit, c.stop, cash); if (z) cash -= z.amount;
+      L.push(`・${c.name} ${c.code} 限價 ≤ ${px(c.limit)}${z && z.shares ? `｜${sharesTxt(z.shares)}` : ''}｜停損 收盤 < ${px(c.stop)}`);
+    }
+    L.push('成交後到波段帳頁按「✓ 已買」，系統才會開始追蹤停損線。');
+  }
+  L.push(DISCLAIMER);
+  await sendTelegram(env, L.join('\n'));
+}
+
 async function swingIntraday(env, now) {
   if (!env.KV || !isMarketOpen(now)) return;
   const s = (await env.KV.get('swing', 'json')) || {};
@@ -715,7 +744,7 @@ async function swingIntraday(env, now) {
     if (day >= SW.maxDays && min >= 795) fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：13:25 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`);
     if (z == null) continue;
     if (min >= 800 && z < p.stop)
-      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n動作：現在就掛零股限價賣出（可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`);
+      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`);
     else if (min < 800 && z < p.stop * 1.02)
       fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${z < p.stop ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`);
   }

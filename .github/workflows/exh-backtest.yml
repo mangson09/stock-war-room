@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['backtest-exh/run.js', '.github/workflows/exh-backtest.yml']
+    paths: ['backtest-exh/*.js', '.github/workflows/exh-backtest.yml']
 permissions:
   contents: write
 concurrency: exh-bt-${{ github.ref }}
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,7 +20,9 @@ jobs:
       - name: 跑回測
         env:
           FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
-        run: node backtest-exh/run.js
+        run: |
+          if git log -1 --pretty=%B | grep -q '\[r2\]'; then node --max-old-space-size=12000 backtest-exh/run2.js; exit 0; fi
+          node backtest-exh/run.js
       - name: 把結果存回分支
         if: always()
         run: |

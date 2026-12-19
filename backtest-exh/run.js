@@ -248,6 +248,26 @@ async function main() {
       for (const k of ['多|全部訊號|持有 10 根', '多|全部訊號|反向耗盡符號出場', '多|全部訊號|停損(前10根低點)＋停利2倍', '空|全部訊號|持有 10 根', '多＋空|全部訊號|反向耗盡符號出場']) md.push(row(k.replace(/\|/g, '・'), stats(R[k].trades.filter(x => x.t >= t3))));
       md.push(row('TT 只做多', stats(ttL.filter(x => x.t >= t3))), '');
     }
+    if (S.key === 'H') {
+      // 穩定度：每半年分開看
+      const half = t => { const d = new Date(t + TW); return d.getUTCFullYear() + (d.getUTCMonth() < 6 ? ' 上半' : ' 下半'); };
+      const keys = ['多|全部訊號|停損(前10根低點)＋停利2倍', '多|全部訊號|持有 5 根', '多|全部訊號|反向耗盡符號出場'];
+      const hs = [...new Set(bars.slice(S.start).map(b => half(b.t)))];
+      md.push('### 1 小時做多，每半年分開看（每筆平均淨報酬％／筆數）', '', '| 半年 | 停損＋停利2倍 | 持有 5 根 | 反向符號出場 | TT 只做多 | 股價漲跌 |', '|---|---|---|---|---|---|');
+      for (const h of hs) {
+        const c = [...keys.map(k => R[k].trades), ttL].map(tr => { const t = tr.filter(x => half(x.t) === h); return t.length ? `${sg(t.reduce((s, x) => s + x.r, 0) / t.length * 100)} / ${t.length}` : '-'; });
+        const hb = bars.filter(b => half(b.t) === h);
+        md.push(`| ${h} | ${c.join(' | ')} | ${sg((hb[hb.length - 1].c / hb[0].o - 1) * 100)}% |`);
+      }
+      md.push('');
+      // 參數敏感度：門檻、停損回看根數、停利倍數換一換，結果還在不在
+      md.push('### 1 小時做多「停損＋停利」參數敏感度', '', HEAD);
+      for (const th of [15, 20, 25]) for (const look of [5, 10, 20]) for (const rr of [1.5, 2, 3]) {
+        const sg2 = exhaustion(bars, 21, 112, th).map(x => (x === 1 ? 1 : 0));
+        md.push(row(`門檻${th}・停損看${look}根・停利${rr}倍`, stats(runExh(bars, sg2, null, { type: 'stop', look, rr, max: 20 }, S.start))));
+      }
+      md.push('');
+    }
     // 最近 12 次訊號
     const recent = [];
     for (let i = bars.length - 1; i >= S.start && recent.length < 12; i--) if (sig[i]) recent.push(`${S.key === 'D' ? ymd(bars[i].t) : ymdh(bars[i].t)} ${sig[i] > 0 ? '▲空方耗盡' : '▼多方耗盡'} 收 ${bars[i].c}（日線TT ${S.dirAt(i) > 0 ? '多' : S.dirAt(i) < 0 ? '空' : '-'}）`);

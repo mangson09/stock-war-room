@@ -31,8 +31,15 @@ const ENTRIES = {
 /**
  * cfg: {entry, timing:'open'|'close', mkt:bool, t1:ATR倍數(0=不分批), trail:ATR倍數(0=不用), ttExit:bool, init:2.5, maxDays}
  */
+function entryFn(cfg) {
+  if (ENTRIES[cfg.entry]) return ENTRIES[cfg.entry];
+  const m = /^(TT多|200日線上|不過濾)中RSI2<(\d+)$/.exec(cfg.entry);
+  if (!m) throw new Error('unknown entry ' + cfg.entry);
+  const th = +m[2], f = m[1];
+  return (X, i) => (f === 'TT多' ? X.trend[i] === 1 : f === '200日線上' ? X.sma200[i] != null && X.bars[i].c > X.sma200[i] : true) && X.rsi2[i] < th;
+}
 function sim(X, cfg, start, net) {
-  const B = X.bars, tr = [], E = ENTRIES[cfg.entry];
+  const B = X.bars, tr = [], E = entryFn(cfg);
   let i = start;
   while (i < B.length - 1) {
     if (!(E(X, i) && (!cfg.mkt || X.mkt(i) === 1))) { i++; continue; }
@@ -50,7 +57,8 @@ function sim(X, cfg, start, net) {
       let stop = half ? P * 1.006 : init;
       if (cfg.trail) stop = Math.max(stop, hiC - cfg.trail * A);
       const days = k - e + (cfg.timing === 'open' ? 1 : 0);
-      if (b.c < stop) why = '停損/移動停利';
+      if (b.c < stop) why = half ? '移動停利' : '停損';
+      else if (!half && cfg.t1Days && days >= cfg.t1Days) why = '第一批逾時全賣';
       else if (cfg.ttExit && X.trend[k] !== 1) why = 'TT翻空';
       else if (days >= cfg.maxDays) why = '到期';
       if (why) { xi = k; done = true; break; }
@@ -58,7 +66,7 @@ function sim(X, cfg, start, net) {
     if (!done) break;
     const r2 = net(P, B[xi].c);
     const r = cfg.t1 ? (half ? 0.5 * r1 + 0.5 * r2 : r2) : r2;
-    tr.push({ t: B[e].t, tx: B[xi].t, P, x: B[xi].c, r, half, d1, days: xi - e + (cfg.timing === 'open' ? 1 : 0), why, risk: cfg.init * A / P, code: X.code });
+    tr.push({ t: B[e].t, tx: B[xi].t, P, x: B[xi].c, r, half, d1, days: xi - e + (cfg.timing === 'open' ? 1 : 0), why, risk: Math.min(cfg.init, 2.5) * A / P, code: X.code });
     i = xi + 1;
   }
   return tr;
@@ -79,8 +87,9 @@ function stats(tr) {
 // 帳戶：每筆冒 1% 風險、單筆最多 20% 資金，依時間順序；同時持有多檔時資金不足就跳過
 function account(tr, riskPct = 0.01, cap = 0.2) {
   const ev = [];
-  tr.forEach((t, j) => { ev.push({ t: t.t, k: 0, j }); ev.push({ t: t.tx, k: 1, j }); });
-  ev.sort((a, b) => a.t - b.t || b.k - a.k);
+  // 同一天：先處理之前買的出場、再進場、最後處理當天買當天賣的出場
+  tr.forEach((t, j) => { ev.push({ t: t.t, k: 0, o: 1, j }); ev.push({ t: t.tx, k: 1, o: t.tx === t.t ? 2 : 0, j }); });
+  ev.sort((a, b) => a.t - b.t || a.o - b.o);
   let eq = 1, used = 0, pk = 1, dd = 0, taken = 0, skipped = 0;
   const open = new Map();
   const months = new Map();
@@ -186,10 +195,10 @@ async function main() {
   for (const t of K.slice(-15)) md.push(`| ${ymd(t.t)} | ${t.P.toFixed(1)} | ${ymd(t.tx)} | ${sg(t.r * 100)}% | ${t.half ? '第 ' + t.d1 + ' 天賣' : '沒到'} | ${t.days} | ${t.why} |`);
   const KX = XS.find(X => X.code === '2449'), L = KX.bars.length - 1;
   md.push('', `京元 ${ymd(KX.bars[L].t)}：收 ${KX.bars[L].rawC}、日線TT ${KX.trend[L] > 0 ? '多' : '空'}、RSI2 ${f1(KX.rsi2[L])}、ATR14 ${f1(KX.atr14[L])}`, '');
-  const now = XS.map(X => { const j = X.bars.length - 1; return `${X.name} TT${X.trend[j] > 0 ? '多' : '空'} RSI2 ${f1(X.rsi2[j])}${ENTRIES[PRIMARY.entry](X, j) ? ' ← 有訊號' : ''}`; });
+  const now = XS.map(X => { const j = X.bars.length - 1; return `${X.name} TT${X.trend[j] > 0 ? '多' : '空'} RSI2 ${f1(X.rsi2[j])}${entryFn(PRIMARY)(X, j) ? ' ← 有訊號' : ''}`; });
   md.push('今天各檔狀態：' + now.join('；'), '');
   fs.writeFileSync(path.join(OUT, 'summary2.md'), md.join('\n'));
   console.log(md.join('\n'));
 }
-module.exports = { sim, stats, ENTRIES };
+module.exports = { sim, stats, ENTRIES, account, mkNet, row, HEAD, name, pfs };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

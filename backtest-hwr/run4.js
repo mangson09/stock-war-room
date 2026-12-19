@@ -456,5 +456,5 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'summary4.md'), md.join('\n'));
   console.log(md.join('\n'));
 }
-module.exports = { trades, portfolio, prep, tradeRet };
+module.exports = { trades, portfolio, prep, tradeRet, universe, yahooDaily, ttTrend, rsi };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

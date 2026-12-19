@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['backtest-hwr/run.js', 'backtest-hwr/run2.js', 'backtest-hwr/run3.js', 'backtest-hwr/run4.js', '.github/workflows/hwr-backtest.yml']
+    paths: ['backtest-hwr/run.js', 'backtest-hwr/run2.js', 'backtest-hwr/run3.js', 'backtest-hwr/run4.js', 'backtest-hwr/run7.js', '.github/workflows/hwr-backtest.yml']
 permissions:
   contents: write
 concurrency: hwr-bt-${{ github.ref }}
@@ -19,6 +19,7 @@ jobs:
           node-version: 20
       - name: 跑回測
         run: |
+          if git log -1 --pretty=%B | grep -q '\[r7\]'; then node --max-old-space-size=12000 backtest-hwr/run7.js; exit 0; fi
           if git log -1 --pretty=%B | grep -q '\[r6\]'; then MODE=margin node --max-old-space-size=12000 backtest-hwr/run4.js; exit 0; fi
           if git log -1 --pretty=%B | grep -q '\[r5\]'; then MODE=pos node --max-old-space-size=12000 backtest-hwr/run4.js; exit 0; fi
           if git log -1 --pretty=%B | grep -q '\[r4\]'; then node --max-old-space-size=12000 backtest-hwr/run4.js; exit 0; fi

@@ -1,0 +1,124 @@
+/*
+ * 戰情室共用：上方選單、Worker 密碼、波段帳資料讀寫、股數計算
+ * 首頁（index.html）、波段帳（swing.html）、處理帳（holdings.html）都會用到
+ *
+ * 隱私：密碼（warKey）、總資金只存在「這台裝置的瀏覽器」；持倉存在你自己的 Cloudflare Worker，
+ *       要有密碼才讀得到。公開的網頁程式碼裡沒有任何持倉、成本或資金。
+ */
+(function (root) {
+  'use strict';
+  const PAGES = [
+    ['index.html', '🏠 今日戰情'],
+    ['swing.html', '📈 波段帳'],
+    ['holdings.html', '📦 處理帳'],
+    ['daytrade.html', '⚡ 當沖・隔日沖'],
+  ];
+  const DEFAULT_WORKER = 'https://stock-proxy.mangshin.workers.dev';
+
+  function renderNav() {
+    const el = document.getElementById('war-nav');
+    if (!el) return;
+    const here = (location.pathname.split('/').pop() || 'index.html');
+    el.innerHTML = PAGES.map(([href, label]) =>
+      `<a class="btn${href === here ? ' on' : ''}" href="${href}" style="text-decoration:none">${label}</a>`).join(' ');
+  }
+
+  function worker() { return ((typeof localStorage !== 'undefined' && localStorage.getItem('ttProxy')) || DEFAULT_WORKER).trim().replace(/\/+$/, ''); }
+  function getKey() { return localStorage.getItem('warKey') || ''; }
+  function setKey(k) { if (k) localStorage.setItem('warKey', k.trim()); else localStorage.removeItem('warKey'); }
+
+  async function api(path, body) {
+    const k = getKey();
+    if (!k) { const e = new Error('還沒輸入戰情室密碼'); e.code = 'nokey'; throw e; }
+    const r = await fetch(worker() + '/swing/' + path, {
+      method: body ? 'POST' : 'GET', cache: 'no-store',
+      headers: { 'X-Key': k, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* 舊版 Worker 會回文字 */ }
+    if (!r.ok || !j) {
+      const e = new Error((j && j.error) || (r.status === 404 ? 'Worker 還是舊版，請照說明更新 Worker 程式' : 'HTTP ' + r.status));
+      e.code = r.status === 401 ? 'badkey' : r.status === 501 ? 'nosetup' : 'err';
+      throw e;
+    }
+    return j;
+  }
+
+  // 台股升降單位
+  function tick(p) { return p < 10 ? 0.01 : p < 50 ? 0.05 : p < 100 ? 0.1 : p < 500 ? 0.5 : p < 1000 ? 1 : 5; }
+  function px(p) {
+    if (p == null || !isFinite(p)) return '-';
+    const t = tick(p);
+    return String(Math.round(Math.round(p / t) * t * 100) / 100);
+  }
+  function idx(p) { return p == null ? '-' : Number(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function pct(v, d = 1) { return v == null || !isFinite(v) ? '-' : (v >= 0 ? '+' : '') + v.toFixed(d) + '%'; }
+  function money(v) { return (v < 0 ? '−' : '') + 'NT$' + Math.abs(Math.round(v)).toLocaleString('en-US'); }
+  function sharesTxt(n) {
+    const lots = Math.floor(n / 1000), odd = n % 1000;
+    return [lots && `${lots} 張`, odd && `${odd} 股`].filter(Boolean).join('＋') || '0 股';
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function md(dateStr) { return dateStr ? dateStr.slice(5).replace('-', '/') : '-'; }
+  function todayYmd() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
+
+  // 波段帳設定：總資金、每筆風險（存在 risk.js 的 ttRisk，跟其他頁共用總資金）
+  function swingCfg() {
+    const c = root.RISK ? root.RISK.getCfg() : { capital: 0 };
+    let risk = parseFloat(localStorage.getItem('swingRisk'));
+    if (!(risk > 0)) risk = 0.5;
+    return { capital: c.capital || 0, risk, cap: 15, slots: 8 };
+  }
+  function setSwingCfg(capital, risk) {
+    if (root.RISK) root.RISK.setCfg({ capital: capital || 0 });
+    if (risk > 0) localStorage.setItem('swingRisk', String(risk));
+  }
+  // 股數 = 總資金 × 每筆風險 ÷（買進價 − 停損價），單檔 ≤ 總資金 15%，也不超過剩下的現金
+  function swingSize(entry, stop, cash) {
+    const c = swingCfg(), per = entry - stop;
+    if (!c.capital || !(per > 0)) return null;
+    const want = Math.max(0, Math.min(Math.floor(c.capital * c.risk / 100 / per), Math.floor(c.capital * c.cap / 100 / entry)));
+    let sh = want;
+    if (cash != null && sh * entry > cash) sh = Math.floor(Math.max(0, cash) / entry);
+    if (sh < want * 0.25) sh = 0;
+    return { shares: sh, amount: sh * entry, riskAmt: sh * per, short: sh < want };
+  }
+  function cashLeft(positions) {
+    const c = swingCfg();
+    if (!c.capital) return null;
+    return c.capital - (positions || []).reduce((a, p) => a + p.price * p.shares, 0);
+  }
+
+  // 即時價（證交所基本市況報導，透過 Worker 代抓）
+  async function livePrices(list) {
+    if (!list.length) return {};
+    const ex = list.map(p => `${p.mkt === 'otc' ? 'otc' : 'tse'}_${p.code}.tw`).join('|');
+    const u = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`;
+    const r = await fetch(worker() + '/?url=' + encodeURIComponent(u), { cache: 'no-store' });
+    const j = await r.json();
+    const out = {};
+    for (const m of j.msgArray || []) {
+      let z = parseFloat(m.z);
+      if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
+      if (z > 0) out[m.c] = { z, y: parseFloat(m.y), t: parseInt(m.tlong, 10) };
+    }
+    return out;
+  }
+  function marketOpen() {
+    const d = new Date(Date.now() + 8 * 3600e3), m = d.getUTCHours() * 60 + d.getUTCMinutes(), w = d.getUTCDay();
+    return w >= 1 && w <= 5 && m >= 540 && m <= 815;
+  }
+  function stats(closed) {
+    const n = closed.length;
+    if (!n) return null;
+    const w = closed.filter(t => t.retPct > 0), l = closed.filter(t => t.retPct <= 0);
+    const avg = a => a.length ? a.reduce((s, t) => s + t.retPct, 0) / a.length : 0;
+    const rs = closed.filter(t => t.R != null);
+    return { n, win: w.length / n * 100, avgWin: avg(w), avgLoss: avg(l), avg: avg(closed), avgR: rs.length ? rs.reduce((s, t) => s + t.R, 0) / rs.length : null,
+      pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
+  }
+
+  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, marketOpen, stats };
+  if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -24,7 +24,7 @@ const TEXT = { 'Content-Type': 'text/plain; charset=utf-8' };
 export default {
   // ── 1. 網頁來的請求 ──
   async fetch(request, env, ctx) {
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' };
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Key' };
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
 
     const url = new URL(request.url);
@@ -32,6 +32,8 @@ export default {
     if (url.pathname === '/test') return testPush(env);
     // 富果即時 K 線：API Key 只在這裡加上去，不會出現在網頁或 GitHub
     if (url.pathname === '/fugle') return fugleCandles(request, url, env, cors);
+    // 波段帳：持倉、收盤名單（要密碼 WAR_KEY）
+    if (url.pathname.startsWith('/swing')) return swingApi(request, url, env, cors);
 
     const target = url.searchParams.get('url');
     if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
@@ -73,7 +75,10 @@ export default {
 
   // ── 2. Cloudflare 排程叫醒（每分鐘；收盤後只是很快看一眼就結束） ──
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runCheck(env, event.scheduledTime || Date.now()).catch(e => console.log('排程錯誤', e && e.stack || e)));
+    const now = event.scheduledTime || Date.now();
+    ctx.waitUntil(runCheck(env, now).catch(e => console.log('排程錯誤', e && e.stack || e)));
+    ctx.waitUntil(swingIntraday(env, now).catch(e => console.log('波段盤中檢查錯誤', e && e.stack || e)));
+    ctx.waitUntil(swingMorning(env, now).catch(e => console.log('波段開盤前提醒錯誤', e && e.stack || e)));
   },
 };
 
@@ -119,7 +124,11 @@ const WATCH = [
   { code: '6451', name: '訊芯-KY',  yf: '6451.TW',  mis: 'tse_6451.tw' },
   { code: '3363', name: '上詮',     yf: '3363.TWO', mis: 'otc_3363.tw' },
   { code: '4991', name: '環宇-KY',  yf: '4991.TWO', mis: 'otc_4991.tw' },
+  { code: '2330', name: '台積電',   yf: '2330.TW',  mis: 'tse_2330.tw' },
+  { code: '6277', name: '宏正',     yf: '6277.TW',  mis: 'tse_6277.tw' },
 ];
+// 上面的個股都是「處理帳」（舊持股）：不加碼、不開新倉，只提醒減碼價和出場價。
+// 新的波段買進改由「波段帳」（每天收盤掃描）處理，見檔案最後面。
 const DELAY_MIN = 25;   // Yahoo 上市股 K 線約延遲 20 分鐘：1 小時 K 收完 25 分鐘後才當作「確定收盤」
 const DELAY_FUGLE = 2;  // 有設定富果 FUGLE_KEY 時，今天的 1 小時 K 用富果即時資料，收完 2 分鐘就能確認
 const DAILY_CLOSE_MIN = 14 * 60;  // 台北 14:00 之後，當天日 K 才當作確定收盤
@@ -419,16 +428,7 @@ async function runCheck(env, now, opts = {}) {
     if (budget !== budgetBefore) await flush();
   }
 
-  // 盤勢燈號換顏色時通知一次
-  const rg = regimeOf(state);
-  if (rg.color !== 'na' && state.regime !== rg.color) {
-    if (state.regime) {
-      const t = state.sym.TAIEX;
-      msgs.push(`${rg.icon}【盤勢燈號轉為${rg.label}】\n${rg.text}。\n加權 ${px(t.dClose, true)}／季線 ${px(t.ma60, true)}／日線${t.dTrend === 1 ? '多' : '空'}\n新倉風險：${rg.mult * 100}%（買進下單票的股數會自動照這個比例調整）\n${DISCLAIMER}`);
-    }
-    state.regime = rg.color;
-  }
-
+  // （舊的「盤勢燈號」推播已拿掉：波段帳只看加權指數日線 Target Trend，大盤翻多／翻空時會另外通知）
   // 盤中即時價：碰到減碼價／跌破出場價（每檔每種每天只提醒一次）
   if (isMarketOpen(now)) {
     try {
@@ -445,12 +445,12 @@ async function runCheck(env, now, opts = {}) {
         };
         const head = `${sym.name} ${sym.code} 現價 ${px(lv.z)}`;
         if (st.hTrend === -1 && st.hUpper && lv.z >= st.hUpper)
-          fire('hUp', `🟠【碰到減碼價】${head}\n已碰到 1 小時翻多價 ${px(st.hUpper)}（日線${st.dTrend === 1 ? '偏多' : '偏空'}）。\n持股可考慮先減碼一半；要等這根 1 小時 K 收在 ${px(st.hUpper)} 之上才算正式翻多。\n${DISCLAIMER}`);
+          fire('hUp', `🟠【碰到減碼價】${head}\n已碰到 1 小時翻多價 ${px(st.hUpper)}（日線${st.dTrend === 1 ? '偏多' : '偏空'}）。\n處理帳動作：反彈到這裡，賣 1/3（不要一次全賣）。要等這根 1 小時 K 收在 ${px(st.hUpper)} 之上才算正式翻多。\n${DISCLAIMER}`);
         const z = zones[sym.code];
         if (z && lv.z >= z[0])
           fire('zone', `🟠【進入週線減碼區】${head}\n週線壓力區 ${z[0]}～${z[1]}，反彈到這裡容易遇到賣壓，持股可考慮分批減碼。\n${DISCLAIMER}`);
         if (st.dTrend === 1 && st.dLower && lv.z <= st.dLower)
-          fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，持股全部出場。\n（以收盤為準，14:00 後會再確認一次）\n${DISCLAIMER}`);
+          fire('dDn', `🔴【盤中跌破日線出場價】${head}\n日線翻空門檻 ${px(st.dLower)}。規則看收盤：盤中碰到先不賣，不要殺低。今天收盤若仍在 ${px(st.dLower)} 之下 = 日線翻空，下一次反彈時賣 1/3。\n（14:00 後會再確認一次）\n${DISCLAIMER}`);
         if (st.dTrend === -1 && st.dUpper && lv.z >= st.dUpper)
           fire('dUp', `🟢【盤中站上日線翻多門檻】${head}\n日線翻多門檻 ${px(st.dUpper)}，收盤站穩才算正式轉多。\n${DISCLAIMER}`);
         if (st.hTrend === 1 && st.hLower && lv.z <= st.hLower)
@@ -464,10 +464,8 @@ async function runCheck(env, now, opts = {}) {
           if (k < 0) continue;
           for (let j = 0; j <= k; j++) hit[j] = true;
           {
-            const tk = tf === 'h' && st.ticket && st.ticket.t === st.hSig ? st.ticket : null;
-            const act = k === 0
-              ? `動作：賣出一半${tk && tk.shares ? `（照下單票 ${sharesTxt(tk.shares)} → 賣 ${sharesTxt(Math.floor(tk.shares / 2))}）` : ''}，其餘守日線翻空價 ${px(st.dLower)}（收盤跌破全出）。`
-              : k === 1 ? `動作：剩下的再賣一半，其餘守 1 小時翻空價 ${px(st.hLower)}。` : '動作：三個目標都到了，剩下的跌破 1 小時翻空價就全出。';
+            const act = k === 0 ? `動作（處理帳）：先賣 1/3，其餘守日線出場價 ${px(st.dLower)}（收盤跌破才算）。`
+              : k === 1 ? `動作（處理帳）：再賣 1/3，最後 1/3 守 1 小時翻空價 ${px(st.hLower)}。` : '動作（處理帳）：三個目標都到了，最後 1/3 跌破 1 小時翻空價就出。';
             msgs.push(`🎯【到達 ${label}目標 T${k + 1}】${head}\n${label}多方訊號（${fmt(st[tf + 'Sig'], tf === 'h')} 進場 ${px(st[tf + 'Entry'])}）的目標 T${k + 1} ${px(tg[k])} 已到。\n${act}\n${DISCLAIMER}`);
           }
         }
@@ -495,42 +493,11 @@ function keepTargets(st, tf, sig) {
 function hourMsg(sym, r, st, env, rg, now) {
   const s = r.sig, n = `${sym.name} ${sym.code}`, when = `${fmt(s.t, true)} 那根 1 小時 K 收盤確認`;
   const tg = s.targets.map(x => px(x)).join(' / ');
-  if (s.dir === 1 && st.dTrend === 1) return buyTicket(sym, s, st, env, rg || { color: 'na', icon: '⚪', label: '資料不足', mult: 1 }, now || Date.now(), when);
+  if (s.dir === 1 && st.dTrend === 1)
+    return `🟢【處理帳・1 小時翻多】${n} ${px(s.entry)}\n日線、1 小時都偏多。處理帳不加碼：照出場規則，反彈到減碼價或週線壓力區時分批（1/3）減碼。\n日線出場價 ${px(st.dLower)}（收盤跌破才算）｜T1 ${px(s.targets[0])}\n${when}\n${DISCLAIMER}`;
   if (s.dir === 1)
-    return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n持股可在 ${px(s.entry)} 附近先減碼一半；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
-  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}。動作：波段單先賣一半，短線單全部出場。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（收盤跌破才全出）。` : '日線也偏空，反彈先減碼。'}\n${when}\n${DISCLAIMER}`;
-}
-// 波段買進下單票：進場上限、股數、停損、停利、有效時間一次給齊
-// 停損 = 日線翻空價（收盤跌破全出）；T1 = 1 小時多方訊號的目標 1（到了賣一半）
-function buyTicket(sym, s, st, env, rg, now, when) {
-  const n = `${sym.name} ${sym.code}`, stop = st.dLower, t1 = s.targets[0];
-  const lines = [`🟢【波段・買進下單票】${n}`, `盤勢 ${rg.icon} ${rg.label}${rg.mult === 1 ? '' : rg.mult ? '（新倉風險減半）' : ''}`];
-  if (!(stop < s.entry)) {
-    lines.push(`1 小時翻多 ${px(s.entry)}，但日線翻空價 ${px(stop)} 不在進場價下方，無法設停損，這次不下單。`);
-    return lines.concat([when, DISCLAIMER]).join('\n');
-  }
-  let cap = (t1 + 1.5 * stop) / 2.5;     // 追價上限：到 T1 的空間至少是到停損的 1.5 倍
-  cap = Math.floor(cap / tick(cap) + 1e-9) * tick(cap);   // 往下取到跳動單位，掛單價不會超過上限
-  const buyAt = Math.min(s.entry, cap);
-  const valid = `${fmt(nextTradeDay(now))} 13:30`;
-  if (rg.mult === 0) {
-    lines[0] = `⚪【波段・訊號（紅燈不下單）】${n}`;
-    lines.push(`動作：盤勢紅燈，不開新倉，只記下這個訊號。`, `（訊號價 ${px(s.entry)}｜停損 ${px(stop)}｜T1 ${px(t1)}）`);
-    st.ticket = { t: s.t, shares: 0 };
-    return lines.concat([when, DISCLAIMER]).join('\n');
-  }
-  lines.push(s.entry <= cap
-    ? `限價 ≤ ${px(cap)}（訊號價 ${px(s.entry)}），有效到 ${valid}`
-    : `訊號價 ${px(s.entry)} 已超過追價上限 ${px(cap)}：不追，掛 ${px(cap)} 等回檔，有效到 ${valid}`);
-  const z = sizeOf(env, buyAt, stop, rg.mult);
-  if (z) lines.push(z.shares ? `股數 ${sharesTxt(z.shares)}（約 ${money(z.amount)}；停損約賠 ${money(z.riskAmt)} = 總資金 ${z.pct}%）` : '股數 0：停損太遠，這筆放棄');
-  else lines.push('股數：在 Cloudflare 設定 CAPITAL（總資金）後會自動計算');
-  lines.push(`停損 ${px(stop)}：日線收盤跌破就全出（${((stop / buyAt - 1) * 100).toFixed(1)}%）`);
-  lines.push(`停利 T1 ${px(t1)} 賣一半；其餘守日線翻空價，T2 ${px(s.targets[1])}／T3 ${px(s.targets[2])}`);
-  lines.push('時間停損：10 個交易日沒到 T1 就出場');
-  lines.push('買進成交後，記得在元大 App 同時掛好停損觸價單');
-  st.ticket = { t: s.t, shares: z ? z.shares : 0 };
-  return lines.concat([when, DISCLAIMER]).join('\n');
+    return `🟠【反彈減碼點】${n}\n1 小時翻多，但日線仍偏空：這是反彈，不是新的進場點。\n處理帳動作：在 ${px(s.entry)} 附近賣 1/3；日線要收盤站上 ${px(st.dUpper)} 才轉多。\n${when}\n${DISCLAIMER}`;
+  return `🟤【1 小時翻空・短線出場】${n}\n1 小時翻空 ${px(s.entry)}。處理帳動作：這波反彈結束，還沒減碼的部分等下一次反彈（碰到 1 小時翻多價）再賣 1/3，不要殺低。\n${st.dTrend === 1 ? `日線還偏多，日線出場價 ${px(st.dLower)}（看收盤）。` : '日線也偏空。'}\n${when}\n${DISCLAIMER}`;
 }
 function dailyMsg(sym, r) {
   const s = r.sig, ix = !!sym.index, n = ix ? sym.name : `${sym.name} ${sym.code}`;
@@ -538,12 +505,12 @@ function dailyMsg(sym, r) {
   if (ix) {
     const ref = sym.proxyName ? `（以${sym.proxyName}代替判斷，價格為 ETF 價）` : '';
     return (s.dir === 1
-      ? `🟢【大盤日線翻多】${n}${ref} ${px(s.entry, true)}\n大盤轉強，個股進場訊號可信度較高；可解除避險部位。\n${when}\n${DISCLAIMER}`
-      : `🔴【大盤日線翻空】${n}${ref} ${px(s.entry, true)}\n大盤轉弱：持股降低${sym.code === 'TAIEX' ? '，可考慮小台指／微台指放空或 00632R 避險' : '，上櫃持股先減碼'}。\n翻多門檻 ${px(s.stop, true)}\n${when}\n${DISCLAIMER}`);
+      ? `🟢【大盤日線翻多】${n}${ref} ${px(s.entry, true)}\n大盤轉強${sym.code === 'TAIEX' ? '：波段帳從今天收盤起恢復買進（名單 14:45 後推播）' : ''}。\n${when}\n${DISCLAIMER}`
+      : `🔴【大盤日線翻空】${n}${ref} ${px(s.entry, true)}\n大盤轉弱${sym.code === 'TAIEX' ? '：波段帳暫停買進（已買的照停損線處理，不因大盤翻空就賣）' : '：上櫃持股先減碼'}。\n翻多門檻 ${px(s.stop, true)}\n${when}\n${DISCLAIMER}`);
   }
   return s.dir === 1
     ? `🟢【日線翻多】${n} ${px(s.entry)}\n日線轉多，等 1 小時也翻多再進場（會另外通知）。\n日線停損 ${px(s.stop)}｜目標 ${s.targets.map(x => px(x)).join(' / ')}\n${when}\n${DISCLAIMER}`
-    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n動作：持有的話，下個交易日開盤前掛限價賣出全部（參考今天收盤 ${px(s.entry)}），不攤平。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
+    : `🔴【日線翻空・出場訊號】${n} ${px(s.entry)}\n處理帳動作：不攤平。下個交易日開盤前掛限價賣 1/3（參考今天收盤 ${px(s.entry)} 往上約 +3%，掛在反彈的位置），其餘等反彈再分批，每天最多賣 1/3。\n日線翻多門檻 ${px(s.stop)}（站回才再考慮）\n${when}\n${DISCLAIMER}`;
 }
 
 // 推播測試：送一則測試訊息，並把目前每檔的狀態顯示在瀏覽器（1 分鐘最多一次）
@@ -565,10 +532,223 @@ async function testPush(env) {
       : `${s.name}：日線${tr(st.dTrend)}（${st.dTrend === -1 ? '翻多門檻 ' + px(st.dUpper) : '出場價 ' + px(st.dLower)}）／1小時${tr(st.hTrend)}（${st.hTrend === -1 ? '減碼價 ' + px(st.hUpper) : '翻空價 ' + px(st.hLower)}）`;
   });
   const pending = WATCH.some(s => { const st = state.sym[s.code] || {}; return st.dTrend == null || (!s.index && st.hTrend == null); });
-  const rg = regimeOf(state);
-  lines.unshift(`盤勢 ${rg.icon} ${rg.label}（新倉風險 ${rg.mult * 100}%）｜張數計算：${parseFloat(env.CAPITAL) > 0 ? `已設定，波段每筆 ${parseFloat(env.RISK_PCT) || 1}%` : '未設定 CAPITAL'}`);
+  const sw = env.KV ? ((await env.KV.get('swing', 'json')) || {}) : {};
+  lines.unshift(`波段帳：${env.WAR_KEY ? '密碼已設定' : '⚠ 還沒設定 WAR_KEY'}｜張數 ${parseFloat(env.CAPITAL) > 0 ? `已設定，每筆風險 ${swingRisk(env)}%` : '未設定 CAPITAL'}｜持倉 ${(sw.positions || []).length} 檔｜最近掃描 ${sw.scan ? sw.scan.date : '還沒有'}`, '處理帳（舊持股，不加碼）：');
   const report = `✅ 戰情室推播連線成功（${fmt(now, true)}）\n\n${lines.join('\n')}\n${pending ? '\n（顯示 - 的還在背景計算，排程每分鐘算幾檔，約 10 分鐘內會全部算完）\n' : ''}\n每分鐘自動檢查，出現訊號才會通知。\n${DISCLAIMER}`;
   try { await sendTelegram(env, report); }
   catch (e) { return new Response('Telegram 傳送失敗，請檢查 BOT_TOKEN 和 CHAT_ID：\n' + e.message, { status: 500, headers: TEXT }); }
   return new Response(report + (msgs.length ? `\n\n這次另外送出 ${msgs.length} 則訊號通知` : '') + (log.length ? '\n\n問題：\n' + log.join('\n') : ''), { headers: TEXT });
+}
+
+// ══════════════════════════════════════════════
+// 波段帳（高報酬版）：持倉、收盤名單推播、盤中停損提醒
+// ══════════════════════════════════════════════
+// 需要的 Cloudflare 變數：
+//   WAR_KEY     （機密）網頁和 GitHub 掃描共用的密碼。持倉和名單都要帶這組密碼才讀得到。
+//   CAPITAL     （機密，已設定）總資金，用來算零股股數
+//   SWING_RISK  （選填）波段每筆風險佔總資金 %，預設 0.5（累積 30 筆後再考慮調回 1）
+// 資料存在 KV 的 'swing'：{ scan: 最新一次收盤掃描, positions: 持倉, closed: 已賣出的紀錄, pushed: 已推播的日期 }
+const SW = { initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, capPct: 15 };
+const COST = 0.001425 * 2 + 0.003;   // 一買一賣的手續費＋證交稅（沒算折扣）
+
+function swingRisk(env) { return parseFloat(env.SWING_RISK) || 0.5; }
+function ceilTick(p) { const t = tick(p); return Math.round(Math.ceil(p / t - 1e-9) * t * 100) / 100; }
+function floorTick(p) { const t = tick(p); return Math.round(Math.floor(p / t + 1e-9) * t * 100) / 100; }
+async function swingLoad(env) {
+  const s = (await env.KV.get('swing', 'json')) || {};
+  return { scan: s.scan || null, positions: s.positions || [], closed: s.closed || [], pushed: s.pushed || null, updated: s.updated || null };
+}
+async function swingSave(env, s) { s.updated = new Date().toISOString(); await env.KV.put('swing', JSON.stringify(s)); }
+function todayYmd(ms) { return new Date(ms + TW).toISOString().slice(0, 10); }
+
+// 股數：碰到停損約賠「總資金 × 每筆風險」；單檔最多總資金 15%；也不超過剩下的現金
+function swingSize(env, entry, stop, cash) {
+  const cap = parseFloat(env.CAPITAL), per = entry - stop;
+  if (!(cap > 0) || !(per > 0)) return null;
+  let sh = Math.min(Math.floor(cap * swingRisk(env) / 100 / per), Math.floor(cap * SW.capPct / 100 / entry));
+  const want = sh;
+  if (cash != null && sh * entry > cash) sh = Math.floor(Math.max(0, cash) / entry);
+  if (sh < want * 0.25) sh = 0;   // 現金不到想買金額的 25% 就跳過（跟回測一樣）
+  return { shares: Math.max(0, sh), amount: sh * entry, riskAmt: sh * per, short: sh < want };
+}
+function swingCash(env, positions) {
+  const cap = parseFloat(env.CAPITAL);
+  if (!(cap > 0)) return null;
+  return cap - positions.reduce((a, p) => a + (p.price || 0) * (p.shares || 0), 0);
+}
+
+async function swingApi(request, url, env, cors) {
+  const json = { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  const res = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: json });
+  if (!env.KV) return res({ error: 'Worker 還沒綁定 KV' }, 501);
+  if (!env.WAR_KEY) return res({ error: 'Worker 還沒設定 WAR_KEY（密碼）' }, 501);
+  if (request.headers.get('X-Key') !== env.WAR_KEY) return res({ error: '密碼不對' }, 401);
+  const route = url.pathname.replace(/^\/swing\/?/, '');
+  const s = await swingLoad(env);
+  const out = () => res({ ...s, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW } });
+  if (request.method === 'GET' && (route === 'state' || route === '')) return out();
+  if (request.method !== 'POST') return res({ error: '不支援' }, 405);
+  let b;
+  try { b = await request.json(); } catch (e) { return res({ error: '資料格式錯誤' }, 400); }
+
+  if (route === 'ingest') {          // GitHub Actions 每天收盤後送來的掃描結果
+    const { positions: upd, ...scan } = b;
+    s.scan = scan;
+    for (const u of upd || []) {
+      const p = s.positions.find(x => x.id === u.id);
+      if (!p || u.err) { if (p) p.err = u.err; continue; }
+      delete p.err;
+      Object.assign(p, { A: p.A || u.A, hiClose: u.hiClose, stop: Math.max(p.stop || 0, u.stop), initStop: u.initStop, trailOn: u.trailOn,
+        last: u.last, lastDate: u.lastDate, days: u.days, broke: u.last < Math.max(p.stop || 0, u.stop), expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
+    }
+    let sent = false;
+    if ((s.pushed !== scan.date || url.searchParams.get('force') === '1') && env.BOT_TOKEN && env.CHAT_ID) {
+      try { await sendTelegram(env, swingReport(env, s)); s.pushed = scan.date; sent = true; } catch (e) { await swingSave(env, s); return res({ error: e.message }, 502); }
+    }
+    await swingSave(env, s);
+    return res({ ok: true, sent, positions: s.positions.length });
+  }
+  if (route === 'buy') {             // 網頁按「已買」
+    const price = parseFloat(b.price), shares = parseInt(b.shares, 10), A = parseFloat(b.A) || null;
+    if (!/^\d{4,6}[A-Z]?$/.test(b.code || '') || !(price > 0) || !(shares > 0) || !/^\d{4}-\d\d-\d\d$/.test(b.date || '')) return res({ error: '代號、日期、價格、股數要填' }, 400);
+    if (s.positions.some(p => p.code === b.code)) return res({ error: '這檔已經在持倉裡（同一檔一次只持有一筆）' }, 400);
+    const p = { id: Date.now().toString(36), code: b.code, name: String(b.name || b.code).slice(0, 20), mkt: b.mkt === 'otc' ? 'otc' : 'tse', date: b.date, price, shares, A,
+      stop: A ? ceilTick(price - SW.initAtr * A) : null, hiClose: price, days: 1, last: price, lastDate: b.date, pnlPct: 0 };
+    p.initStop = p.stop;
+    s.positions.push(p);
+    await swingSave(env, s);
+    return out();
+  }
+  if (route === 'sell') {            // 網頁按「已賣」：移到交易紀錄
+    const i = s.positions.findIndex(p => p.id === b.id), price = parseFloat(b.price);
+    if (i < 0 || !(price > 0)) return res({ error: '找不到這筆持倉，或價格沒填' }, 400);
+    const p = s.positions.splice(i, 1)[0];
+    const ret = (price / p.price - 1 - COST) * 100;
+    s.closed.unshift({ ...p, sellDate: b.date || todayYmd(Date.now()), sellPrice: price, why: String(b.why || '').slice(0, 20), retPct: Math.round(ret * 100) / 100,
+      R: p.A ? Math.round((price - p.price) / (SW.initAtr * p.A) * 100) / 100 : null, pnl: Math.round((price * (1 - 0.004425) - p.price * 1.001425) * p.shares) });
+    s.closed = s.closed.slice(0, 300);
+    await swingSave(env, s);
+    return out();
+  }
+  if (route === 'edit') {            // 改買進價、股數、日期（輸入錯誤時）
+    const p = s.positions.find(x => x.id === b.id);
+    if (!p) return res({ error: '找不到這筆持倉' }, 400);
+    if (parseFloat(b.price) > 0) p.price = parseFloat(b.price);
+    if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
+    if (/^\d{4}-\d\d-\d\d$/.test(b.date || '')) p.date = b.date;
+    if (parseFloat(b.A) > 0) p.A = parseFloat(b.A);
+    if (p.A) { p.initStop = ceilTick(p.price - SW.initAtr * p.A); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
+    await swingSave(env, s);
+    return out();
+  }
+  if (route === 'delete') {          // 刪掉輸入錯誤的持倉或紀錄（不會留紀錄）
+    s.positions = s.positions.filter(p => p.id !== b.id);
+    s.closed = s.closed.filter(p => p.id !== b.id);
+    await swingSave(env, s);
+    return out();
+  }
+  return res({ error: '不支援' }, 404);
+}
+
+// 收盤後推播：明天的買進名單＋持倉的新停損線＋要賣的
+function swingReport(env, s) {
+  const sc = s.scan, m = sc.market, P = s.positions;
+  const free = Math.max(0, SW.slots - P.length);
+  const pct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+  const L = [`📋【波段帳・收盤名單】${sc.date.slice(5).replace('-', '/')}`];
+  L.push(sc.buyOk ? `大盤 加權 ${px(m.close, true)}：日線多 ✅ 可以買` : `大盤 加權 ${px(m.close, true)}：日線空 ⛔ 今天不買（只處理持股）\n日線收盤站上 ${px(m.upper, true)} 才轉多`);
+  // 要賣的先講
+  const sell = P.filter(p => p.broke || p.expire), soon = P.filter(p => !p.broke && !p.expire && p.expireTomorrow);
+  if (sell.length) {
+    L.push('', '🔴 明天要賣・全部賣（09:00 前掛零股限價，參考今天收盤）：');
+    for (const p of sell) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}｜${sharesTxt(p.shares)}`);
+  }
+  if (soon.length) { L.push('', '⏰ 明天滿 60 天（明天 13:20 前賣出）：'); for (const p of soon) L.push(`・${p.name} ${p.code}`); }
+  // 買進名單
+  const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
+  if (sc.buyOk) {
+    L.push('', `🟢 明天買進（空位 ${free}/${SW.slots} 格，依 60 日強度排序）：`);
+    if (!list.length) L.push('今天沒有符合條件的股票');
+    else if (!free) L.push(`8 格都滿了，今天不買（符合 ${list.length} 檔）`);
+    let cash = swingCash(env, P);
+    list.slice(0, free).forEach((c, i) => {
+      const z = swingSize(env, c.limit, c.stop, cash);
+      if (z) cash -= z.amount;
+      const sz = z ? (z.shares ? `${sharesTxt(z.shares)}（約 ${money(z.amount)}，停損約賠 ${money(z.riskAmt)}）${z.short ? '・現金不夠，已減量' : ''}` : '0 股：現金不夠，跳過') : '（Cloudflare 沒設定 CAPITAL，不算股數）';
+      L.push(`${i + 1}. ${c.name} ${c.code} 收 ${px(c.close)}`, `   限價 ≤ ${px(c.limit)}｜${sz}`, `   停損：收盤 < ${px(c.stop)}（${pct(-c.riskPct)}）`);
+    });
+    const rest = list.slice(free, free + 5);
+    if (free && rest.length) L.push(`備選（前面沒成交才考慮）：${rest.map(c => `${c.name} ${c.code}`).join('、')}`);
+  }
+  // 持倉
+  if (P.length) {
+    L.push('', `📌 持倉 ${P.length}/${SW.slots}（停損線已自動上調）：`);
+    for (const p of P) {
+      if (p.err) { L.push(`・${p.name} ${p.code}：${p.err}`); continue; }
+      L.push(`・${p.name} ${p.code} 收 ${px(p.last)}（${pct(p.pnlPct || 0)}）停損 ${px(p.stop)}${p.trailOn ? '（移動停利）' : ''}・第 ${p.days} 天`);
+    }
+  }
+  L.push('', '規則：只看收盤。收盤跌破停損線就賣；不分批、不設停利；日線翻空不賣。', `每筆風險 ${swingRisk(env)}%`, DISCLAIMER);
+  return L.join('\n');
+}
+
+// 盤中（每分鐘）：持倉接近停損線、13:20 預估收盤會跌破、滿 60 天
+// 早上 08:35：提醒掛單（照昨天收盤名單：要賣的、要買的）
+async function swingMorning(env, now) {
+  const p = twParts(now);
+  if (!env.KV || p.dow < 1 || p.dow > 5 || p.min < 515 || p.min > 535) return;
+  const s = (await env.KV.get('swing', 'json')) || {};
+  if (!s.scan || s.morning === todayYmd(now)) return;
+  s.morning = todayYmd(now);
+  await env.KV.put('swing', JSON.stringify(s));
+  const P = s.positions || [], sc = s.scan;
+  const sell = P.filter(x => x.broke || x.expire);
+  const free = Math.max(0, SW.slots - P.length);
+  const list = sc.buyOk ? (sc.cands || []).filter(c => !P.some(x => x.code === c.code)).slice(0, free) : [];
+  if (!sell.length && !list.length) return;
+  const L = ['⏰【波段帳・開盤前掛單】09:00 第一次撮合（零股限價）'];
+  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${sharesTxt(x.shares)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); }
+  if (list.length) {
+    L.push('', '🟢 買進（照昨天收盤名單）：');
+    let cash = swingCash(env, P);
+    for (const c of list) {
+      const z = swingSize(env, c.limit, c.stop, cash); if (z) cash -= z.amount;
+      L.push(`・${c.name} ${c.code} 限價 ≤ ${px(c.limit)}${z && z.shares ? `｜${sharesTxt(z.shares)}` : ''}｜停損 收盤 < ${px(c.stop)}`);
+    }
+    L.push('成交後到波段帳頁按「✓ 已買」，系統才會開始追蹤停損線。');
+  }
+  L.push(DISCLAIMER);
+  await sendTelegram(env, L.join('\n'));
+}
+
+async function swingIntraday(env, now) {
+  if (!env.KV || !isMarketOpen(now)) return;
+  const s = (await env.KV.get('swing', 'json')) || {};
+  const P = (s.positions || []).filter(p => p.stop);
+  if (!P.length) return;
+  const min = twParts(now).min;
+  const ex = P.map(p => `${p.mkt === 'otc' ? 'otc' : 'tse'}_${p.code}.tw`).join('|');
+  const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
+  const j = await r.json();
+  const live = {};
+  for (const m of j.msgArray || []) { const z = parseFloat(m.z); if (isFinite(z) && z > 0) live[m.c] = z; }
+  const today = todayYmd(now);
+  const fired = (await env.KV.get('swingFired', 'json')) || {};
+  for (const k of Object.keys(fired)) if (fired[k] !== today) delete fired[k];
+  const msgs = [];
+  const fire = (k, text) => { if (fired[k] === today) return; fired[k] = today; msgs.push(text); };
+  for (const p of P) {
+    const z = live[p.code];
+    const day = (p.days || 1) + (p.lastDate && p.lastDate < today ? 1 : 0);
+    const head = `${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}｜${sharesTxt(p.shares)}`;
+    if (day >= SW.maxDays && min >= 795) fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：13:25 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`);
+    if (z == null) continue;
+    if (min >= 800 && z < p.stop)
+      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`);
+    else if (min < 800 && z < p.stop * 1.02)
+      fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${z < p.stop ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`);
+  }
+  if (!msgs.length) return;
+  await env.KV.put('swingFired', JSON.stringify(fired));
+  for (const m of msgs.slice(0, 8)) { try { await sendTelegram(env, m); } catch (e) { console.log(e.message); } }
 }

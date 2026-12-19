@@ -47,7 +47,7 @@ Cloudflare Workers 免費方案每天可以用 10 萬次。面板盤中每 10 �
 https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳號.workers.dev
 ```
 
-## 更新 Worker（新增「優質候選」頁之後）
+## 更新 Worker
 
 「優質候選」需要讀取證交所和櫃買中心的每日成交資料，所以 Worker 的允許清單多了兩個網站。
 如果你的 Worker 是在這之前建立的：回到 Cloudflare → Workers & Pages → stock-proxy → **Edit code**，
@@ -93,20 +93,26 @@ https://mangson09.github.io/stock-war-room/?proxy=https://stock-proxy.你的帳�
 **免費額度**：Cloudflare 免費方案每次執行有 10 毫秒運算上限，所以每分鐘只抓 2 份 K 線分批算。
 如果 Worker 的 Logs 出現「Exceeded CPU」，加一個 Text 變數 `BUDGET` 值填 `1`。
 
-## 下單票：自動算張數＋盤勢燈號（選填，約 3 分鐘）
+## 總資金（CAPITAL）
 
-設定後，Telegram 的「🟢 波段・買進下單票」會直接告訴你：限價上限、要買幾張幾股、停損價、停利價、有效到什麼時候。
-張數 = 總資金 × 每筆風險 ÷（進場價 − 停損價），而且會照**盤勢燈號**自動調整：🟢 綠燈正常、🟡 黃燈減半、🔴 紅燈不開新倉。
+Cloudflare → stock-proxy → **Settings → Variables and Secrets**，Type 選 **Secret**，名稱 `CAPITAL`，值填總資金（只填數字）。
+波段帳的 Telegram 收盤名單會用它算零股股數。一定要選 Secret，金額才不會出現在程式碼、GitHub 或公開網頁上。
+（舊版的「1 小時翻多買進下單票」和盤勢燈號推播已經拿掉，改由波段帳處理；`RISK_PCT`、`MAX_POS_PCT` 不再使用。）
 
-1. Cloudflare → Workers & Pages → stock-proxy → **Settings → Variables and Secrets → Add**
-2. Type 選 **Secret**（機密），名稱 `CAPITAL`，值填你的總資金（只填數字，例如 `1000000`）→ Save
-   - 一定要選 Secret：這樣金額不會出現在程式碼、GitHub 或公開網頁上
-3. （選填）Text 變數 `RISK_PCT`：波段每筆願意賠總資金的幾 %，預設 `1`
-4. （選填）Text 變數 `MAX_POS_PCT`：單筆最多買總資金的幾 %，預設 `25`
-5. 把 Worker 程式碼換成最新的 [`worker.js`](worker.js)，按 **Deploy**
-6. 打開 `https://你的worker網址/test`，第一行會顯示「盤勢 🟢 綠燈…｜張數計算：已設定」
+## 波段帳（高報酬版）設定（約 10 分鐘）
 
-網頁面板也能算張數：右上「⚙ 資料設定」→「部位計算」填總資金。這個數字只存在那台手機或電腦的瀏覽器裡，不會上傳；每台裝置要各自填一次。
+波段帳的名單每天由 GitHub 自動掃描，持倉存在你的 Worker 裡，用一組密碼（WAR_KEY）保護。三個地方要填同一組密碼。
+
+**密碼怎麼取**：20 個字以上、英文大小寫加數字，例如用密碼管理器產生。不要用生日或常用密碼，也不要貼在對話裡。
+
+1. **更新 Worker 程式**：Cloudflare → Workers & Pages → `stock-proxy` → **Edit code**，把 [worker.js](worker.js) 的內容全部貼上，按 **Deploy**。
+2. **Worker 加密碼**：同一個 Worker → **Settings** → **Variables and Secrets** → **+ Add** → Type 選 **Secret**，Name 填 `WAR_KEY`，Value 填你的密碼 → **Deploy**。
+   - 選填：再加一個 Text 變數 `SWING_RISK`，填每筆風險 %（預設 0.5）。總資金沿用之前設定的 `CAPITAL`。
+3. **GitHub 加密碼**：打開 https://github.com/mangson09/stock-war-room/settings/secrets/actions → **New repository secret** → Name 填 `WAR_KEY`，Secret 填同一組密碼 → **Add secret**。
+4. **瀏覽器輸入密碼**：打開戰情室的「📈 波段帳」→ 右上角 **⚙ 設定** → 填密碼和總資金 → **儲存**。每台裝置（電腦、手機）各輸入一次。
+5. **測試**：GitHub → **Actions** → **波段收盤掃描** → **Run workflow**。大約 1 分鐘後，Telegram 會收到「波段帳・收盤名單」，波段帳頁也會出現名單。
+
+之後每個交易日 14:45 左右會自動掃描（GitHub 的排程常會晚 5～20 分鐘）。盤中的停損提醒由 Worker 每分鐘檢查。
 
 ## 富果即時 K 線（選填，讓上市股 15 分、1 小時 K 不延遲）
 

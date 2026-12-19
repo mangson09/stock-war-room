@@ -1,0 +1,41 @@
+# 波段帳（高報酬版）每日收盤掃描：算買進名單、更新持倉停損線，結果送到 Worker（Worker 存起來並推播 Telegram）
+# 需要在 GitHub → Settings → Secrets and variables → Actions 新增 WAR_KEY（跟 Worker 的 WAR_KEY 同一組密碼）
+name: 波段收盤掃描
+on:
+  schedule:
+    - cron: '45 6 * * 1-5'      # 台北時間週一到週五 14:45（GitHub 排程常會晚 5～20 分鐘）
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['swing/scan.js', '.github/workflows/swing-scan.yml']
+permissions:
+  contents: write
+concurrency: swing-scan-${{ github.ref }}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 掃描
+        env:
+          WAR_KEY: ${{ github.event_name != 'push' && secrets.WAR_KEY || '' }}
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          OUT: ${{ github.event_name == 'push' && 'swing/output/latest.json' || '' }}
+          NO_WAIT: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: node swing/scan.js
+      # 在測試分支上推送程式時：把名單（不含持倉）存回分支，方便檢查和做預覽
+      - name: 存回測試分支
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          cp swing/output/latest.json /tmp/latest.json
+          git fetch origin "$GITHUB_REF_NAME" && git reset --hard FETCH_HEAD
+          mkdir -p swing/output && cp /tmp/latest.json swing/output/latest.json
+          git add -f swing/output/latest.json
+          git commit -m "波段掃描測試結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git push

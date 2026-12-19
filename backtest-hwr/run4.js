@@ -290,6 +290,21 @@ async function main() {
   const pickWin = rows.filter(r => r.ins.cagr > 0).sort((a, b) => b.ins.win - a.ins.win).slice(0, 5);
   md.push('### 只看前段挑「勝率最高」的 5 組（前段年化要為正）', '', H, ...pickWin.map(R), '');
 
+  // 各選股範圍各自（只看前段）挑最好的 3 組 → 看後段（看倖存者偏差有多大）
+  for (const un of Object.keys(UNIS)) {
+    const p3 = rows.filter(r => r.un === un).sort((a, b) => calmar(b.ins) - calmar(a.ins)).slice(0, 3);
+    md.push(`### 範圍「${un}」前段最好的 3 組`, '', H, ...p3.map(R), '');
+  }
+  // 同一組濾網、只把部位放大（看月報酬能拉多高、回落多大）
+  {
+    const b0 = pick[0];
+    md.push('### 推薦組合的濾網不變、只改部位大小（2015～2026）', '', '| 部位 | 年化 | 每月平均 | 賺錢月 | 最大回落 | 最差月 | 月賺≥10% 的月份 |', '|---|---|---|---|---|---|---|');
+    for (const [nm, s] of [['冒1%・5檔・20%', { risk: 0.01, maxPos: 5, cap: 0.2 }], ['冒1%・8檔・15%', { risk: 0.01, maxPos: 8, cap: 0.15 }], ['冒1.5%・8檔・20%', { risk: 0.015, maxPos: 8, cap: 0.2 }], ['冒2%・8檔・25%', { risk: 0.02, maxPos: 8, cap: 0.25 }], ['冒3%・5檔・40%', { risk: 0.03, maxPos: 5, cap: 0.4 }]]) {
+      const p = portfolio(b0.c, cal, { ...s, slip: 0.001, from: SPLIT, to: END });
+      md.push(`| ${nm} | ${sg(p.cagr)}% | ${sg(p.mAvg)}% | ${f1(p.mPos)}% | ${f1(p.dd)}% | ${sg(p.mWorst)}% | ${f1(p.m10)}% |`);
+    }
+    md.push('');
+  }
   // 推薦：前段 Calmar 第一名；壓力測試＋京元
   const best = pick[0];
   md.push('## 4. 推薦組合的壓力測試', '', `推薦（前段挑出、沒看後段）：**${lab(best)}**`, '', '| 情境 | 期間 | 年化 | 每月平均 | 賺錢月 | 最大回落 | 最差月 | 勝率 | 每月筆數 |', '|---|---|---|---|---|---|---|---|---|');

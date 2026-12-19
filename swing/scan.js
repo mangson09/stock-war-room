@@ -1,0 +1,282 @@
+/*
+ * 波段帳（高報酬版）每日收盤掃描 —— 由 GitHub Actions 每個交易日 14:45 左右自動執行
+ * ------------------------------------------------------------
+ * 規則（跟 2026-12-19 回測定案的「高報酬版」一樣，全部用日線、收盤判斷）：
+ *   進場：① 個股日線 Target Trend 多 ② RSI(2) 收盤 < 25 ③ 加權指數日線 Target Trend 多
+ *         ④ 個股 60 日漲幅 > 加權指數 60 日漲幅 → 隔天開盤買；同一天多檔時先買 60 日漲幅最強的
+ *   選股池：當時 20 日平均成交值前 200 名 ＋ 回測用的 73 檔核心名單
+ *   出場：停損線 = max(進場價 − 2.5×A, 進場後最高收盤 − 3×A)，A = 訊號日 ATR(14)，只往上不往下
+ *         收盤 < 停損線就賣；持有滿 60 個交易日賣；日線翻空「不」賣；不分批、不設固定停利
+ *
+ * 這支程式只負責「算」：
+ *   1. 向你的 Worker 拿目前的波段持倉（要有 WAR_KEY 密碼）
+ *   2. 抓全部候選股的 Yahoo 日線，算出買進名單、持倉的新停損線、處理帳的日線狀態
+ *   3. 把結果送回 Worker（Worker 存起來給網頁看，並推播到 Telegram）
+ * 總資金和股數不在這裡算（GitHub 的執行紀錄是公開的），由 Worker 和你的瀏覽器各自計算。
+ *
+ * 環境變數：WORKER_URL（預設你的 Worker）、WAR_KEY（GitHub Secrets）、OUT（選填：把結果另存成檔案，測試用）
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const TT = require('../tt.js');
+
+const WORKER = (process.env.WORKER_URL || 'https://stock-proxy.mangshin.workers.dev').replace(/\/+$/, '');
+const KEY = process.env.WAR_KEY || '';
+const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36' };
+const TW = 8 * 3600e3;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dayOf = ms => { const d = new Date(ms + TW); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - TW; };
+const ymd = ms => new Date(ms + TW).toISOString().slice(0, 10);
+const num = s => { const v = parseFloat(String(s).replace(/,/g, '')); return isFinite(v) ? v : null; };
+const r2 = x => Math.round(x * 100) / 100;
+
+// 規則參數（改這裡就好；網頁和 Worker 都直接用這裡送出去的數字）
+const RULE = { rsiMax: 25, initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, capPct: 15, top: 200, limitPct: 1 };
+
+// 回測用的 73 檔核心名單（大型、流動性好）
+const CORE = ['2449', '2330', '2317', '2454', '2303', '2308', '2382', '2412', '2881', '2882', '2891', '2344', '2408', '3037', '2327', '2379', '3034', '2357', '2376', '3231', '2603', '1301', '2002', '2337', '6239', '3008', '2474', '2472', '2301', '2356', '3711', '2324', '1101',
+  '6257', '2360', '3017', '2368', '2383', '3044', '2345', '2395', '4938', '2352', '2353', '2409', '3481', '2615', '2609', '2207', '1216', '1303', '1326', '2105', '2886', '2884', '2892', '2801', '9910', '2049', '2404', '3533', '2059', '3661', '2313', '2367', '3706', '2385', '2347', '2451', '3005', '2439', '8046', '6176'];
+// 處理帳（舊持股，不加碼，只看出場）
+const HOLD = [['2344', '華邦電', 'tse'], ['2351', '順德', 'tse'], ['2449', '京元電子', 'tse'], ['2472', '立隆電', 'tse'], ['6451', '訊芯-KY', 'tse'],
+  ['3363', '上詮', 'otc'], ['4991', '環宇-KY', 'otc'], ['2330', '台積電', 'tse'], ['6277', '宏正', 'tse']];
+
+// 台股升降單位
+const tick = TT.tick;
+const floorTick = p => { const t = tick(p); return r2(Math.floor(p / t + 1e-9) * t); };
+const ceilTick = p => { const t = tick(p); return r2(Math.ceil(p / t - 1e-9) * t); };
+
+async function getJson(url, opt = {}, tries = 3) {
+  let last;
+  for (let k = 0; k < tries; k++) {
+    try {
+      const r = await fetch(url, { ...opt, headers: { ...UA, ...(opt.headers || {}) } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) { last = e; if (/HTTP 40[134]/.test(String(e))) break; await sleep(1200 * (k + 1)); }
+  }
+  throw last;
+}
+async function viaProxy(url) {
+  try { return await getJson(url); } catch (e) { return await getJson(WORKER + '/?url=' + encodeURIComponent(url)); }
+}
+
+// 今天成交量 ≥ 300 張、股價 ≥ 10 元的上市櫃普通股
+async function universe() {
+  const list = new Map();
+  try {
+    const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
+    for (const r of twse) if (/^[1-9]\d{3}$/.test(r.Code) && num(r.TradeVolume) >= 300e3 && num(r.ClosingPrice) >= 10) list.set(r.Code, { code: r.Code, name: r.Name.trim(), mkt: 'tse' });
+  } catch (e) { console.log('證交所清單失敗', e.message); }
+  try {
+    const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
+    for (const r of tpex) if (/^[1-9]\d{3}$/.test(r.SecuritiesCompanyCode) && (num(r.TradingShares) || 0) >= 300e3 && num(r.Close) >= 10) list.set(r.SecuritiesCompanyCode, { code: r.SecuritiesCompanyCode, name: r.CompanyName.trim(), mkt: 'otc' });
+  } catch (e) { console.log('櫃買清單失敗', e.message); }
+  return list;
+}
+
+// Yahoo 日線（近 5 年）。指標用「還原權值」的價格算（除權息不會變成假跌），掛單價用原始價格
+async function yahooDaily(yf) {
+  const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yf)}?interval=1d&range=5y&includePrePost=false&events=div,split`;
+  const j = await viaProxy(u);
+  const r = j.chart.result && j.chart.result[0];
+  if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
+  const q = r.indicators.quote[0];
+  const adj = (r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose) || null;
+  const bars = [];
+  r.timestamp.forEach((ts, i) => {
+    let o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+    const v = q.volume[i] || 0;
+    if (o == null || h == null || l == null || c == null || o <= 0 || c <= 0) return;
+    const raw = c, val = c * v;
+    const f = adj && adj[i] ? adj[i] / c : 1;
+    o *= f; h *= f; l *= f; c *= f; h = Math.max(h, o, c); l = Math.min(l, o, c);
+    const t = dayOf(ts * 1000), p = bars[bars.length - 1];
+    if (p && p.t === t) { p.h = Math.max(p.h, h); p.l = Math.min(p.l, l); p.c = c; p.raw = raw; p.val += val; }
+    else if (!p || t > p.t) bars.push({ t, o, h, l, c, raw, val });
+  });
+  // 單日漲跌超過 ±11% 的 K 棒當壞資料（跟回測一樣）
+  return bars.filter((b, i) => i === 0 || Math.abs(b.c / bars[i - 1].c - 1) < 0.11);
+}
+
+function ttState(bars) {
+  const n = bars.length;
+  const atrS = TT.sma(TT.atr(bars, 200), 200).map(v => (v == null ? null : v * 0.8));
+  const sh = TT.sma(bars.map(b => b.h), 10), sl = TT.sma(bars.map(b => b.l), 10);
+  let trend = 0, pu = null, pd = null, up = null, dn = null, flipT = null;
+  for (let i = 0; i < n; i++) {
+    up = atrS[i] != null && sh[i] != null ? sh[i] + atrS[i] : null;
+    dn = atrS[i] != null && sl[i] != null ? sl[i] - atrS[i] : null;
+    if (i > 0) {
+      const c = bars[i].c, pc = bars[i - 1].c;
+      const cu = up != null && pu != null && c > up && pc <= pu, cd = dn != null && pd != null && c < dn && pc >= pd;
+      const nt = cu ? 1 : cd ? -1 : trend;
+      if (nt !== trend) flipT = bars[i].t;
+      trend = nt;
+    }
+    pu = up; pd = dn;
+  }
+  return { trend, upper: up, lower: dn, ready: atrS[n - 1] != null, flipT };
+}
+function rsi(bars, n) {
+  let ag = 0, al = 0, out = NaN;
+  for (let i = 1; i < bars.length; i++) {
+    const ch = bars[i].c - bars[i - 1].c, g = Math.max(ch, 0), l = Math.max(-ch, 0);
+    if (i <= n) { ag += g / n; al += l / n; if (i === n) out = al === 0 ? 100 : 100 - 100 / (1 + ag / al); }
+    else { ag = (ag * (n - 1) + g) / n; al = (al * (n - 1) + l) / n; out = al === 0 ? 100 : 100 - 100 / (1 + ag / al); }
+  }
+  return out;
+}
+function v20(bars) { const k = bars.slice(-20); return k.length < 20 ? 0 : k.reduce((s, b) => s + b.val, 0) / 20; }
+function rs60(bars) { const n = bars.length; return n > 60 ? bars[n - 1].c / bars[n - 61].c - 1 : null; }
+
+async function pool(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
+  return out;
+}
+
+// 已買進的波段持倉：重新算最高收盤、停損線、持有天數
+function updatePos(p, bars) {
+  const d0 = Date.parse(p.date + 'T00:00:00+08:00');
+  let k0 = bars.findIndex(b => b.t >= d0);
+  if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
+  const g = bars[bars.length - 1].raw / bars[bars.length - 1].c;    // 還原價 → 目前的原始價
+  let A = p.A;
+  if (!(A > 0)) {   // 手動新增、沒有 ATR 時：用買進前一天的 ATR(14)
+    const atr = TT.atr(bars, 14), a = atr[Math.max(0, k0 - 1)];
+    A = a ? r2(a * g) : null;
+  }
+  if (!(A > 0)) return { id: p.id, code: p.code, err: 'ATR 算不出來' };
+  let hi = p.price;
+  for (let k = k0; k < bars.length; k++) hi = Math.max(hi, bars[k].c * g);
+  const init = p.price - RULE.initAtr * A, trail = hi - RULE.trailAtr * A;
+  const stop = ceilTick(Math.max(init, trail, p.stop || 0));   // 只往上、不往下；往上取到跳動單位（偏保守）
+  const last = bars[bars.length - 1];
+  const days = bars.length - k0;
+  return {
+    id: p.id, code: p.code, A, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
+    last: r2(last.raw), lastDate: ymd(last.t), days, broke: last.raw < stop, expire: days >= RULE.maxDays, expireTomorrow: days === RULE.maxDays - 1,
+    pnlPct: r2((last.raw / p.price - 1) * 100),
+  };
+}
+
+async function main() {
+  const t0 = Date.now();
+  const today = ymd(Date.now());
+  // 1) 目前的波段持倉（要有密碼；沒有就只算名單）
+  let positions = [];
+  if (KEY) {
+    try {
+      const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
+      positions = (j.positions || []).filter(p => p && p.code);
+    } catch (e) { console.log('拿不到持倉：', e.message); }
+  } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
+
+  // 2) 大盤
+  let M = await yahooDaily('^TWII');
+  let tries = 0;
+  // 14:45 跑的時候 Yahoo 偶爾還沒更新今天的日 K：最多再等 3 次（每次 4 分鐘）
+  while (ymd(M[M.length - 1].t) !== today && tries < 3 && process.env.NO_WAIT !== '1') {
+    const dow = new Date(Date.now() + TW).getUTCDay();
+    if (dow === 0 || dow === 6) break;
+    console.log('加權指數還沒有今天的日 K，4 分鐘後再試');
+    await sleep(240e3); tries++;
+    M = await yahooDaily('^TWII');
+  }
+  const mDate = ymd(M[M.length - 1].t);
+  const mTT = ttState(M), mRs = rs60(M);
+  const market = { date: mDate, close: r2(M[M.length - 1].raw), trend: mTT.trend, upper: r2(mTT.upper), lower: r2(mTT.lower), rs60: r2(mRs * 100), flip: mTT.flipT ? ymd(mTT.flipT) : null };
+  console.log(`加權指數 ${mDate} 收 ${market.close}，日線${mTT.trend === 1 ? '多' : '空'}`);
+
+  // 3) 股票清單：今天有量的上市櫃股＋核心 73 檔＋處理帳＋持倉
+  const uni = await universe();
+  const meta = new Map(uni);
+  for (const c of CORE) if (!meta.has(c)) meta.set(c, { code: c, name: c, mkt: 'tse' });
+  for (const [c, n, m] of HOLD) if (!meta.has(c)) meta.set(c, { code: c, name: n, mkt: m }); else meta.get(c).name = n;
+  for (const p of positions) if (!meta.has(p.code)) meta.set(p.code, { code: p.code, name: p.name || p.code, mkt: p.mkt || 'tse' });
+  const all = [...meta.values()];
+  console.log(`清單 ${uni.size} 檔（今天有量）→ 合計 ${all.length} 檔，開始抓日線`);
+
+  let fail = 0;
+  const data = await pool(all, 8, async s => {
+    try {
+      let bars;
+      try { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TWO' : '.TW')); }
+      catch (e) { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TW' : '.TWO')); s.mkt = s.mkt === 'otc' ? 'tse' : 'otc'; }
+      return { s, bars };
+    } catch (e) { fail++; return { s, bars: null }; }
+  });
+  const by = new Map(data.filter(d => d.bars && d.bars.length > 60).map(d => [d.s.code, d]));
+  console.log(`抓到 ${by.size} 檔，失敗 ${fail} 檔`);
+
+  // 4) 當時 20 日均成交值前 200 名（只算今天有日 K 的）
+  const fresh = [...by.values()].filter(d => ymd(d.bars[d.bars.length - 1].t) === mDate);
+  const ranked = fresh.map(d => ({ d, v: v20(d.bars) })).sort((a, b) => b.v - a.v);
+  const top = new Set(ranked.slice(0, RULE.top).map(x => x.d.s.code));
+  const inUni = c => top.has(c) || CORE.includes(c);
+
+  // 5) 買進名單
+  const held = new Set(positions.map(p => p.code));
+  const cands = [];
+  let nearMiss = [];
+  for (const d of fresh) {
+    const { s, bars } = d;
+    if (!inUni(s.code) || bars.length < 420) continue;
+    const tt = ttState(bars);
+    if (!tt.ready || tt.trend !== 1) continue;
+    const r = rsi(bars, 2), rs = rs60(bars);
+    if (rs == null) continue;
+    const last = bars[bars.length - 1], g = last.raw / last.c;
+    const A = TT.atr(bars, 14)[bars.length - 1] * g;
+    const strong = rs > mRs;
+    const row = {
+      code: s.code, name: s.name, mkt: s.mkt, close: r2(last.raw), rsi2: r2(r), rs60: r2(rs * 100), A: r2(A),
+      ttLower: r2(tt.lower * g), top200: top.has(s.code), core: CORE.includes(s.code), held: held.has(s.code),
+    };
+    if (r < RULE.rsiMax && strong) {
+      const limit = floorTick(last.raw * (1 + RULE.limitPct / 100));
+      row.limit = limit;
+      row.stop = ceilTick(limit - RULE.initAtr * A);
+      row.riskPct = r2(RULE.initAtr * A / limit * 100);   // 碰到停損，這檔跌多少 %
+      cands.push(row);
+    } else if (strong && r < 40) nearMiss.push(row);     // 快符合：明天再跌一點就可能進名單
+  }
+  cands.sort((a, b) => b.rs60 - a.rs60);
+  nearMiss = nearMiss.sort((a, b) => a.rsi2 - b.rsi2).slice(0, 10);
+
+  // 6) 持倉更新
+  const posUpd = positions.map(p => {
+    const d = by.get(p.code);
+    return d ? updatePos(p, d.bars) : { id: p.id, code: p.code, err: '抓不到日線' };
+  });
+
+  // 7) 處理帳：日線 Target Trend 狀態（停損、減碼價由面板和 Worker 的 1 小時判斷另外處理）
+  const hold = HOLD.map(([c, n]) => {
+    const d = by.get(c);
+    if (!d) return { code: c, name: n, err: '抓不到日線' };
+    const tt = ttState(d.bars), last = d.bars[d.bars.length - 1], g = last.raw / last.c;
+    return { code: c, name: n, close: r2(last.raw), date: ymd(last.t), trend: tt.trend, upper: r2(tt.upper * g), lower: r2(tt.lower * g), flip: tt.flipT ? ymd(tt.flipT) : null };
+  });
+
+  const out = {
+    v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
+    universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size },
+    cands, nearMiss, positions: posUpd, hold, secs: Math.round((Date.now() - t0) / 1000),
+  };
+  console.log(`完成：符合 ${cands.length} 檔（大盤${out.buyOk ? '多，可買' : '空，今天不買'}），持倉 ${posUpd.length} 檔，${out.secs} 秒`);
+  for (const c of cands.slice(0, 12)) console.log(`  ${c.code} ${c.name} 收 ${c.close} RSI2 ${c.rsi2} 60日 ${c.rs60}% 上限 ${c.limit} 停損 ${c.stop}`);
+
+  if (process.env.OUT) {
+    const pub = { ...out, positions: [] };    // 存成檔案時不放持倉（GitHub 是公開的）
+    fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true });
+    fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1));
+  }
+  if (KEY) {
+    const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
+    console.log('送到 Worker：HTTP', r.status, (await r.text()).slice(0, 200));
+    if (!r.ok) process.exitCode = 1;
+  }
+}
+
+main().catch(e => { console.error(e); process.exit(1); });

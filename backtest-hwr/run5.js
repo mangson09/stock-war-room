@@ -132,7 +132,7 @@ const EXITS = {
 };
 function tradesSig(X, sig, ex) {
   const B = X.bars, out = [];
-  let i = 260;
+  let i = ex.start || 260;
   while (i < B.length - 1) {
     if (!(isFinite(X.hh250[i]) && isFinite(X.vAvg100[i - 20] || NaN) && isFinite(X.s200[i]) && X.atr[i] && sig(X, i))) { i++; continue; }
     const e = i + 1, P = B[e].o, A = X.atr[i];
@@ -143,6 +143,7 @@ function tradesSig(X, sig, ex) {
       hiC = Math.max(hiC, b.c);
       const stop = Math.max(P - initDist, hiC - ex.trail * A);
       if (b.c < stop) { xi = k; xp = b.c; why = b.c > P ? '移動停利' : '停損'; break; }
+      if (ex.exitFn && k > e && ex.exitFn(X, k)) { xi = k; xp = b.c; why = '訊號出場'; break; }
       if (k - e + 1 >= ex.maxDays) { xi = k; xp = b.c; why = '到期'; break; }
     }
     if (xi == null) { out.open = { si: i, P, A }; break; }
@@ -364,5 +365,5 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'summary5.md'), md.join('\n'));
   console.log(md.join('\n'));
 }
-module.exports = { prep5, tradesSig, sigSet, BASEP, EXITS, stats };
+module.exports = { universe, yahooDaily, depth, prep5, tradesSig, sigSet, BASEP, EXITS, stats };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

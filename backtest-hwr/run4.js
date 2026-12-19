@@ -131,7 +131,7 @@ function trades(X, ex, th = 25) {
     if (xi == null) break;
     const c0 = B[i].c;
     out.push({ code: X.code, X, si: i, e, xi, P, A, fills, rem, xp, why, risk: ex.init * A / P,
-      t: B[e].t, ts: B[i].t, tx: B[xi].t, rs60: i >= 60 ? c0 / B[i - 60].c - 1 : 0, v20: X.v20[i] });
+      t: B[e].t, ts: B[i].t, tx: B[xi].t, rs60: i >= 60 ? c0 / B[i - 60].c - 1 : 0, v20: X.v20[i], rsi: X.rsi2[i] });
     i = xi + 1;
   }
   return out;
@@ -149,7 +149,8 @@ function portfolio(cands, cal, o) {
   // cands: 已通過濾網的交易；o: {risk, maxPos, cap, slip, from, to}
   const byDay = new Map();
   for (const T of cands) { if (T.t < o.from || T.t >= o.to) continue; if (!byDay.has(T.t)) byDay.set(T.t, []); byDay.get(T.t).push(T); }
-  for (const v of byDay.values()) v.sort((a, b) => b.rs60 - a.rs60);
+  const rk = o.rank || ((a, b) => b.rs60 - a.rs60);
+  for (const v of byDay.values()) v.sort(rk);
   let cash = 1, eq = 1, pk = 1, dd = 0;
   const pos = [], curve = [], taken = [];
   let skipped = 0;
@@ -245,6 +246,32 @@ async function main() {
   }
   console.log('trades built');
 
+  if (process.env.MODE === 'pos') {
+    const md5 = [`# 第五輪：同時持股檔數、部位大小、排序方式  ${new Date().toISOString().slice(0, 16)}Z`, '',
+      '高報酬版規則不變（日線TT多＋RSI2<25、隔天開盤買、收盤跌破 最高收盤−3ATR 賣、最多 60 天、大盤TT多、60日比大盤強）。只改：最多同時幾檔、每筆冒多少、單檔上限（100%÷檔數）、同一天訊號太多時先買誰。', ''];
+    const RANKS = { '60日最強先買': (a, b) => b.rs60 - a.rs60, 'RSI2最低先買': (a, b) => a.rsi - b.rsi, '成交值最大先買': (a, b) => b.v20 - a.v20 };
+    const H5 = '| 檔數 | 每筆風險 | 單檔上限 | 排序 | 前段年化 / 回落 | 後段年化 | 後段每月 | 後段賺錢月 | 後段回落 | 後段最差月 | 後段月賺≥10% | 最近3年 年化 / 回落 |\n|---|---|---|---|---|---|---|---|---|---|---|---|';
+    for (const [un, key] of [['前三輪 73 檔', 'E 不分批、移動3ATR|2.5'], ['當時成交值前 200', 'E 不分批、移動3ATR|3']]) {
+      const c = TR[key].filter(T => UNIS[un](T) && REG['大盤TT多'](T) && LEAD['比大盤強(60日)'](T));
+      const res = [];
+      for (const N of [2, 3, 4, 5, 6, 8, 10]) for (const [rn, risk] of [['1%', 0.01], ['2%', 0.02], ['不限(直接放滿上限)', 9]]) for (const [kn, rank] of Object.entries(RANKS)) {
+        if (kn !== '60日最強先買' && rn !== '2%') continue;   // 排序只在 2% 風險下比較，避免表太長
+        const o = { risk, maxPos: N, cap: Math.min(1, 1 / N), slip: 0.001, rank };
+        const ins = portfolio(c, cal, { ...o, from: FROM, to: SPLIT }), oos = portfolio(c, cal, { ...o, from: SPLIT, to: END }), r3 = portfolio(c, cal, { ...o, from: R3, to: END });
+        res.push({ N, rn, kn, ins, oos, r3, cap: o.cap });
+      }
+      md5.push(`## ${un}`, '', H5);
+      for (const r of res) md5.push(`| ${r.N} | ${r.rn} | ${(r.cap * 100).toFixed(0)}% | ${r.kn} | ${sg(r.ins.cagr)}% / ${f1(r.ins.dd)}% | ${sg(r.oos.cagr)}% | ${sg(r.oos.mAvg)}% | ${f1(r.oos.mPos)}% | ${f1(r.oos.dd)}% | ${sg(r.oos.mWorst)}% | ${f1(r.oos.m10)}% | ${sg(r.r3.cagr)}% / ${f1(r.r3.dd)}% |`);
+      md5.push('');
+      // 逐年（2% 風險、60日最強）N=3 vs 8
+      const yrs = N => { const o = { risk: 0.02, maxPos: N, cap: Math.min(1, 1 / N), slip: 0.001 }; const p = portfolio(c, cal, { ...o, from: FROM, to: END }); const y = new Map(); for (const x of p.mr) { const k = x.m.slice(0, 4); y.set(k, (y.get(k) || 1) * (1 + x.r)); } return y; };
+      const y3 = yrs(3), y5 = yrs(5), y8 = yrs(8);
+      md5.push(`### ${un}：逐年（每筆冒 2%）`, '', '| 年 | 3 檔 | 5 檔 | 8 檔 |', '|---|---|---|---|', ...[...y8.keys()].map(k => `| ${k} | ${sg(((y3.get(k) || 1) - 1) * 100)}% | ${sg(((y5.get(k) || 1) - 1) * 100)}% | ${sg(((y8.get(k) || 1) - 1) * 100)}% |`), '');
+    }
+    fs.writeFileSync(path.join(OUT, 'summary5.md'), md5.join('\n'));
+    console.log(md5.join('\n'));
+    return;
+  }
   // ---- 1. 單筆層級：各出場法的勝率（前 200 大、不看大盤） ----
   md.push('## 1. 每一筆交易的勝率（當時成交值前 200 大，含滑價每邊 0.1%）', '', '| 出場方式 | 初始停損 | 筆數 | 勝率 | 每筆平均 | 平均賺/平均賠 | 2015～ 勝率 | 2015～ 每筆 |', '|---|---|---|---|---|---|---|---|');
   for (const key of Object.keys(TR)) {

@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['backtest-hwr/run.js', 'backtest-hwr/run2.js', 'backtest-hwr/run3.js', '.github/workflows/hwr-backtest.yml']
+    paths: ['backtest-hwr/run.js', 'backtest-hwr/run2.js', 'backtest-hwr/run3.js', 'backtest-hwr/run4.js', '.github/workflows/hwr-backtest.yml']
 permissions:
   contents: write
 concurrency: hwr-bt-${{ github.ref }}
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,6 +19,7 @@ jobs:
           node-version: 20
       - name: 跑回測
         run: |
+          if git log -1 --pretty=%B | grep -q '\[r4\]'; then node --max-old-space-size=12000 backtest-hwr/run4.js; exit 0; fi
           node backtest-hwr/run3.js
           node backtest-hwr/run2.js
           if git log -1 --pretty=%B | grep -q '\[r1\]'; then node backtest-hwr/run.js; fi

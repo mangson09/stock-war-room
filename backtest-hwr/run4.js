@@ -246,6 +246,79 @@ async function main() {
   }
   console.log('trades built');
 
+  if (process.env.MODE === 'margin') {
+    // 60 萬資金、零股 vs 融資（上市融資 6 成、上櫃 5 成；維持率 130%；年息 6.5%）
+    const C0 = 600000;
+    const isOTC = new Set(uni.filter(u => /\.TWO$/.test(u.yf)).map(u => u.code));
+    function pm(cands, o) {
+      const byDay = new Map();
+      for (const T of cands) { if (T.t < o.from || T.t >= o.to) continue; if (!byDay.has(T.t)) byDay.set(T.t, []); byDay.get(T.t).push(T); }
+      for (const v of byDay.values()) v.sort((a, b) => b.rs60 - a.rs60);
+      let cash = C0, eq = C0, pk = C0, dd = 0, lastD = null, intPaid = 0, nTaken = 0, nSkipLot = 0, nGuard = 0, nCall = 0;
+      const pos = [], me = new Map(), wins = [];
+      for (const d of cal) {
+        if (d < o.from || d >= o.to) continue;
+        if (lastD != null) { const loan = pos.reduce((s, p) => s + p.loan, 0); const it = loan * o.rate * (d - lastD) / 864e5 / 365; cash -= it; intPaid += it; }
+        lastD = d;
+        for (const T of byDay.get(d) || []) {
+          if (pos.length >= o.maxPos || pos.some(p => p.T.code === T.code)) continue;
+          const fin = o.margin ? (isOTC.has(T.code) ? 0.5 : 0.6) : 0;
+          if (o.margin && o.guard && T.risk > (1 - fin * 1.3) - 0.03) { nGuard++; if (o.guardSkip) continue; }
+          const useMargin = o.margin && !(o.guard && T.risk > (1 - fin * 1.3) - 0.03);
+          const f = useMargin ? fin : 0;
+          let val = Math.min(o.cap * eq, o.risk * eq / T.risk);          // 部位市值
+          const px = T.P * (1 + o.slip);
+          let sh = val / px;
+          if (useMargin || o.wholeLot) { sh = Math.floor(sh / 1000) * 1000; if (sh < 1000) { nSkipLot++; continue; } }
+          const gross = sh * px, own = gross * (1 - f) + gross * FEE, loan = gross * f;
+          if (own > cash) { continue; }
+          cash -= own; pos.push({ T, sh0: sh, sh, loan0: loan, loan, own, got: 0, fin: f }); nTaken++;
+          if (f > 0) { const B = T.X.bars; let mn = Infinity; for (let k = T.e; k <= T.xi; k++) mn = Math.min(mn, B[k].c); if (mn < T.P * f * 1.3) nCall++; }
+        }
+        for (let j = pos.length - 1; j >= 0; j--) {
+          const p = pos[j], T = p.T, B = T.X.bars;
+          p.fd = p.fd || new Set();
+          T.fills.forEach((fl, fi) => { if (!p.fd.has(fi) && B[fl.k].t <= d) { p.fd.add(fi); const q = p.sh0 * fl.f; const g = q * fl.px * (1 - o.slip) * (1 - FEE - TAX); const rep = p.loan0 * fl.f; cash += g - rep; p.loan -= rep; p.got += g - rep; p.sh -= q; } });
+          if (T.tx <= d) { const g = p.sh * T.xp * (1 - o.slip) * (1 - FEE - TAX); cash += g - p.loan; p.got += g - p.loan; wins.push(p.got > p.own ? 1 : 0); pos.splice(j, 1); }
+        }
+        let mv = 0;
+        for (const p of pos) { const k = p.T.X.idx.get(d); const c = k != null ? p.T.X.bars[k].c : (p.last || p.T.P); p.last = c; mv += p.sh * c - p.loan; }
+        eq = cash + mv; pk = Math.max(pk, eq); dd = Math.min(dd, eq / pk - 1);
+        me.set(ymd(d).slice(0, 7), eq);
+      }
+      const mr = []; let prev = C0; for (const [m, e] of me) { mr.push(e / prev - 1); prev = e; }
+      const yrs = me.size / 12, srt = mr.slice().sort((a, b) => a - b);
+      return { cagr: (Math.pow(eq / C0, 1 / yrs) - 1) * 100, mAvg: mr.reduce((s, x) => s + x, 0) / mr.length * 100, dd: dd * 100, worst: srt[0] * 100, n: nTaken, win: wins.reduce((s, x) => s + x, 0) / Math.max(1, wins.length) * 100,
+        intPct: intPaid / C0 / yrs * 100, nSkipLot, nGuard, nCall };
+    }
+    const md6 = [`# 第六輪：60 萬資金，零股 vs 融資  ${new Date().toISOString().slice(0, 16)}Z`, '', '起始資金 600,000；高報酬版規則不變；最多 8 檔；年息 6.5%；上市融資 6 成、上櫃 5 成；整股 1000 股；滑價每邊 0.1%', ''];
+    const H6 = '| 做法 | 期間 | 年化 | 每月平均 | 最大回落 | 最差月 | 勝率 | 買進筆數 | 因不足一張跳過 | 停損低於斷頭價(用現股) | 抱著期間曾跌破斷頭價 | 每年利息(占本金) |\n|---|---|---|---|---|---|---|---|---|---|---|---|';
+    const MODES = [
+      ['現股零股・冒1%・單檔15%', { risk: 0.01, cap: 0.15 }],
+      ['現股零股・冒2%・單檔25%', { risk: 0.02, cap: 0.25 }],
+      ['現股整張・冒1%・單檔15%', { risk: 0.01, cap: 0.15, wholeLot: true }],
+      ['融資整張・冒1%・單檔15%', { risk: 0.01, cap: 0.15, margin: true }],
+      ['融資整張・冒1%・單檔15%・停損太遠改現股', { risk: 0.01, cap: 0.15, margin: true, guard: true }],
+      ['融資整張・冒2%・單檔40%（市值）', { risk: 0.02, cap: 0.4, margin: true, guard: true }],
+      ['融資整張・冒3%・單檔60%（市值）', { risk: 0.03, cap: 0.6, margin: true, guard: true }],
+    ];
+    for (const [un, key] of [['前三輪 73 檔', 'E 不分批、移動3ATR|2.5'], ['當時成交值前 200', 'E 不分批、移動3ATR|3']]) {
+      const c = TR[key].filter(T => UNIS[un](T) && REG['大盤TT多'](T) && LEAD['比大盤強(60日)'](T));
+      md6.push(`## ${un}`, '', H6);
+      for (const [mn, m] of MODES) for (const [pn, a, b] of [['2015～2026', SPLIT, END], ['最近 3 年', R3, END]]) {
+        const r = pm(c, { ...m, maxPos: 8, slip: 0.001, rate: 0.065, from: a, to: b });
+        md6.push(`| ${mn} | ${pn} | ${sg(r.cagr)}% | ${sg(r.mAvg)}% | ${f1(r.dd)}% | ${sg(r.worst)}% | ${f1(r.win)}% | ${r.n} | ${r.nSkipLot} | ${r.nGuard} | ${r.nCall} | ${f1(r.intPct)}% |`);
+      }
+      md6.push('');
+      // 停損距離分布（2015～）
+      const rk = c.filter(T => T.t >= SPLIT).map(T => T.risk).sort((x, y) => x - y);
+      const q = f => (rk[Math.floor(f * (rk.length - 1))] * 100).toFixed(1) + '%';
+      md6.push(`停損距離（2.5ATR ÷ 進場價）分布：25% ${q(0.25)}、中位數 ${q(0.5)}、75% ${q(0.75)}、90% ${q(0.9)}；超過 19%（上市融資斷頭線 22% 再留 3%）的比例 ${(rk.filter(x => x > 0.19).length / rk.length * 100).toFixed(0)}%`, '');
+    }
+    fs.writeFileSync(path.join(OUT, 'summary6.md'), md6.join('\n'));
+    console.log(md6.join('\n'));
+    return;
+  }
   if (process.env.MODE === 'pos') {
     const md5 = [`# 第五輪：同時持股檔數、部位大小、排序方式  ${new Date().toISOString().slice(0, 16)}Z`, '',
       '高報酬版規則不變（日線TT多＋RSI2<25、隔天開盤買、收盤跌破 最高收盤−3ATR 賣、最多 60 天、大盤TT多、60日比大盤強）。只改：最多同時幾檔、每筆冒多少、單檔上限（100%÷檔數）、同一天訊號太多時先買誰。', ''];

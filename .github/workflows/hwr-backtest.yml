@@ -1,0 +1,30 @@
+# 高勝率方法研究（京元電子＋30 檔驗證），結果存回同一分支的 backtest-hwr/output/
+name: 高勝率方法回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest-hwr/run.js', '.github/workflows/hwr-backtest.yml']
+permissions:
+  contents: write
+concurrency: hwr-bt-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 跑回測
+        run: node backtest-hwr/run.js
+      - name: 把結果存回分支
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add backtest-hwr/output || true
+          git commit -m "高勝率回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git pull --rebase || true
+          git push

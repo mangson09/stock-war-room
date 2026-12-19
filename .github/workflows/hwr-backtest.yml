@@ -27,7 +27,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          cp -r backtest-hwr/output /tmp/hwr-out
+          git fetch origin "$GITHUB_REF_NAME"
+          git reset --hard FETCH_HEAD
+          mkdir -p backtest-hwr/output && cp -r /tmp/hwr-out/. backtest-hwr/output/
           git add backtest-hwr/output || true
           git commit -m "高勝率回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
-          git pull --rebase || true
           git push

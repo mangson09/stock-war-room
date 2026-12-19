@@ -77,21 +77,26 @@ async function main() {
 
   // ---- 3. 帳戶模擬 ----
   md.push('## 3. 帳戶模擬（每筆冒 1% 風險＝停損距離 2.5ATR、單筆最多 20% 資金、資金用完就不接）', '', '| 範圍 | 期間 | 接的筆數 | 跳過 | 期末資產倍數 | 最大回落 | 每月平均 | 每月中位數 | 最好月 | 最差月 | 賺錢月份 | 年化 |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
-  const accRow = (lab, tr, from, risk = 0.01) => {
+  const accRow = (lab, tr, from, risk = 0.01, maxPos = 99) => {
     const t = tr.filter(x => x.t >= from).sort((a, b) => a.t - b.t);
-    const a = account(t, risk, 0.2), m = [...a.months.values()].sort((x, y) => x - y);
+    const a = account(t, risk, 0.2, maxPos), m = [...a.months.values()].sort((x, y) => x - y);
     const yrs = (Date.now() - from) / (365.25 * 86400e3);
     md.push(`| ${lab} | ${ymd(from).slice(0, 4)}～ | ${a.taken} | ${a.skipped} | ${a.eq.toFixed(2)} | ${f1(a.dd)}% | ${sg(m.reduce((s, x) => s + x, 0) / (yrs * 12) * 100)}% | ${sg((m[m.length >> 1] || 0) * 100)}% | ${sg(m[m.length - 1] * 100)}% | ${sg(m[0] * 100)}% | ${(m.filter(x => x > 0).length / Math.max(1, m.length) * 100).toFixed(0)}% | ${sg((Math.pow(a.eq, 1 / yrs) - 1) * 100)}% |`);
     return a;
   };
+  const MK = [...run(A, { ...FINAL, mkt: true }), ...run(H, { ...FINAL, mkt: true })];
+  const ALLF = [...F, ...FH];
   for (const from of [Date.UTC(2004, 0, 1), SPLIT, R3]) {
-    accRow('只做京元', FK, from); accRow('保留組 40 檔', FH, from); accRow('66 檔', [...F, ...FH], from); accRow('66 檔・每筆冒 2%', [...F, ...FH], from, 0.02);
+    accRow('只做京元', FK, from); accRow('保留組 40 檔', FH, from); accRow('66 檔', ALLF, from); accRow('66 檔・每筆冒 0.5%', ALLF, from, 0.005);
+    accRow('66 檔・最多同時 5 檔', ALLF, from, 0.01, 5);
+    accRow('66 檔＋大盤TT多才買', MK, from); accRow('66 檔＋大盤TT多・最多 5 檔', MK, from, 0.01, 5); accRow('66 檔＋大盤TT多・冒 0.5%', MK, from, 0.005);
   }
   md.push('');
   // 66 檔逐年（帳戶 1%）
-  const a66 = account([...F, ...FH].sort((a, b) => a.t - b.t), 0.01, 0.2);
-  const yr = new Map(); for (const [m, v] of a66.months) { const y = m.slice(0, 4); yr.set(y, (yr.get(y) || 0) + v); }
-  md.push('### 66 檔帳戶逐年（每筆冒 1%；各月報酬加總）', '', '| 年 | 損益 |', '|---|---|', ...[...yr.entries()].sort().map(([y, v]) => `| ${y} | ${sg(v * 100)}% |`), '');
+  const yearly = tr => { const a = account(tr.slice().sort((x, y) => x.t - y.t), 0.01, 0.2, 5); const yr = new Map(); for (const [m, v] of a.months) { const y = m.slice(0, 4); yr.set(y, (yr.get(y) || 1) * (1 + v)); } return yr; };
+  const y1 = yearly(ALLF), y2 = yearly(MK), yk = yearly(FK);
+  const ys = [...new Set([...y1.keys(), ...y2.keys()])].sort();
+  md.push('### 帳戶逐年（每筆冒 1%、最多同時 5 檔；各月報酬連乘）', '', '| 年 | 66 檔 | 66 檔＋大盤TT多 | 只做京元 |', '|---|---|---|---|', ...ys.map(y => `| ${y} | ${sg(((y1.get(y) || 1) - 1) * 100)}% | ${sg(((y2.get(y) || 1) - 1) * 100)}% | ${sg(((yk.get(y) || 1) - 1) * 100)}% |`), '');
 
   // ---- 4. 京元明細＋明天要看的價位 ----
   md.push('## 4. 京元最近 20 筆（定案規則，價格為還原權值）', '', '| 進場日 | 進場價 | 出場日 | 出場價 | 淨報酬 | 第一批 | 天數 | 原因 |', '|---|---|---|---|---|---|---|---|');

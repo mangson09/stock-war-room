@@ -85,7 +85,7 @@ function stats(tr) {
     avgR: tr.reduce((s, t) => s + t.r / t.risk, 0) / tr.length };
 }
 // 帳戶：每筆冒 1% 風險、單筆最多 20% 資金，依時間順序；同時持有多檔時資金不足就跳過
-function account(tr, riskPct = 0.01, cap = 0.2) {
+function account(tr, riskPct = 0.01, cap = 0.2, maxPos = 99) {
   const ev = [];
   // 同一天：先處理之前買的出場、再進場、最後處理當天買當天賣的出場
   tr.forEach((t, j) => { ev.push({ t: t.t, k: 0, o: 1, j }); ev.push({ t: t.tx, k: 1, o: t.tx === t.t ? 2 : 0, j }); });
@@ -97,7 +97,7 @@ function account(tr, riskPct = 0.01, cap = 0.2) {
     const t = tr[v.j];
     if (v.k === 0) {
       const w = Math.min(cap, riskPct / t.risk);
-      if (used + w > 1) { skipped++; continue; }
+      if (used + w > 1 || open.size >= maxPos) { skipped++; continue; }
       used += w; open.set(v.j, { w, eq0: eq }); taken++;
     } else if (open.has(v.j)) {
       const o = open.get(v.j); open.delete(v.j); used -= o.w;

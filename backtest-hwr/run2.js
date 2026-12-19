@@ -101,8 +101,8 @@ function account(tr, riskPct = 0.01, cap = 0.2) {
       used += w; open.set(v.j, { w, eq0: eq }); taken++;
     } else if (open.has(v.j)) {
       const o = open.get(v.j); open.delete(v.j); used -= o.w;
-      const pnl = o.w * o.eq0 * t.r; eq += pnl;
-      const m = ymd(t.tx).slice(0, 7); months.set(m, (months.get(m) || 0) + pnl);
+      const pnl = o.w * o.eq0 * t.r; const before = eq; eq += pnl;
+      const m = ymd(t.tx).slice(0, 7); months.set(m, (months.get(m) || 0) + pnl / before);   // 當月報酬（以當時資產為分母）
       pk = Math.max(pk, eq); dd = Math.min(dd, eq / pk - 1);
     }
   }

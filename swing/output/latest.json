@@ -1,0 +1,174 @@
+{
+ "v": 1,
+ "date": "2026-12-18",
+ "made": "2026-12-19T12:43:09.152Z",
+ "rule": {
+  "rsiMax": 25,
+  "initAtr": 2.5,
+  "trailAtr": 3,
+  "maxDays": 60,
+  "slots": 8,
+  "capPct": 15,
+  "top": 200,
+  "limitPct": 1
+ },
+ "market": {
+  "date": "2026-12-18",
+  "close": 38437.38,
+  "trend": -1,
+  "upper": 39023.08,
+  "lower": 36937.27,
+  "rs60": -18.53,
+  "flip": "2026-12-07"
+ },
+ "buyOk": false,
+ "universe": {
+  "listed": 854,
+  "fetched": 851,
+  "fresh": 846,
+  "top": 200
+ },
+ "cands": [
+  {
+   "code": "2221",
+   "name": "大甲",
+   "mkt": "otc",
+   "close": 127,
+   "rsi2": 23.08,
+   "rs60": -9.29,
+   "A": 13.16,
+   "ttLower": 118.42,
+   "top200": true,
+   "core": false,
+   "held": false,
+   "limit": 128,
+   "stop": 95.1,
+   "riskPct": 25.71
+  }
+ ],
+ "nearMiss": [
+  {
+   "code": "2610",
+   "name": "華航",
+   "mkt": "tse",
+   "close": 21.3,
+   "rsi2": 28.72,
+   "rs60": 5.19,
+   "A": 0.84,
+   "ttLower": 20.56,
+   "top200": true,
+   "core": false,
+   "held": false
+  },
+  {
+   "code": "4904",
+   "name": "遠傳",
+   "mkt": "tse",
+   "close": 103.5,
+   "rsi2": 33.56,
+   "rs60": -2.36,
+   "A": 2.91,
+   "ttLower": 102.52,
+   "top200": true,
+   "core": false,
+   "held": false
+  },
+  {
+   "code": "2468",
+   "name": "華經",
+   "mkt": "tse",
+   "close": 71.1,
+   "rsi2": 34.63,
+   "rs60": 52.74,
+   "A": 6.81,
+   "ttLower": 67.93,
+   "top200": true,
+   "core": false,
+   "held": false
+  }
+ ],
+ "positions": [],
+ "hold": [
+  {
+   "code": "2344",
+   "name": "華邦電",
+   "close": 101.5,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 113.59,
+   "lower": 96.37,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "2351",
+   "name": "順德",
+   "close": 113.5,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 120.58,
+   "lower": 103.97,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "2449",
+   "name": "京元電子",
+   "close": 171,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 183.31,
+   "lower": 154.99,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "2472",
+   "name": "立隆電",
+   "close": 138,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 146.91,
+   "lower": 123.34,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "6451",
+   "name": "訊芯-KY",
+   "close": 203.5,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 233.82,
+   "lower": 184.83,
+   "flip": "2026-12-14"
+  },
+  {
+   "code": "3363",
+   "name": "上詮",
+   "close": 236,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 282.58,
+   "lower": 215.52,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "4991",
+   "name": "環宇-KY",
+   "close": 229,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 271.6,
+   "lower": 214.95,
+   "flip": "2026-12-11"
+  },
+  {
+   "code": "2330",
+   "name": "台積電",
+   "close": 2125,
+   "date": "2026-12-18",
+   "trend": -1,
+   "upper": 2138.54,
+   "lower": 2028.21,
+   "flip": "2026-12-07"
+  }
+ ],
+ "secs": 16
+}

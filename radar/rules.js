@@ -218,7 +218,7 @@ function levels(P, d, ttNow) {
   push(h20, '20 日高點'); push(l20, '20 日低點');
   let h5 = -Infinity, l5 = Infinity; for (let k = j - 4; k <= j; k++) { h5 = Math.max(h5, a[k].h); l5 = Math.min(l5, a[k].l); }
   push(h5, '5 日高點'); push(l5, '5 日低點');
-  if (ttNow) { push(ttNow.upper, '日線翻多價'); push(ttNow.lower, '日線翻空價'); }
+  if (ttNow) { if (ttNow.trend !== 1) push(ttNow.upper, '日線翻多價'); else push(ttNow.lower, '日線翻空價'); }
   for (let k = j; k > j - 20 && k > 0; k--) {   // 還沒補的跳空缺口
     if (a[k].l > a[k - 1].h) { let filled = false; for (let z = k + 1; z <= j; z++) if (a[z].l <= a[k - 1].h) filled = true; if (!filled) push(a[k - 1].h, `${a[k].d.slice(5)} 跳空缺口下緣`); }
     if (a[k].h < a[k - 1].l) { let filled = false; for (let z = k + 1; z <= j; z++) if (a[z].h >= a[k - 1].l) filled = true; if (!filled) push(a[k - 1].l, `${a[k].d.slice(5)} 跳空缺口上緣`); }

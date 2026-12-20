@@ -19,14 +19,14 @@ concurrency: radar-${{ github.ref }}
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: 台股籌碼資料快取（不用每天從頭抓）
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: radar/data
           key: radar-data-${{ github.ref_name }}-${{ github.run_id }}
@@ -34,11 +34,19 @@ jobs:
             radar-data-${{ github.ref_name }}-
             radar-data-
       - name: 執行
+        timeout-minutes: 240
         env:
           WAR_KEY: ${{ github.event_name != 'push' && secrets.WAR_KEY || '' }}
           WORKER_URL: ${{ vars.WORKER_URL }}
           MODE: ${{ github.event_name == 'push' && 'backtest' || github.event_name == 'schedule' && (github.event.schedule == '40 13 * * 1-5' && 'eve' || 'morn') || inputs.mode }}
         run: node radar/run.js "$MODE"
+      # 就算中途失敗或逾時，已經抓到的資料也先存起來，下次接著補
+      - name: 存資料快取
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: radar/data
+          key: radar-data-${{ github.ref_name }}-${{ github.run_id }}
       # 在測試分支上：把回測結果和今天的雷達存回分支，方便檢查
       - name: 今天的雷達（測試分支）
         if: github.event_name == 'push'

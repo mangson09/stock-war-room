@@ -47,7 +47,7 @@ jobs:
         with:
           path: radar/data
           key: radar-data-${{ github.ref_name }}-${{ github.run_id }}
-      # 在測試分支上：把回測結果和今天的雷達存回分支，方便檢查
+      # 在測試分支上：把回測結果、今天的雷達、台股歷史資料庫（radar/data）存回分支；之後回測直接用，不用重抓
       - name: 今天的雷達（測試分支）
         if: github.event_name == 'push'
         env:
@@ -58,9 +58,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
-          cp -r radar/output /tmp/radar-out
+          cp -r radar/output /tmp/radar-out && cp -r radar/data /tmp/radar-data
           git fetch origin "$GITHUB_REF_NAME" && git reset --hard FETCH_HEAD
-          mkdir -p radar/output && cp -r /tmp/radar-out/* radar/output/
-          git add -f radar/output
+          mkdir -p radar/output radar/data && cp -r /tmp/radar-out/* radar/output/ && cp -r /tmp/radar-data/* radar/data/
+          git add -f radar/output radar/data
           git commit -m "總經雷達回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
           git push

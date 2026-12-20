@@ -20,7 +20,7 @@ const { pct, fmt, r2 } = R;
 // 期交所夜盤（台指期近月）：盤前模式用
 async function nightSession() {
   try {
-    const r = await fetch('https://openapi.taifex.com.tw/v1/DailyMarketReportFut', { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    const r = await fetch('https://openapi.taifex.com.tw/v1/DailyMarketReportFut', { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(30000) });
     const j = await r.json();
     const rows = j.filter(x => (x.Contract || x.ContractCode || '').trim() === 'TX' && /盤後|After/i.test(x.TradingSession || '') && !/\//.test(x.ContractMonth || x['ContractMonth(Week)'] || ''));
     if (!rows.length) { console.log('夜盤：找不到台指期盤後資料，欄位樣本', JSON.stringify(j[0]).slice(0, 400)); return null; }
@@ -177,7 +177,7 @@ async function main() {
   console.log(JSON.stringify(out, null, 1));
   if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(out, null, 1)); }
   if (KEY) {
-    const r = await fetch(WORKER + '/radar/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
+    const r = await fetch(WORKER + '/radar/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out), signal: AbortSignal.timeout(60000) });
     console.log('送到 Worker：HTTP', r.status, (await r.text()).slice(0, 200));
     if (!r.ok) process.exitCode = 1;
   }

@@ -27,7 +27,7 @@ async function get(url, opt = {}, { twse = false, text = false, tries = 4 } = {}
   for (let k = 0; k < tries; k++) {
     if (twse) { const w = lastTwse + 2300 - Date.now(); if (w > 0) await sleep(w); lastTwse = Date.now(); }
     try {
-      const r = await fetch(url, { ...opt, headers: { ...UA, ...(opt.headers || {}) } });
+      const r = await fetch(url, { ...opt, headers: { ...UA, ...(opt.headers || {}) }, signal: AbortSignal.timeout(45000) });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       if (text) return Buffer.from(await r.arrayBuffer());
       return await r.json();
@@ -182,7 +182,7 @@ async function update({ until, start } = {}) {
       Object.assign(rec, { red, black, above20: cnt ? Math.round(above / cnt * 1000) / 10 : null, newLow });
       days.push(rec);
       st.last = d;
-      if (++n % 20 === 0) { fs.writeFileSync(DAYS, JSON.stringify(days)); fs.writeFileSync(STATE, JSON.stringify(st)); console.log('…', d); }
+      if (++n % 20 === 0) { fs.writeFileSync(DAYS, JSON.stringify(days)); fs.writeFileSync(STATE, JSON.stringify(st)); console.log('…', d, Math.round(process.uptime()) + ' 秒'); }
     } catch (e) {
       console.log('這天失敗，先停下（下次再補）', d, e.message);
       break;

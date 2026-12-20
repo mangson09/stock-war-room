@@ -16,7 +16,7 @@ const SYMS = {
 async function getJson(url) {
   let last;
   for (let k = 0; k < 3; k++) {
-    try { const r = await fetch(url, { headers: UA }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    try { const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     catch (e) { last = e; await sleep(1500 * (k + 1)); }
   }
   throw last;

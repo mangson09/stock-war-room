@@ -130,7 +130,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 
   <div class="notice" style="border-color:var(--short);font-size:13px;">
     <b>📦 處理帳（舊持股）：不加碼、不開新倉，不佔波段帳的 8 格。</b><br>
-    出場規則：① 深套的股票趁<b>反彈</b>分批減碼（碰到 1 小時翻多價、週線壓力區或目標價），不要在急跌時一次全賣；
+    出場規則：① 深套的股票趁<b>反彈</b>分批減碼（第一批掛近期壓力價＝月線或 10 日最高收盤，再來週線壓力區），不要在急跌時一次全賣；
     ② 停損一律看<b>收盤</b>（1 小時看 1 小時收盤、日線看日線收盤），盤中碰到不算；③ 每次賣 <b>1/3</b>，不要一天全部出清。
   </div>
 
@@ -406,6 +406,27 @@ function targetList(sym, r, price) {
 }
 function allHit(r) { return r && r.signal && r.signal.hits.every(Boolean); }
 function pct(a, b) { return ((a - b) / b * 100).toFixed(1) + '%'; }
+// 第一批（1/3）減碼價：近期壓力 = 月線（20 日均線）或近 10 天最高收盤，取「比收盤高 0.5% 以上、又在漲停 9.5% 內」最近的一個
+// （2026-12-21 回測：深套股用這個當第一批，比 1 小時翻多價、Target Trend T1 目標價都穩）
+function firstBatch(sym) {
+  let b = rawBars[sym.code] && rawBars[sym.code].d1;
+  if (!b || b.length < 22) return null;
+  const now = Date.now(), tw = new Date(now + 8 * 3600e3), twH = tw.getUTCHours() + tw.getUTCMinutes() / 60;
+  // 盤中：今天那根還沒收完，用昨天收盤算（13:30 收盤後才換成今天收盤 → 明天的掛單）
+  if (twDayStart(b[b.length - 1].t) === twDayStart(now) && twH < 13.5) b = b.slice(0, -1);
+  const n = b.length, base = b[n - 1].c;
+  const ma20 = b.slice(n - 20).reduce((a, x) => a + x.c, 0) / 20;
+  const hi10 = Math.max(...b.slice(n - 10).map(x => x.c));
+  const ok = [ma20, hi10].filter(v => v >= base * 1.005 && v <= base * 1.095);
+  const price = ok.length ? Math.min(...ok) : null;
+  return { base, ma20, hi10, price, src: price == null ? '' : (price === ma20 ? '月線' : '近 10 天最高收盤') };
+}
+function firstBatchRow(sym, h) {
+  const f = firstBatch(sym);
+  if (!f) return null;
+  if (f.price == null) return ['第一批 1/3', `月線 ${px(sym, f.ma20)}、10 日高 ${px(sym, f.hi10)} 都不在一天漲停範圍內，先用 1 小時翻多價 <b>${px(sym, h.upper)}</b>（${pct(h.upper, f.base)}）`];
+  return ['第一批 1/3', `限價 <b>${px(sym, f.price)}</b>（${f.src}，比收盤 ${px(sym, f.base)} 高 ${pct(f.price, f.base)}）；沒成交就每天照新收盤重算`];
+}
 
 function buildPlan(sym) {
   const R = results[sym.code] || {};
@@ -452,6 +473,7 @@ function buildPlan(sym) {
   } else if (D === -1 && H === 1) {
     title = '🟠 空頭中的反彈（日線空、1 小時多）';
     action = '趁反彈分批減碼（每次 1/3）';
+    { const fb = sym.isIndex ? null : firstBatchRow(sym, h); if (fb) rows.push(fb); }
     rows.push(['減碼區', `${allHit(h) ? '1 小時目標都已達成，已在壓力區' : '1 小時 ' + targetList(sym, h, price)}；日線翻多門檻 <b>${px(sym, d.upper)}</b>（${pct(d.upper, price)}）是最強壓力`]);
     rows.push(['反彈結束', `1 小時收盤跌破 <b>${px(sym, h.lower)}</b>（${pct(h.lower, price)}）= 這波反彈結束，還沒減碼的等下一次反彈`]);
     rows.push(['翻多條件', `日線收盤站上 <b>${px(sym, d.upper)}</b> 才算翻多，屆時剩餘部位可改續抱`]);
@@ -459,6 +481,7 @@ function buildPlan(sym) {
   } else {
     title = '🔴 空方（日線、1 小時都偏空）';
     action = '不加碼；等反彈再減碼，不要殺低';
+    { const fb = sym.isIndex ? null : firstBatchRow(sym, h); if (fb) rows.push(fb); }
     rows.push(['壓力', `1 小時翻多門檻 <b>${px(sym, h.upper)}</b>（${pct(h.upper, price)}）、日線翻多門檻 <b>${px(sym, d.upper)}</b>（${pct(d.upper, price)}）`]);
     rows.push(['下跌目標', allHit(d) ? '日線三個下跌目標都已達成，跌勢可能接近尾聲，留意日線翻多門檻' : `日線 ${targetList(sym, d, price)}`]);
     size = '處理帳：不加碼';

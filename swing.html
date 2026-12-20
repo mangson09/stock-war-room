@@ -153,7 +153,7 @@ function renderCands() {
         <span class="k">限價</span><span>≤ <b>${W.px(c.limit)}</b>（昨收 +3%；09:05 沒成交就刪單）</span>
         <span class="k">股數</span><span>${sz}</span>
         <span class="k">停損</span><span>收盤 &lt; <b>${W.px(c.stop)}</b>（−${c.riskPct.toFixed(1)}%）${c.riskPct > 15 ? '<span class="tag yellow">停損很遠</span>' : ''}</span>
-        <span class="k">之後</span><span>漲上去改用移動停利：最高收盤 − 3×ATR（ATR ${W.px(c.A)}）</span>
+        <span class="k">之後</span><span>收盤漲到 <b>${W.px(c.limit + 0.5 * c.A)}</b> 以上，停損線開始跟著往上：停損 = 買進後最高收盤 − <b>${W.px(3 * c.A)}</b> 元，每天收盤後自動上調，Telegram 會推新的停損價</span>
         <span class="k">指標</span><span class="muted">RSI2 ${c.rsi2.toFixed(1)}｜60 日 ${W.pct(c.rs60)}（大盤 ${W.pct(sc.market.rs60)}）｜日線翻空價 ${W.px(c.ttLower)}</span>
       </div>
       <div class="actions"><button class="btn good" onclick="showBuy('${c.code}')">✓ 已買</button></div>
@@ -207,7 +207,7 @@ function renderPos() {
         <span class="k">買進</span><span>${W.md(p.date)} @ <b>${W.px(p.price)}</b>・${W.sharesTxt(p.shares)}（${W.money(p.price * p.shares)}）</span>
         <span class="k">停損線</span><span>${p.stop ? `收盤 &lt; <b>${W.px(p.stop)}</b>（距離 ${W.pct(dist)}）${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
         <span class="k">持有</span><span>第 <b>${day}</b> / 60 天<div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
-        <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜ATR ${W.px(p.A)}` : ''}${p.err ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
+        <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜移動停利線 = ${W.px(p.hiClose)} − ${W.px(3 * p.A)} = ${W.px(p.hiClose - 3 * p.A)}${p.trailOn ? '' : `（還低於起始停損，先用起始停損；收盤 > ${W.px(p.price + 0.5 * p.A)} 才開始上調）`}` : ''}${p.err ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
       </div>
       <div class="actions">
         <button class="btn" onclick="toggle('edit-${p.id}')">修改</button>

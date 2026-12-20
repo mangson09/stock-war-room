@@ -109,13 +109,15 @@ function prep(code, name, bars) {
 
 // ---------- 單檔交易（跟帳戶無關，一檔一次一筆） ----------
 // ex: {init, legs:[[ATR倍數, 比例],...], trail, maxDays}
-function trades(X, ex, th = 25) {
+function trades(X, ex, th = 25, entry = null) {
   const B = X.bars, out = [];
   let i = 420;
   while (i < B.length - 1) {
     if (!(X.trend[i] === 1 && X.rsi2[i] < th)) { i++; continue; }
-    const e = i + 1, P = B[e].o, A = X.atr[i];
+    const e = i + 1, A = X.atr[i];
     if (!A) { i++; continue; }
+    const P = entry ? entry(B, i, X) : B[e].o;
+    if (P == null) { i++; continue; }   // 這天買不到（或規則說不買）
     const fills = [], tg = ex.legs.map(([m, f]) => ({ px: P + m * A, f, done: false }));
     let hiC = P, rem = 1, xi = null, xp = null, why = '';
     for (let k = e; k < B.length; k++) {
@@ -320,6 +322,43 @@ async function main() {
     return;
   }
 
+
+  if (process.env.MODE === 'entry') {
+    // 第九輪：實際買不買得到——開盤直接買 vs 限價（昨收 +1/2/3%）vs 放棄開高 vs 雷達紅燈不買
+    let RM = new Map();
+    try { RM = new Map(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'radar', 'output', 'backtest.json'), 'utf8')).rows.map(r => [r.d, r])); } catch (e) {}
+    const lim = g => (B, i) => { const L = B[i].c * (1 + g), b = B[i + 1]; return b.o <= L ? b.o : b.l <= L ? L : null; };
+    const limOpen = g => (B, i) => { const L = B[i].c * (1 + g), b = B[i + 1]; return b.o <= L ? b.o : null; };
+    const radarSkip = f => (B, i) => { const r = RM.get(ymd(B[i].t)); if (r && r.l === 'red') return null; return f(B, i); };
+    const RULES = [
+      ['① 隔天開盤直接買（回測原版）', null],
+      ['② 現在的掛法：限價昨收 +1%（開盤或盤中碰到才成交）', lim(0.01)],
+      ['③ 限價昨收 +2%（開盤或盤中）', lim(0.02)],
+      ['④ 限價昨收 +3%（開盤或盤中）', lim(0.03)],
+      ['⑤ 只在開盤買：開盤 ≤ 昨收 +1%，否則放棄', limOpen(0.01)],
+      ['⑥ 只在開盤買：開盤 ≤ 昨收 +3%，否則放棄', limOpen(0.03)],
+      ['⑦ 限價 +2%，早上雷達 🔴 就不買', radarSkip(lim(0.02))],
+      ['⑧ 開盤直接買，早上雷達 🔴 就不買', radarSkip((B, i) => B[i + 1].o)],
+    ];
+    const A2 = Date.UTC(2024, 11, 30) - 8 * 3600e3;
+    const md9 = [`# 第九輪：隔天買得到嗎？掛單方式比較  ${new Date().toISOString().slice(0, 16)}Z`, '',
+      '高報酬版其他規則不變（個股日線TT多＋RSI2<25、大盤日線多、60日比大盤強、當時成交值前 200＋73 檔、移動 3ATR、最多 60 天、8 檔、單檔 15%、每筆冒 1%、滑價每邊 0.1%）。只改「隔天怎麼買」。',
+      '盤中限價：開盤就低於限價 → 用開盤價成交；開高但盤中最低碰到限價 → 用限價成交；都沒碰到 → 這次買不到。⑦⑧ 的雷達只有近 2 年資料，2015 起那欄等於沒過濾。', ''];
+    const H9 = '| 買法 | 2015～2026 年化 | 最大回落 | 筆數 | 勝率 | 近 2 年 總報酬 | 近 2 年 最大回落 | 近 2 年 筆數 |\n|---|---|---|---|---|---|---|---|';
+    md9.push(H9);
+    for (const [n, rule] of RULES) {
+      const tr = XS.flatMap(X => trades(X, { ...EXITS['E 不分批、移動3ATR'], init: 3, maxDays: 60 }, 25, rule));
+      const c = tr.filter(T => (UNIS['當時成交值前 200'](T) || old.has(T.code)) && REG['大盤TT多'](T) && LEAD['比大盤強(60日)'](T));
+      const o = { risk: 0.01, maxPos: 8, cap: 0.15, slip: 0.001 };
+      const a = portfolio(c, cal, { ...o, from: SPLIT, to: END }), b = portfolio(c, cal, { ...o, from: A2, to: END });
+      md9.push(`| ${n} | ${sg(a.cagr)}% | ${f1(a.dd)}% | ${a.n} | ${f1(a.win)}% | ${sg((b.eq - 1) * 100)}% | ${f1(b.dd)}% | ${b.n} |`);
+      console.log(n, a.cagr, b.eq);
+    }
+    fs.mkdirSync(OUT, { recursive: true });
+    fs.writeFileSync(path.join(OUT, 'summary9-entry.md'), md9.join('\n'));
+    console.log(md9.join('\n'));
+    return;
+  }
   if (process.env.MODE === 'radar') {
     // 第七輪：總經雷達當大盤濾網（只有雷達資料的這 2 年）
     const RB = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'radar', 'output', 'backtest.json'), 'utf8')).rows;

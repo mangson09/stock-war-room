@@ -161,7 +161,9 @@ async function main() {
   // 盤後模式：融資資料大約 21:00 後才公布，還沒有今天的就每 8 分鐘再試（最多 4 次）
   const todayTW = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const dow = new Date(Date.now() + 8 * 3600e3).getUTCDay();
-  for (let k = 0; mode === 'eve' && dow >= 1 && dow <= 5 && D[D.length - 1].date < todayTW && k < 4; k++) {
+  const hourTW = new Date(Date.now() + 8 * 3600e3).getUTCHours();
+  // 只在台北 20:00 以後（今天的融資資料快出來了）才等；白天或清晨手動跑「eve」就直接用最新一天
+  for (let k = 0; mode === 'eve' && dow >= 1 && dow <= 5 && hourTW >= 20 && D[D.length - 1].date < todayTW && k < 4; k++) {
     console.log('還沒有今天的融資資料，8 分鐘後再試');
     await new Promise(r => setTimeout(r, 480e3));
     D = await H.update({ start }).catch(() => D);

@@ -9,7 +9,7 @@ on:
     inputs:
       mode:
         description: 'eve（盤後）/ morn（盤前）/ backtest（回測）'
-        default: 'eve'
+        default: 'morn'
   push:
     branches: ['claude/**']
     paths: ['radar/*.js', '.github/workflows/radar.yml']

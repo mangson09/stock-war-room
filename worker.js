@@ -792,19 +792,23 @@ async function radarHoldLines(env) {
     if (h.err || !h.close) continue;
     const st = state.sym[h.code] || {};
     const lim = h.close * 1.1;
-    let sell = null, why = '';
-    if (st.hTrend === -1 && st.hUpper) { sell = st.hUpper; why = '1 小時翻多價'; }
-    else if (h.trend === -1 && h.upper) { sell = h.upper; why = '日線翻多價'; }
-    const reach = sell && sell <= lim;
-    const tail = h.trend === 1 ? `日線多，最後 1/3 守日線翻空價 ${px(h.lower)}` : `日線空（翻多價 ${px(h.upper)}）`;
-    L.push(`・${h.name} 收 ${px(h.close)}｜${sell ? (reach ? `賣 1/3：限價 ${px(sell)}（${why}）` : `${why} ${px(sell)} 超過明天漲停 ${px(floorTick(lim))}，先不掛`) : '1 小時偏多：照 1 小時翻空價出場'}｜${tail}`);
+    // 只用規則上的價位，不自己編賣價：
+    //   1 小時偏空 → 反彈到 1 小時翻多價（減碼價）賣 1/3（超過明天漲停就不列）
+    //   1 小時偏多 → 1 小時收盤跌破 1 小時翻空價才賣 1/3；分批停利價看處理帳頁
+    //   日線翻多價 = 「最後 1/3 要不要留」的門檻，不是賣點
+    let act;
+    if (st.hTrend === -1 && st.hUpper) act = st.hUpper <= lim ? `反彈到 ${px(st.hUpper)}（1 小時翻多價）賣 1/3` : `1 小時翻多價 ${px(st.hUpper)} 超過明天漲停，先不掛`;
+    else if (st.hTrend === 1 && st.hLower) act = `1 小時偏多：1 小時收盤跌破 ${px(st.hLower)} 才賣 1/3`;
+    else act = '1 小時狀態還沒算出來，看處理帳頁';
+    const keep = h.trend === 1 ? `日線多：最後 1/3 收盤跌破 ${px(h.lower)} 才出` : `最後 1/3：收盤站上 ${px(h.upper)}（日線翻多）才留`;
+    L.push(`・${h.name} 收 ${px(h.close)}｜${act}｜${keep}`);
   }
   return L;
 }
 
 async function radarReport(env, b, prev) {
   const s = b.state, T = b.mode === 'morn' ? '盤前' : '盤後';
-  const L = [`📡【總經雷達・${T}】${b.date.slice(5).replace('-', '/')}${b.mode === 'morn' ? '（已含今早美股）' : ''}`];
+  const L = [`📡【總經雷達・${T}】根據 ${b.date.slice(5).replace('-', '/')} 收盤${b.mode === 'morn' ? '＋今早美股' : ''}`];
   L.push(`結論：${s.icon} ${s.label}（分數 ${b.score > 0 ? '+' : ''}${b.score}）→ ${b.head}`);
   if (b.change) L.push(`燈號變化：${b.change}`);
   if (b.bottom) L.push('🔵 出現止跌訊號（融資大減或帶量破底翻紅）');
@@ -812,7 +816,7 @@ async function radarReport(env, b, prev) {
   L.push(`・波段帳新倉：${b.A.swing}`);
   L.push(`・波段帳已買的：${b.A.swingHeld}`);
   L.push(`・處理帳：${b.A.hold}`);
-  try { const H = await radarHoldLines(env); if (H.length) L.push(...H); } catch (e) {}
+  try { const H = await radarHoldLines(env); if (H.length) L.push(...H, '（分批停利價請看處理帳頁或另外算好的掛單表）'); } catch (e) {}
   const sw = (await env.KV.get('swing', 'json')) || {};
   for (const p of sw.positions || []) if (p.stop) L.push(`・${p.name}（波段帳）收 ${px(p.last)}｜停損：收盤 < ${px(p.stop)}`);
   if (b.levels) {

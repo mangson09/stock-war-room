@@ -717,7 +717,7 @@ async function swingMorning(env, now) {
       const z = swingSize(env, c.limit, c.stop, cash); if (z) cash -= z.amount;
       L.push(`・${c.name} ${c.code} 限價 ≤ ${px(c.limit)}${z && z.shares ? `｜${sharesTxt(z.shares)}` : ''}｜停損 收盤 < ${px(c.stop)}`);
     }
-    L.push('成交後到波段帳頁按「✓ 已買」，系統才會開始追蹤停損線。');
+    L.push('09:05 還沒成交就刪單，不追高（回測：這樣跟開盤直接買的績效差不多）。', '成交後到波段帳頁按「✓ 已買」，系統才會開始追蹤停損線。');
   }
   L.push(DISCLAIMER);
   await sendTelegram(env, L.join('\n'));

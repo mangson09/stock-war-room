@@ -32,7 +32,7 @@ const num = s => { const v = parseFloat(String(s).replace(/,/g, '')); return isF
 const r2 = x => Math.round(x * 100) / 100;
 
 // 規則參數（改這裡就好；網頁和 Worker 都直接用這裡送出去的數字）
-const RULE = { rsiMax: 25, initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, capPct: 15, top: 200, limitPct: 1 };
+const RULE = { rsiMax: 25, initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, capPct: 15, top: 200, limitPct: 3 }   // 2026-12-21 第九輪回測：昨收 +1% 常買不到，+3% 且 09:05 沒成交就刪單 ≈ 開盤直接買的績效;
 
 // 回測用的 73 檔核心名單（大型、流動性好）
 const CORE = ['2449', '2330', '2317', '2454', '2303', '2308', '2382', '2412', '2881', '2882', '2891', '2344', '2408', '3037', '2327', '2379', '3034', '2357', '2376', '3231', '2603', '1301', '2002', '2337', '6239', '3008', '2474', '2472', '2301', '2356', '3711', '2324', '1101',

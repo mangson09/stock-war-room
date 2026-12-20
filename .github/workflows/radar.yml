@@ -1,0 +1,29 @@
+# 總經雷達：測試資料來源（之後換成每日計算＋回測）
+name: 總經雷達
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['radar/*.js', '.github/workflows/radar.yml']
+permissions:
+  contents: write
+concurrency: radar-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 執行
+        run: node radar/probe.js > radar-probe.txt 2>&1; cat radar-probe.txt
+      - name: 存回分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          mkdir -p radar/output && mv radar-probe.txt radar/output/
+          git add radar/output
+          git commit -m "雷達測試結果" || echo "沒有變更"
+          git push

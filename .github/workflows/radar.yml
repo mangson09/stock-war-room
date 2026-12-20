@@ -1,7 +1,15 @@
-# 總經雷達：測試資料來源（之後換成每日計算＋回測）
+# 總經雷達：每天兩次算綜合燈號和下一步，送到 Worker（Worker 存起來、推播 Telegram、盤中盯觸發價）
+# 需要的 Secret：WAR_KEY（跟波段帳同一組，已經設定過就不用再設）
 name: 總經雷達
 on:
+  schedule:
+    - cron: '40 13 * * 1-5'     # 台北 21:40（融資資料 21:00 後才公布）盤後雷達
+    - cron: '40 23 * * 0-4'     # 台北 07:40（美股收盤後）盤前雷達
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'eve（盤後）/ morn（盤前）/ backtest（回測）'
+        default: 'eve'
   push:
     branches: ['claude/**']
     paths: ['radar/*.js', '.github/workflows/radar.yml']
@@ -11,19 +19,40 @@ concurrency: radar-${{ github.ref }}
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: 台股籌碼資料快取（不用每天從頭抓）
+        uses: actions/cache@v4
+        with:
+          path: radar/data
+          key: radar-data-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            radar-data-${{ github.ref_name }}-
+            radar-data-
       - name: 執行
-        run: node radar/probe.js > radar-probe.txt 2>&1; cat radar-probe.txt
-      - name: 存回分支
+        env:
+          WAR_KEY: ${{ github.event_name != 'push' && secrets.WAR_KEY || '' }}
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          MODE: ${{ github.event_name == 'push' && 'backtest' || github.event_name == 'schedule' && (github.event.schedule == '40 13 * * 1-5' && 'eve' || 'morn') || inputs.mode }}
+        run: node radar/run.js "$MODE"
+      # 在測試分支上：把回測結果和今天的雷達存回分支，方便檢查
+      - name: 今天的雷達（測試分支）
+        if: github.event_name == 'push'
+        env:
+          OUT: radar/output/latest.json
+        run: node radar/run.js morn > /dev/null
+      - name: 存回測試分支
+        if: github.event_name == 'push'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
-          mkdir -p radar/output && mv radar-probe.txt radar/output/
-          git add radar/output
-          git commit -m "雷達測試結果" || echo "沒有變更"
+          cp -r radar/output /tmp/radar-out
+          git fetch origin "$GITHUB_REF_NAME" && git reset --hard FETCH_HEAD
+          mkdir -p radar/output && cp -r /tmp/radar-out/* radar/output/
+          git add -f radar/output
+          git commit -m "總經雷達回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
           git push

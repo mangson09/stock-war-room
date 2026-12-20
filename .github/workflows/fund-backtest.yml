@@ -1,0 +1,40 @@
+# 基本面品質門檻研究（月營收、ROE）：抓資料存進 fund/data，回測結果存 fund/output，都存回同一個測試分支
+name: 基本面濾網回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['fund/*.js', '.github/workflows/fund-backtest.yml']
+permissions:
+  contents: write
+concurrency: fund-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 執行
+        timeout-minutes: 280
+        run: |
+          MSG="$(git log -1 --pretty=%B)"
+          if echo "$MSG" | grep -q '\[probe\]'; then node fund/probe.js; fi
+          if echo "$MSG" | grep -q '\[fetch\]'; then node fund/fetch.js; fi
+          if echo "$MSG" | grep -q '\[bt\]'; then MODE=fund node --max-old-space-size=12000 backtest-hwr/run4.js; fi
+      - name: 存回分支（中途失敗也存已抓到的資料）
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          mkdir -p fund/data fund/output backtest-hwr/output
+          cp -r fund/data /tmp/fd; cp -r fund/output /tmp/fo; cp -r backtest-hwr/output /tmp/bo
+          git fetch origin "$GITHUB_REF_NAME"
+          git reset --hard FETCH_HEAD
+          mkdir -p fund/data fund/output backtest-hwr/output
+          cp -r /tmp/fd/. fund/data/; cp -r /tmp/fo/. fund/output/; cp -r /tmp/bo/. backtest-hwr/output/
+          git add fund backtest-hwr/output || true
+          git commit -m "基本面濾網結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git push

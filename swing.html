@@ -50,7 +50,7 @@
   <div class="notice" style="margin-top:0">
     <b>進場（每天收盤後判斷，隔天開盤買）：</b>① 個股日線 Target Trend 多 ② RSI(2) 收盤 &lt; 25（強勢股短暫回檔）③ 加權指數日線 Target Trend 多 ④ 個股 60 日漲幅比大盤強。
     選股池是成交值前 200 大＋73 檔核心股。同一天好幾檔時，先買 60 日最強的。<br>
-    <b>買法：</b>08:30～09:00 掛零股限價（昨收 +1% 以內），09:00 第一次撮合。沒成交就不追。<br>
+    <b>買法：</b>08:30～09:00 掛零股限價（昨收 +3% 以內），09:00 第一次撮合。09:05 還沒成交就刪單，不追。<br>
     <b>出場（只看收盤）：</b>停損線 = 買進價 − 2.5×ATR；漲上去之後改成「買進後最高收盤 − 3×ATR」，只往上、不往下。
     <b>收盤跌破停損線就賣</b>；持有滿 60 個交易日也賣。<b>不分批、不設停利、日線翻空不賣。</b><br>
     <b>零股要提早賣：</b>零股沒有收盤集合競價，13:30 就收了。所以 13:20 時，如果價格在停損線下面，就先掛限價賣出（Telegram 會提醒）。<br>
@@ -150,7 +150,7 @@ function renderCands() {
     return `<div class="card ${pick ? 'go' : 'dim'}">
       <div class="card-top"><div><span class="rank">#${i + 1}</span><span class="name">${W.esc(c.name)}</span><span class="code">${c.code}${c.mkt === 'otc' ? ' 上櫃' : ''}</span>${label}</div><div class="price">${W.px(c.close)}</div></div>
       <div class="rows">
-        <span class="k">限價</span><span>≤ <b>${W.px(c.limit)}</b>（昨收 +1%；開盤跳更高就不追）</span>
+        <span class="k">限價</span><span>≤ <b>${W.px(c.limit)}</b>（昨收 +3%；09:05 沒成交就刪單）</span>
         <span class="k">股數</span><span>${sz}</span>
         <span class="k">停損</span><span>收盤 &lt; <b>${W.px(c.stop)}</b>（−${c.riskPct.toFixed(1)}%）${c.riskPct > 15 ? '<span class="tag yellow">停損很遠</span>' : ''}</span>
         <span class="k">之後</span><span>漲上去改用移動停利：最高收盤 − 3×ATR（ATR ${W.px(c.A)}）</span>

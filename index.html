@@ -22,6 +22,9 @@
   <div id="status"></div>
   <div id="regime"></div>
 
+  <h2>📡 總經雷達・綜合判斷 <span class="sub" id="radar-sub"></span></h2>
+  <div id="radar"></div>
+
   <h2>✅ 今天要做的事 <span class="sub" id="todo-sub"></span></h2>
   <div class="todo" id="todo"></div>
 
@@ -48,7 +51,43 @@ const STEPS = [
   [815, 1440, '14:45 之後', '收到 Telegram 收盤名單：明天買什麼、停損線上調多少、哪檔要賣。'],
 ];
 
+let RD = null;
+async function loadRadar() {
+  try {
+    const r = await fetch(W.worker() + '/radar/state', { cache: 'no-store', headers: { 'X-Key': W.getKey() } });
+    const j = await r.json();
+    RD = j && j.radar ? j : null;
+  } catch (e) { RD = null; }
+  renderRadar();
+}
+function renderRadar() {
+  const el = $('radar');
+  if (!RD) { el.innerHTML = '<div class="muted" style="padding:8px 0">還沒有雷達資料（每天 21:40 盤後、07:40 盤前自動更新）</div>'; return; }
+  const b = RD.radar, s = b.state;
+  $('radar-sub').textContent = `${W.md(b.date)} ${b.mode === 'morn' ? '盤前（含美股）' : '盤後'}・分數 ${b.score > 0 ? '+' : ''}${b.score}`;
+  const cls = s.lvl === 'green' ? 'go' : s.lvl === 'red' || s.lvl === 'orange' ? 'stop' : '';
+  const groups = ['資金', '籌碼', '價量', '趨勢'];
+  const dot = v => v > 0 ? '🟢' : v < 0 ? '🔴' : '⚪';
+  const lv = b.levels;
+  el.innerHTML = `<div class="regime ${cls}"><div class="big">${s.icon} ${W.esc(s.label)}：${W.esc(b.head)}</div>
+    <div class="meta">${b.change ? `燈號變化 ${W.esc(b.change)}・` : ''}${b.bottom ? '🔵 出現止跌訊號・' : ''}新倉風險 ${Math.round((b.A.swingMult || 0) * 100)}%</div></div>
+  <div class="todo" style="margin-top:10px">
+    <div class="card"><h3>▶ 下一步</h3><ul>
+      <li><b>波段帳新倉：</b>${W.esc(b.A.swing)}</li>
+      <li><b>波段帳已買的：</b>${W.esc(b.A.swingHeld)}</li>
+      <li><b>處理帳：</b>${W.esc(b.A.hold)}</li>
+    </ul></div>
+    ${lv ? `<div class="card"><h3>📍 加權 ${W.idx(lv.close)} 的關鍵價</h3><ul>
+      ${lv.up.map(x => `<li>上方 <b>${W.idx(x.p)}</b>（${W.esc(x.why)}）</li>`).join('')}
+      ${lv.down.map(x => `<li>下方 <b>${W.idx(x.p)}</b>（${W.esc(x.why)}）</li>`).join('')}
+      <li class="muted">盤中碰到會推播 Telegram</li></ul></div>` : ''}
+    ${groups.map(g => { const L = b.lights.filter(x => x.g === g); return L.length ? `<div class="card"><h3>${g}面</h3><ul>${L.map(x => `<li${x.w ? '' : ' class="muted"'}>${dot(x.v)} <b>${W.esc(x.name)}</b>：${W.esc(x.why)}</li>`).join('')}</ul></div>` : ''; }).join('')}
+  </div>
+  ${b.hist ? `<div class="muted" style="margin-top:6px">最近 20 天：${b.hist.map(h => `<span title="${h.d} 分數 ${h.s}">${({ green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' })[h.l]}</span>`).join('')}</div>` : ''}`;
+}
+
 async function load() {
+  loadRadar();
   try { S = await W.api('state'); $('status').innerHTML = ''; }
   catch (e) {
     S = null;

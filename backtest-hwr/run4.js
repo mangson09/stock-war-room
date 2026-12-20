@@ -246,6 +246,123 @@ async function main() {
   }
   console.log('trades built');
 
+  if (process.env.MODE === 'fund') {
+    // 第九輪：基本面品質門檻（月營收年增 > 0 且 近四季 ROE > 10%）——只加這一條，其他規則不變
+    const FD = path.join(__dirname, '..', 'fund', 'data');
+    const rd = (sub) => { const o = {}; const dir = path.join(FD, sub); if (!fs.existsSync(dir)) return o; for (const f of fs.readdirSync(dir)) o[f.replace('.json', '')] = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return o; };
+    const TWd = (y, m, d) => Date.UTC(y, m - 1, d) - TW;     // 台北時間當天 0 點
+    // 月營收：Y 年 M 月的營收，下個月 11 日起才能用（法定 10 日前公布）
+    const REV = new Map();   // code -> [[可用日, 年增率%]]
+    for (const [k, o] of Object.entries(rd('rev'))) {
+      const [, y, m] = k.split('-').map(Number); const Y = y + 1911;
+      const av = m === 12 ? TWd(Y + 1, 1, 11) : TWd(Y, m + 1, 11);
+      for (const [c, [cur, ly, pct]] of Object.entries(o)) { const g = ly > 0 ? (cur / ly - 1) * 100 : null; if (g == null) continue; if (!REV.has(c)) REV.set(c, []); REV.get(c).push([av, g]); }
+    }
+    for (const v of REV.values()) v.sort((a, b) => a[0] - b[0]);
+    // 季報：累計淨利 → 近四季淨利；權益取本季與去年同季平均。可用日保守取：Q1→6/1、Q2→9/1、Q3→12/1、Q4→隔年 4/1
+    const IS = rd('is'), BS = rd('bs');
+    const q = (o, mk, y, s, c) => { const t = o[`${mk}-${y}-${s}`]; const r = t && t[c]; return r ? (r[0] != null ? r[0] : r[1]) : null; };
+    const ROEQ = new Map();
+    const QAV = (Y, s) => s === 1 ? TWd(Y, 6, 1) : s === 2 ? TWd(Y, 9, 1) : s === 3 ? TWd(Y, 12, 1) : TWd(Y + 1, 4, 1);
+    for (const k of Object.keys(IS)) {
+      const [mk, ys, ss] = k.split('-'); const y = +ys, s = +ss;
+      for (const c of Object.keys(IS[k])) {
+        const cum = q(IS, mk, y, s, c), cumLY = q(IS, mk, y - 1, s, c), annLY = q(IS, mk, y - 1, 4, c);
+        const ttm = s === 4 ? cum : (cum != null && cumLY != null && annLY != null ? cum + annLY - cumLY : null);
+        const e1 = q(BS, mk, y, s, c), e0 = q(BS, mk, y - 1, s, c);
+        const eq = e1 != null && e0 != null ? (e1 + e0) / 2 : e1;
+        if (ttm == null || !(eq > 0)) continue;
+        if (!ROEQ.has(c)) ROEQ.set(c, []); ROEQ.get(c).push([QAV(y + 1911, s), ttm / eq * 100]);
+      }
+    }
+    for (const v of ROEQ.values()) v.sort((a, b) => a[0] - b[0]);
+    // 年度財務分析表的 ROE：Y 年度，隔年 5/1 起才能用
+    const ROEA = new Map();
+    for (const [k, o] of Object.entries(rd('ratio'))) { const [, y] = k.split('-').map(Number); const av = TWd(y + 1911 + 1, 5, 1); for (const [c, v] of Object.entries(o)) { if (v == null) continue; if (!ROEA.has(c)) ROEA.set(c, []); ROEA.get(c).push([av, v]); } }
+    for (const v of ROEA.values()) v.sort((a, b) => a[0] - b[0]);
+    const last = (arr, t, maxAge) => { if (!arr) return null; let r = null; for (const x of arr) { if (x[0] <= t) r = x; else break; } return r && t - r[0] <= maxAge * 864e5 ? r[1] : null; };
+    const revOf = (c, t) => last(REV.get(c), t, 70);
+    const roeOf = (c, t, src) => src === 'annual' ? last(ROEA.get(c), t, 430) : (last(ROEQ.get(c), t, 200) ?? last(ROEA.get(c), t, 430));
+
+    // 抽查：台積電 2330 的累計淨利（看是不是累計數）與 ROE
+    const md9 = [`# 第九輪：基本面品質門檻（月營收年增、近四季 ROE）  ${new Date().toISOString().slice(0, 16)}Z`, ''];
+    const chk = [];
+    for (const y of [112, 113]) for (let s = 1; s <= 4; s++) chk.push(`${y}Q${s} 淨利 ${q(IS, 'sii', y, s, '2330')} 權益 ${q(BS, 'sii', y, s, '2330')}`);
+    md9.push('抽查 2330（仟元）：' + chk.join('；'), '', `2330 ROE（季）最後幾筆：${(ROEQ.get('2330') || []).slice(-4).map(x => ymd(x[0]) + ' ' + x[1].toFixed(1)).join('、')}`, `2330 ROE（年）最後幾筆：${(ROEA.get('2330') || []).slice(-4).map(x => ymd(x[0]) + ' ' + x[1].toFixed(1)).join('、')}`, `2330 月營收年增最後幾筆：${(REV.get('2330') || []).slice(-3).map(x => ymd(x[0]) + ' ' + x[1].toFixed(1)).join('、')}`, '');
+    md9.push(`資料筆數：月營收 ${REV.size} 檔、季 ROE ${ROEQ.size} 檔、年 ROE ${ROEA.size} 檔`, '');
+
+    const KEY = 'E 不分批、移動3ATR|3';
+    const inUni = T => UNIS['當時成交值前 200'](T) || old.has(T.code);
+    const ttOk = T => REG['大盤TT多'](T), rsOk = T => LEAD['比大盤強(60日)'](T);
+    const ALL = TR[KEY].filter(inUni).map(T => ({ ...T, g: revOf(T.code, T.ts), roe: roeOf(T.code, T.ts), roeA: roeOf(T.code, T.ts, 'annual') }));
+    const baseA = ALL.filter(T => ttOk(T) && rsOk(T));
+    const pass = (T, gMin, rMin, miss = false, src) => { const g = T.g, r = src === 'annual' ? T.roeA : T.roe; if (g == null || r == null) return miss; return g > gMin && r > rMin; };
+    const SLIP = 0.001, SLIP2 = 0.001 + (2 * FEE + TAX + 2 * 0.001) / 2;  // 成本加倍：多出一份「手續費＋稅＋滑價」平均攤到兩邊
+    const sizing = { risk: 0.01, maxPos: 8, cap: 0.15 };
+    const run = (c, from, to, slip = SLIP) => portfolio(c, cal, { ...sizing, slip, from, to });
+
+    // 資料覆蓋率
+    md9.push('## 0. 資料覆蓋率（基準 A 的候選訊號裡，有基本面資料的比例）', '', '| 期間 | 訊號數 | 有月營收 | 有 ROE（季優先） | 有 ROE（只用年報） | 兩項都通過（年增>0、ROE>10%） |', '|---|---|---|---|---|---|');
+    for (const [pn, a, b] of [['2005～2014', FROM, SPLIT], ['2015～2026', SPLIT, END]]) {
+      const s = baseA.filter(T => T.t >= a && T.t < b), pc = f => f1(s.filter(f).length / Math.max(1, s.length) * 100) + '%';
+      md9.push(`| ${pn} | ${s.length} | ${pc(T => T.g != null)} | ${pc(T => T.roe != null)} | ${pc(T => T.roeA != null)} | ${pc(T => pass(T, 0, 10))} |`);
+    }
+    md9.push('');
+
+    // 1. 每筆交易：通過 vs 沒通過
+    md9.push('## 1. 每一筆交易：通過門檻 vs 沒通過（基準 A 的訊號，含滑價每邊 0.1%）', '', '| 期間 | 組別 | 筆數 | 勝率 | 每筆平均 | 每筆中位數 |', '|---|---|---|---|---|---|');
+    const stat = arr => { const r = arr.map(T => tradeRet(T, SLIP)).sort((x, y) => x - y); return `${r.length} | ${f1(r.filter(x => x > 0).length / Math.max(1, r.length) * 100)}% | ${sg(r.reduce((s, x) => s + x, 0) / Math.max(1, r.length) * 100)}% | ${sg((r[r.length >> 1] || 0) * 100)}%`; };
+    for (const [pn, a, b] of [['2005～2014', FROM, SPLIT], ['2015～2026', SPLIT, END]]) {
+      const s = baseA.filter(T => T.t >= a && T.t < b);
+      md9.push(`| ${pn} | 通過 | ${stat(s.filter(T => pass(T, 0, 10)))} |`, `| ${pn} | 沒通過（有資料） | ${stat(s.filter(T => T.g != null && T.roe != null && !pass(T, 0, 10)))} |`, `| ${pn} | 缺資料 | ${stat(s.filter(T => T.g == null || T.roe == null))} |`);
+    }
+    md9.push('');
+
+    // 2. 帳戶：主比較
+    const VARS = [
+      ['A 基準（現在的高報酬波段版）', baseA],
+      ['B 加門檻：年增>0 且 ROE>10%（缺資料不買）', baseA.filter(T => pass(T, 0, 10))],
+      ['B2 同上，但缺資料照買', baseA.filter(T => pass(T, 0, 10, true))],
+      ['只看月營收年增>0', baseA.filter(T => T.g != null && T.g > 0)],
+      ['只看 ROE>10%', baseA.filter(T => T.roe != null && T.roe > 10)],
+      ['B 但 ROE 只用年報（較舊）', baseA.filter(T => pass(T, 0, 10, false, 'annual'))],
+      ['規則能否拿掉①：B 拿掉「比大盤強」', ALL.filter(T => ttOk(T) && pass(T, 0, 10))],
+      ['規則能否拿掉②：B 拿掉「大盤日線多」', ALL.filter(T => rsOk(T) && pass(T, 0, 10))],
+      ['對照：A 拿掉「比大盤強」', ALL.filter(T => ttOk(T))],
+    ];
+    const H9 = '| 版本 | 前段 2005～14 年化 / 回落 | 後段 2015～26 年化 | 後段回落 | 後段每月 | 後段最差月 | 後段勝率 | 後段筆數 | 後段 成本加倍 年化 / 回落 |\n|---|---|---|---|---|---|---|---|---|';
+    md9.push('## 2. 帳戶模擬（60 萬、零股、每筆冒 1%、最多 8 檔、單檔 15%）', '', H9);
+    for (const [n, c] of VARS) {
+      const i = run(c, FROM, SPLIT), o = run(c, SPLIT, END), o2 = run(c, SPLIT, END, SLIP2);
+      md9.push(`| ${n} | ${sg(i.cagr)}% / ${f1(i.dd)}% | ${sg(o.cagr)}% | ${f1(o.dd)}% | ${sg(o.mAvg)}% | ${sg(o.mWorst)}% | ${f1(o.win)}% | ${o.n} | ${sg(o2.cagr)}% / ${f1(o2.dd)}% |`);
+    }
+    md9.push('');
+
+    // 3. 相鄰門檻（後段）
+    const GS = [-10, 0, 10, 20, 30], RS = [5, 8, 10, 12, 15];
+    md9.push('## 3. 穩健性①：相鄰門檻（後段 2015～26 年化 / 最大回落；A 基準見上表）', '', '| 年增門檻 \\ ROE 門檻 | ' + RS.map(r => `> ${r}%`).join(' | ') + ' |', '|---|' + RS.map(() => '---').join('|') + '|');
+    for (const g of GS) { const cells = RS.map(r => { const o = run(baseA.filter(T => pass(T, g, r)), SPLIT, END); return `${sg(o.cagr)}% / ${f1(o.dd)}%`; }); md9.push(`| > ${g}% | ${cells.join(' | ')} |`); }
+    md9.push('');
+
+    // 4. 每 3 年分段
+    const SEG = [[2005, 2008], [2008, 2011], [2011, 2014], [2014, 2017], [2017, 2020], [2020, 2023], [2023, 2027]];
+    md9.push('## 4. 穩健性②：每 3 年分段（報酬 / 最大回落）', '', '| 期間 | A 基準 | B 加門檻 | B 減 A |', '|---|---|---|---|');
+    let bw = 0;
+    for (const [a, b] of SEG) {
+      const ra = run(baseA, Date.UTC(a, 0, 1), Date.UTC(b, 0, 1)), rb = run(baseA.filter(T => pass(T, 0, 10)), Date.UTC(a, 0, 1), Date.UTC(b, 0, 1));
+      const ta = (ra.eq - 1) * 100, tb = (rb.eq - 1) * 100; if (tb > ta) bw++;
+      md9.push(`| ${a}～${b - 1} | ${sg(ta)}% / ${f1(ra.dd)}% | ${sg(tb)}% / ${f1(rb.dd)}% | ${sg(tb - ta)} |`);
+    }
+    md9.push('', `B 贏 A 的分段：${bw} / ${SEG.length}`, '');
+
+    // 5. 逐年
+    const yr = c => { const p = run(c, FROM, END); const y = new Map(); for (const x of p.mr) { const k = x.m.slice(0, 4); y.set(k, (y.get(k) || 1) * (1 + x.r)); } return y; };
+    const ya = yr(baseA), yb = yr(baseA.filter(T => pass(T, 0, 10)));
+    md9.push('## 5. 逐年報酬', '', '| 年 | A | B |', '|---|---|---|', ...[...ya.keys()].map(k => `| ${k} | ${sg(((ya.get(k) || 1) - 1) * 100)}% | ${sg(((yb.get(k) || 1) - 1) * 100)}% |`), '');
+    fs.writeFileSync(path.join(OUT, 'summary9-fund.md'), md9.join('\n'));
+    console.log(md9.join('\n'));
+    return;
+  }
   if (process.env.MODE === 'margin') {
     // 60 萬資金、零股 vs 融資（上市融資 6 成、上櫃 5 成；維持率 130%；年息 6.5%）
     const C0 = 600000;

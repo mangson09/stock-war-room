@@ -157,6 +157,14 @@ async function main() {
   const start = mode === 'backtest' ? undefined : new Date(Date.now() - 270 * 864e5).toISOString().slice(0, 10);
   let D = await H.update({ start }).catch(e => { console.log('補資料失敗', e.message); return H.load(H.DAYS, []); });
   if (!D.length) throw new Error('沒有台股資料');
+  // 盤後模式：融資資料大約 21:00 後才公布，還沒有今天的就每 8 分鐘再試（最多 4 次）
+  const todayTW = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const dow = new Date(Date.now() + 8 * 3600e3).getUTCDay();
+  for (let k = 0; mode === 'eve' && dow >= 1 && dow <= 5 && D[D.length - 1].date < todayTW && k < 4; k++) {
+    console.log('還沒有今天的融資資料，8 分鐘後再試');
+    await new Promise(r => setTimeout(r, 480e3));
+    D = await H.update({ start }).catch(() => D);
+  }
   console.log('台股資料', D.length, '天，最後', D.length && D[D.length - 1].date, JSON.stringify(D[D.length - 1]));
   const mk = await M.all('5y');
   const P = R.prep(mk);

@@ -54,8 +54,9 @@ function decide(ev, lv, prev) {
       : `不買新股（大盤日線空）。加權收盤站上 ${fmt(tt.upper)}（日線翻多價）才恢復。`;
     A.swingMult = 0;
   } else {
-    A.swingMult = s.mult;
-    A.swing = s.mult >= 1 ? '照名單買，每筆正常風險。' : s.mult > 0 ? `照名單買，但每筆風險打 ${s.mult * 100} 折（例：0.5% → ${r2(0.5 * s.mult)}%）。` : '日線雖然多，但雷達防守：今天不開新倉，等燈號回到黃燈以上。';
+    // 2026-12-20 個股回測（backtest-hwr/output/summary8-radar.md）：日線多時照規則正常風險買，比用雷達打折好（+94% vs +76%），所以不打折
+    A.swingMult = 1;
+    A.swing = s.mult >= 0.5 ? '照名單買，每筆正常風險。' : '照名單買，每筆正常風險（雷達偏空，但回測顯示日線多時照規則買比打折好；停損照收盤）。';
   }
   A.swingHeld = s.lvl === 'red' || s.lvl === 'orange'
     ? '已買的照停損線，只看收盤；不要因為燈號變差就盤中先砍（回測過，提前砍反而賣在低點）。'
@@ -68,7 +69,7 @@ function decide(ev, lv, prev) {
   // 一句話結論
   const head = !ttLong
     ? (ev.bottom ? '觀望，準備進場' : (s.lvl === 'red' || s.lvl === 'orange') ? '防守，反彈減碼' : '觀望')
-    : (s.mult >= 1 ? '進場' : s.mult > 0 ? '小量進場' : '暫停進場');
+    : (s.mult >= 0.5 ? '進場' : '照規則進場，提高警覺');
   const change = prev && prev.state && prev.state.lvl !== s.lvl ? `${prev.state.icon}${prev.state.label} → ${s.icon}${s.label}` : null;
   // 觸發價：盤中加權指數或台幣碰到就重新判斷（Worker 每 5 分鐘檢查）
   const trig = [];

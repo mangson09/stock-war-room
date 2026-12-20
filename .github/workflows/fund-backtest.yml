@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['fund/*.js', '.github/workflows/fund-backtest.yml']
+    paths: ['fund/*.js', 'backtest-hwr/run4.js', '.github/workflows/fund-backtest.yml']
 permissions:
   contents: write
 concurrency: fund-${{ github.ref }}

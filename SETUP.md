@@ -120,6 +120,8 @@ GitHub 的排程有時會晚好幾個小時。Worker 15:20 還沒收到當天名
 - **沒設定 GH_TOKEN**：Telegram 推播提醒你，附上手動 Run workflow 的連結。
 - **有設定 GH_TOKEN**：Worker 直接請 GitHub 立刻補跑，約 3 分鐘後名單送到。
 
+總經雷達同樣處理：08:15 還沒有盤前雷達、22:15 還沒有盤後雷達，就補跑或提醒。
+
 設定 GH_TOKEN：
 1. 打開 https://github.com/settings/personal-access-tokens/new（Fine-grained token）。
 2. Token name 填 `war-room-worker`；Expiration 選 1 年；Repository access 選 **Only select repositories** → 選 `stock-war-room`。

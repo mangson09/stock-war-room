@@ -82,6 +82,7 @@ export default {
     ctx.waitUntil(swingIntraday(env, now).catch(e => console.log('波段盤中檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(swingMorning(env, now).catch(e => console.log('波段開盤前提醒錯誤', e && e.stack || e)));
     ctx.waitUntil(swingKick(env, now).catch(e => console.log('波段補跑檢查錯誤', e && e.stack || e)));
+    ctx.waitUntil(radarKick(env, now).catch(e => console.log('雷達補跑檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(radarWatch(env, now).catch(e => console.log('雷達盯盤錯誤', e && e.stack || e)));
   },
 };
@@ -768,6 +769,40 @@ async function swingKick(env, now) {
   await sendTelegram(env, msg);
 }
 
+// 總經雷達也一樣：GitHub 排程晚了 → 08:15 還沒有今天的盤前雷達、22:15 還沒有盤後雷達，就請 GitHub 補跑（要 GH_TOKEN）或推播提醒。
+const RADAR_WORKFLOW = 'mangson09/stock-war-room/actions/workflows/radar.yml';
+async function radarKick(env, now) {
+  const p = twParts(now);
+  if (!env.KV || p.dow < 1 || p.dow > 5) return;
+  const mode = p.min >= 495 && p.min < 505 ? 'morn' : p.min >= 1335 && p.min < 1345 ? 'eve' : null;
+  if (!mode) return;
+  const today = todayYmd(now);
+  const k = (await env.KV.get('swingKick', 'json')) || {};
+  if (k['radar-' + mode] === today) return;
+  const R = (await env.KV.get('radar', 'json')) || {};
+  const c = R.cur;
+  if (c && c.mode === mode && c.made && todayYmd(Date.parse(c.made)) === today) return;   // 今天這一次已經到了
+  k['radar-' + mode] = today;
+  await env.KV.put('swingKick', JSON.stringify(k));
+  let ok = false, why = '';
+  if (env.GH_TOKEN) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${RADAR_WORKFLOW}/dispatches`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'war-room-worker', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: 'main', inputs: { mode } }),
+      });
+      ok = r.status === 204;
+      if (!ok) why = 'HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120);
+    } catch (e) { why = e.message; }
+  }
+  if (!env.BOT_TOKEN || !env.CHAT_ID) return;
+  const name = mode === 'morn' ? '盤前雷達（07:40）' : '盤後雷達（21:40）';
+  await sendTelegram(env, ok
+    ? `⏳【總經雷達】GitHub 的${name}還沒跑，已自動請它補跑，幾分鐘後送到。`
+    : `⚠️【總經雷達】${name}還沒跑（GitHub 排程延遲）。${env.GH_TOKEN ? `自動補跑失敗：${why}。` : ''}\n請打開 https://github.com/${RADAR_WORKFLOW} → Run workflow → mode 填 ${mode} → Run workflow。`);
+}
+
 async function swingIntraday(env, now) {
   if (!env.KV || !isMarketOpen(now)) return;
   const s = (await env.KV.get('swing', 'json')) || {};
@@ -817,7 +852,7 @@ async function radarApi(request, url, env, cors) {
   let b;
   try { b = await request.json(); } catch (e) { return res({ error: '資料格式錯誤' }, 400); }
   const prev = R.cur && (R.cur.date !== b.date || R.cur.mode !== b.mode) ? R.cur : R.prev || null;
-  const next = { cur: b, prev, fired: R.cur && R.cur.date === b.date ? R.fired || {} : {}, pushed: R.pushed || {} };
+  const next = { cur: b, prev, fired: R.fired || {}, firedDay: R.firedDay, pushed: R.pushed || {} };   // 盤中已推過的觸發價保留到當天結束（以前這裡會把 firedDay 弄丟，盤中補跑雷達後同一個價位會再推一次）
   let sent = false;
   const pk = b.date + ':' + b.mode;
   if ((next.pushed[pk] !== true || url.searchParams.get('force') === '1') && env.BOT_TOKEN && env.CHAT_ID) {

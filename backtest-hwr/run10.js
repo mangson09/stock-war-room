@@ -280,6 +280,25 @@ async function main() {
     md.push(`| ${g} | ${n} | ${sg(i.cagr)}% / ${f1(i.dd)}% | ${sg(o.cagr)}% / ${f1(o.dd)}% | ${sg(r3.cagr)}% / ${f1(r3.dd)}% |`);
   }
   md.push('');
+  // 3b. E′（死亡交叉才賣）的相鄰參數
+  const hold = (a, b, trail = 99) => ({ init: 3, trail, maxDays: 250, exitFn: crossDn(a, b) });
+  const NB2 = [
+    ['EMA10/30 死亡交叉才賣', S.cross(10, 30), hold(10, 30)], ['EMA20/50 死亡交叉才賣', S.cross(20, 50), hold(20, 50)],
+    ['EMA20/60 死亡交叉才賣', S.cross(20, 60), hold(20, 60)], ['EMA30/60 死亡交叉才賣', S.cross(30, 60), hold(30, 60)],
+    ['EMA20/60 死亡交叉或移動 4ATR', S.cross(20, 60), hold(20, 60, 4)], ['EMA20/60 死亡交叉或移動 5ATR', S.cross(20, 60), hold(20, 60, 5)],
+    ['EMA20/60 死亡交叉才賣・停損 2.5ATR', S.cross(20, 60), { ...hold(20, 60), init: 2.5 }],
+    ['EMA20/60 死亡交叉才賣・不看比大盤強', S.cross(20, 60), hold(20, 60), 'noRs'],
+    ['EMA20/60 死亡交叉才賣・不看大盤', S.cross(20, 60), hold(20, 60), 'noMkt'],
+    ['對照：B 翻多當天，但改成死亡交叉才賣', S.flip(1), hold(20, 60)],
+    ['對照：A 拉回，但改成死亡交叉才賣', S.pull(25), hold(20, 60)],
+  ];
+  md.push('### 3b. E′（EMA 黃金交叉、死亡交叉才賣）的相鄰參數（年化 / 最大回落）', '', '| 參數 | 前段 | 後段 | 最近 3 年 | 後段 成本加倍 | 後段 最差月 | 後段 筆數 |', '|---|---|---|---|---|---|---|');
+  for (const [n, s, ex, drop] of NB2) {
+    const c = XS.flatMap(X => tradesSig(X, s, ex)).filter(T => inPool(T) && (drop === 'noMkt' || mktOk(T)) && (drop === 'noRs' || rsOk(T)));
+    const i = run(c, FROM, SPLIT), o = run(c, SPLIT, END), r3 = run(c, R3, END), o2 = run(c, SPLIT, END, SLIP2);
+    md.push(`| ${n} | ${sg(i.cagr)}% / ${f1(i.dd)}% | ${sg(o.cagr)}% / ${f1(o.dd)}% | ${sg(r3.cagr)}% / ${f1(r3.dd)}% | ${sg(o2.cagr)}% / ${f1(o2.dd)}% | ${sg(o.mWorst)}% | ${o.n} |`);
+  }
+  md.push('');
 
   // 4. 每 3 年分段
   const SEG = [[2005, 2008], [2008, 2011], [2011, 2014], [2014, 2017], [2017, 2020], [2020, 2023], [2023, 2027]];

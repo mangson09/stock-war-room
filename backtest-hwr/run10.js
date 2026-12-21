@@ -93,7 +93,7 @@ function ttTrend(bars) {
   return trend;
 }
 function ema(a, n) { const o = new Float64Array(a.length).fill(NaN), k = 2 / (n + 1); let e = null; for (let i = 0; i < a.length; i++) { e = e == null ? a[i] : a[i] * k + e * (1 - k); if (i >= n * 2) o[i] = e; } return o; }
-const ELENS = [10, 20, 30, 50, 60];
+const ELENS = [10, 20, 30, 50, 60, 100];
 function prep10(code, name, bars) {
   const X = prep(code, name, bars);
   X.trend = ttTrend(bars);                  // 同 run4（prep 裡已算，這裡確保一致）
@@ -232,6 +232,83 @@ async function main() {
   const SLIP = 0.001, SLIP2 = 0.001 + (2 * FEE + TAX + 2 * 0.001) / 2;
   const sizing = { risk: 0.01, maxPos: 8, cap: 0.15 };
   const run = (c, from, to, slip = SLIP) => portfolio(c, cal, { ...sizing, slip, from, to });
+  if (process.env.MODE === 'r11') return r11();
+  function r11() {
+    // 第十一輪：拉回進場（現行 A）＋ EMA20 跌破 EMA60 才賣
+    const hold = (a = 20, b = 60, o = {}) => ({ init: 3, trail: 99, maxDays: 250, exitFn: crossDn(a, b), ...o });
+    const belowE = n => (X, k) => X.bars[k].c < X.E[n][k];
+    const bld = (sig, ex, o = {}) => XS.flatMap(X => tradesSig(X, sig, ex)).filter(T => (o.pool200 ? T.v20 >= thr.get(T.ts) : inPool(T)) && mktOk(T) && rsOk(T) && (!o.emaUp || T.X.E[20][T.si] > T.X.E[60][T.si]));
+    const runS = (c, from, to, s = {}, slip = SLIP) => portfolio(c, cal, { ...sizing, ...s, slip, from, to });
+    const md = [`# 第十一輪：拉回進場＋死亡交叉出場  ${new Date().toISOString().slice(0, 16)}Z`, '',
+      `抓到 ${XS.length} 檔。進場 = 現行（日線TT多＋RSI2<25、大盤日線多、60日比大盤強、當時成交值前200＋73檔、隔天開盤買）。出場 H = 收盤跌破 進場價−3ATR 停損，否則抱到 EMA20 收在 EMA60 之下（死亡交叉）當天收盤賣，最多 250 天。帳戶：每筆冒 1%、最多 8 檔、單檔 15%。`, ''];
+    const A = build(S.pull(25)), H = bld(S.pull(25), hold());
+    // 1. 每筆
+    md.push('## 1. 每一筆交易', '', '| 版本 | 期間 | 筆數 | 勝率 | 每筆平均 | PF | 抱幾天(中位數) | 平均賺 / 平均賠 |', '|---|---|---|---|---|---|---|---|');
+    const st2 = tr => { const r = tr.map(T => tradeRet(T, SLIP)); const w = r.filter(x => x > 0), l = r.filter(x => x <= 0); return `${(w.reduce((s, x) => s + x, 0) / Math.max(1, w.length) * 100).toFixed(1)}% / ${(l.reduce((s, x) => s + x, 0) / Math.max(1, l.length) * 100).toFixed(1)}%`; };
+    for (const [n, c] of [['A 現行', A], ['H 拉回＋死亡交叉', H]]) for (const [pn, a, b] of [['前段', FROM, SPLIT], ['後段', SPLIT, END]]) {
+      const tr = c.filter(T => T.t >= a && T.t < b), s = stats(tr);
+      md.push(`| ${n} | ${pn} | ${s.n} | ${f1(s.win)}% | ${sg(s.avg)}% | ${f1(s.pf)} | ${s.hold} | ${st2(tr)} |`);
+    }
+    const why = {}; for (const T of H.filter(T => T.t >= SPLIT)) why[T.why] = (why[T.why] || 0) + 1;
+    const hs = H.filter(T => T.t >= SPLIT).map(T => T.xi - T.e + 1).sort((a, b) => a - b), pq = f => hs[Math.floor(f * (hs.length - 1))];
+    const day1 = H.filter(T => T.t >= SPLIT && T.xi - T.e + 1 <= 2).length;
+    md.push('', `H 後段出場原因：${Object.entries(why).map(([k, v]) => `${k} ${v}`).join('、')}；抱的天數 25%/50%/75%/90% = ${pq(0.25)}/${pq(0.5)}/${pq(0.75)}/${pq(0.9)} 天；買進 2 天內就因死亡交叉或停損出場 ${day1} 筆（進場時 EMA20 已在 EMA60 之下 ${H.filter(T => T.t >= SPLIT && !(T.X.E[20][T.si] > T.X.E[60][T.si])).length} 筆）`, '');
+    // 2. 帳戶
+    const H2 = '| 版本 | 前段 年化 / 回落 | 後段 年化 | 後段 回落 | 後段 每月 | 後段 賺錢月 | 後段 最差月 | 後段 勝率 | 後段 筆數 | 持股比例 | 最近 3 年 年化 / 回落 | 後段 成本加倍 年化 / 回落 |\n|---|---|---|---|---|---|---|---|---|---|---|---|';
+    const row = (n, c, s = {}) => { const i = runS(c, FROM, SPLIT, s), o = runS(c, SPLIT, END, s), r3 = runS(c, R3, END, s), o2 = runS(c, SPLIT, END, s, SLIP2); const mp = o.mr.filter(x => x.r > 0).length / o.mr.length * 100;
+      return { o, line: `| ${n} | ${sg(i.cagr)}% / ${f1(i.dd)}% | ${sg(o.cagr)}% | ${f1(o.dd)}% | ${sg(o.mAvg)}% | ${f1(mp)}% | ${sg(o.mWorst)}% | ${f1(o.win)}% | ${o.n} | ${f1(o.expo)}% | ${sg(r3.cagr)}% / ${f1(r3.dd)}% | ${sg(o2.cagr)}% / ${f1(o2.dd)}% |` }; };
+    const rA = row('A 現行', A), rH = row('H 拉回＋死亡交叉', H);
+    md.push('## 2. 帳戶主比較', '', H2, rA.line, rH.line, '');
+    // 3. 相鄰參數
+    const NB = [
+      ['出場：EMA10/30 死亡交叉', bld(S.pull(25), hold(10, 30))], ['出場：EMA20/50', bld(S.pull(25), hold(20, 50))], ['出場：EMA20/60（H）', H], ['出場：EMA20/100', bld(S.pull(25), hold(20, 100))], ['出場：EMA30/60', bld(S.pull(25), hold(30, 60))],
+      ['出場：收盤跌破 EMA60', bld(S.pull(25), { init: 3, trail: 99, maxDays: 250, exitFn: belowE(60) })], ['出場：收盤跌破 EMA100', bld(S.pull(25), { init: 3, trail: 99, maxDays: 250, exitFn: belowE(100) })],
+      ['進場 RSI2<15', bld(S.pull(15), hold())], ['進場 RSI2<35', bld(S.pull(35), hold())],
+      ['停損 2.5ATR', bld(S.pull(25), hold(20, 60, { init: 2.5 }))], ['停損 3.5ATR', bld(S.pull(25), hold(20, 60, { init: 3.5 }))],
+      ['最多抱 120 天', bld(S.pull(25), hold(20, 60, { maxDays: 120 }))], ['最多抱 500 天', bld(S.pull(25), hold(20, 60, { maxDays: 500 }))],
+      ['加保護：或跌破最高收盤−6ATR', bld(S.pull(25), hold(20, 60, { trail: 6 }))], ['加保護：或跌破最高收盤−8ATR', bld(S.pull(25), hold(20, 60, { trail: 8 }))],
+      ['只買進場時 EMA20>EMA60 的', bld(S.pull(25), hold(), { emaUp: true })],
+    ];
+    md.push('## 3. 穩健性①：相鄰參數（一次只改一項）', '', H2);
+    for (const [n, c] of NB) md.push(row(n, c).line);
+    md.push('', '### 部位大小', '', H2);
+    for (const [n, s] of [['每筆冒 0.5%・8 檔', { risk: 0.005 }], ['每筆冒 1%・6 檔・單檔 17%', { maxPos: 6, cap: 0.17 }], ['每筆冒 1%・10 檔・單檔 12%', { maxPos: 10, cap: 0.12 }]]) { md.push(row('A ' + n, A, s).line, row('H ' + n, H, s).line); }
+    md.push('', '### 選股池：只用當時成交值前 200（拿掉事後挑的 73 檔，看倖存者偏差）', '', H2, row('A 只用前 200', build(S.pull(25)).filter(T => T.v20 >= thr.get(T.ts))).line, row('H 只用前 200', bld(S.pull(25), hold(), { pool200: true })).line, '');
+    // 4. 3 年分段
+    const SEG = [[2005, 2008], [2008, 2011], [2011, 2014], [2014, 2017], [2017, 2020], [2020, 2023], [2023, 2027]];
+    md.push('## 4. 穩健性②：每 3 年分段（總報酬 / 最大回落）', '', '| 期間 | A 現行 | H | H 減 A |', '|---|---|---|---|');
+    let w = 0;
+    for (const [a, b] of SEG) { const ra = runS(A, Date.UTC(a, 0, 1), Date.UTC(b, 0, 1)), rh = runS(H, Date.UTC(a, 0, 1), Date.UTC(b, 0, 1)); const ta = (ra.eq - 1) * 100, th = (rh.eq - 1) * 100; if (th > ta) w++; md.push(`| ${a}～${b - 1} | ${sg(ta)}% / ${f1(ra.dd)}% | ${sg(th)}% / ${f1(rh.dd)}% | ${sg(th - ta)} |`); }
+    md.push('', `H 贏 A：${w} / ${SEG.length} 段`, '');
+    // 5. 逐年
+    const yr = c => { const p = runS(c, FROM, END); const y = new Map(); for (const x of p.mr) { const k = x.m.slice(0, 4); y.set(k, (y.get(k) || 1) * (1 + x.r)); } return y; };
+    const ya = yr(A), yh = yr(H);
+    md.push('## 5. 逐年', '', '| 年 | A | H |', '|---|---|---|', ...[...ya.keys()].map(k => `| ${k} | ${sg(((ya.get(k) || 1) - 1) * 100)}% | ${sg(((yh.get(k) || 1) - 1) * 100)}% |`), '');
+    // 6. 隨機進場對照（同樣出場、同樣濾網，只是在日線TT多的日子裡隨機挑）
+    let seed = 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    let nUp = 0, nSig = 0; for (const X of XS) for (let i = 420; i < X.bars.length; i++) if (X.trend[i] === 1) { nUp++; if (X.rsi2[i] < 25) nSig++; }
+    const rate = nSig / Math.max(1, nUp);   // 和 RSI2<25 一樣多的機會
+    const rr = [];
+    for (let k = 0; k < 30; k++) { const c = bld((X, i) => X.trend[i] === 1 && rnd() < rate, hold()); const o = runS(c, SPLIT, END); rr.push(o.cagr); }
+    rr.sort((a, b) => a - b);
+    const pv = (rr.filter(x => x >= rH.o.cagr).length + 1) / (rr.length + 1);
+    md.push('## 6. 隨機進場對照（日線TT多的日子隨機買、同樣出場與濾網，30 次）', '', `後段年化：隨機中位數 ${sg(rr[15])}%、最好 ${sg(rr[29])}%、最差 ${sg(rr[0])}%；H ${sg(rH.o.cagr)}%；隨機贏過 H 的機率 p ≈ ${pv.toFixed(2)}`, '');
+    // 7. 蒙地卡羅回落（後段月報酬，3 個月一塊重抽，12 年，2000 次）
+    const mc = mr => { const r = mr.map(x => x.r), n = r.length, dds = [], bad = []; let s2 = 777; const rn = () => { s2 = (s2 * 1103515245 + 12345) % 2147483648; return s2 / 2147483648; };
+      for (let t = 0; t < 2000; t++) { let e = 1, pk = 1, dd = 0, yv = 1, badY = 0; const seq = []; while (seq.length < n) { const j = Math.floor(rn() * (n - 2)); seq.push(r[j], r[j + 1], r[j + 2]); }
+        seq.slice(0, n).forEach((x, m) => { e *= 1 + x; pk = Math.max(pk, e); dd = Math.min(dd, e / pk - 1); yv *= 1 + x; if (m % 12 === 11) { if (yv < 0.85) badY++; yv = 1; } }); dds.push(dd); bad.push(badY / Math.floor(n / 12)); }
+      dds.sort((a, b) => a - b); return { d50: dds[1000] * 100, d5: dds[100] * 100, d1: dds[20] * 100, pBad: bad.reduce((s, x) => s + x, 0) / bad.length * 100 }; };
+    const ma = mc(rA.o.mr), mh = mc(rH.o.mr);
+    md.push('## 7. 蒙地卡羅回落（後段月報酬重抽 2000 次）', '', '| 版本 | 回落中位數 | 最差 5% | 最差 1% | 某一年賠超過 15% 的機率 |', '|---|---|---|---|---|',
+      `| A 現行 | ${f1(ma.d50)}% | ${f1(ma.d5)}% | ${f1(ma.d1)}% | ${f1(ma.pBad)}% |`, `| H | ${f1(mh.d50)}% | ${f1(mh.d5)}% | ${f1(mh.d1)}% | ${f1(mh.pBad)}% |`, '');
+    // 8. 60 萬實際金額
+    const C0 = 600000;
+    md.push('## 8. 換成 60 萬看（後段 2015～2026 起始 60 萬）', '', `A：期末約 ${Math.round(C0 * rA.o.eq / 1e4)} 萬，最大回落 ${f1(rA.o.dd)}%；H：期末約 ${Math.round(C0 * rH.o.eq / 1e4)} 萬，最大回落 ${f1(rH.o.dd)}%。`, '');
+
+
+    fs.writeFileSync(path.join(OUT, 'summary11-hold.md'), md.join('\n'));
+    console.log(md.join('\n'));
+  }
 
   const MAIN = [
     ['A 現行：TT多＋RSI2<25（拉回）', S.pull(25)],

@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 20
       - name: 跑回測
-        run: node --max-old-space-size=12000 backtest-hwr/run10.js
+        run: if git log -1 --pretty=%B | grep -q "\[r11\]"; then MODE=r11 node --max-old-space-size=12000 backtest-hwr/run10.js; else node --max-old-space-size=12000 backtest-hwr/run10.js; fi
       - name: 把結果存回分支
         if: always()
         run: |

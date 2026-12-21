@@ -339,13 +339,46 @@ async function fetchLive(now) {
   }
   return out;
 }
+// 送 Telegram：連線失敗、Telegram 忙線（429）或主機錯誤（5xx）時，馬上再試 2 次；還是不行就丟出錯誤，由呼叫的地方留到下一分鐘重送
 async function sendTelegram(env, text) {
-  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: env.CHAT_ID, text, disable_web_page_preview: true }),
-  });
-  if (!r.ok) throw new Error('Telegram 傳送失敗：HTTP ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  let err;
+  for (let k = 0; k < 3; k++) {
+    if (k) await new Promise(r => setTimeout(r, 1000 * k));
+    let r;
+    try {
+      r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: env.CHAT_ID, text, disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (e) { err = new Error('Telegram 連線失敗：' + e.message); continue; }
+    if (r.ok) return;
+    err = new Error('Telegram 傳送失敗：HTTP ' + r.status + ' ' + (await r.text()).slice(0, 200));
+    if (r.status !== 429 && r.status < 500) break;   // 設定錯誤（例如 Token 不對）再試也沒用
+  }
+  throw err;
+}
+// 盤中提醒：送成功才記「今天已提醒」；送失敗的留在 fired.pend，下一分鐘再送（只留當天）
+//   fired = KV 裡「今天已提醒」的紀錄；items = 這一分鐘新出現的提醒 [[代號, 文字], ...]
+function firedToday(fired, today) {
+  const out = {};
+  for (const k of Object.keys(fired || {})) if (fired[k] === today) out[k] = today;
+  for (const k of ['pend', 'exr']) if (fired && fired[k] && fired[k].day === today) out[k] = fired[k];
+  return out;
+}
+async function deliver(env, kvKey, fired, items, today, max = 10, before = JSON.stringify(fired)) {
+  const todo = { ...((fired.pend && fired.pend.msgs) || {}) };
+  for (const [k, text] of items) todo[k] = text;      // 同一則有新的價格就用新的
+  const left = {};
+  let n = 0;
+  for (const [k, text] of Object.entries(todo)) {
+    if (fired[k] === today) continue;
+    if (n++ >= max) { left[k] = text; continue; }
+    try { await sendTelegram(env, text); fired[k] = today; } catch (e) { left[k] = text; console.log(e.message); }
+  }
+  if (Object.keys(left).length) fired.pend = { day: today, msgs: left }; else delete fired.pend;
+  if (JSON.stringify(fired) !== before) await env.KV.put(kvKey, JSON.stringify(fired));
 }
 // 週線減碼區（選填）：在 Cloudflare 設定變數 ZONES，例如 2472:155-165,2449:200-205
 function parseZones(s) {
@@ -366,18 +399,25 @@ async function runCheck(env, now, opts = {}) {
   const budgetMax = parseInt(env.BUDGET, 10) || 2;
   const state = (await env.KV.get('state', 'json')) || { sym: {}, fired: {} };
   const before = JSON.stringify(state);
-  const msgs = [], log = [];
+  // 上次沒送成功的訊號先補送（超過 6 小時就不送了）
+  const msgs = (state.pend || []).filter(x => now - x.at < 6 * 3600000).map(x => x.m), log = [];
+  const oldAt = new Map((state.pend || []).map(x => [x.m, x.at]));
   const today = dateKey(now), useFugle = !!env.FUGLE_KEY;
   const hSlot = today + ':' + confirmed60Count(now, useFugle ? DELAY_FUGLE : DELAY_MIN);
   const dSlot = today + ':' + (twParts(now).min >= DAILY_CLOSE_MIN ? 'close' : 'pre');
   let budget = opts.budget || budgetMax;
   let saved = before, sent = 0;
   // 先送出訊息、再存檔：就算這一輪中途被 Cloudflare 中斷，已算好的部分也不會重算、重送
+  // 送失敗、或一次超過 10 則的，留在 state.pend，下一分鐘再送
+  const fail = [];
   const flush = async () => {
     while (sent < msgs.length) {
       const m = msgs[sent++];
-      if (sent <= 10) { try { await sendTelegram(env, m); } catch (e) { log.push(e.message); } }
+      let ok = false;
+      if (sent <= 10) { try { await sendTelegram(env, m); ok = true; } catch (e) { log.push(e.message); } }
+      if (!ok) fail.push({ m, at: oldAt.get(m) || now });
     }
+    if (fail.length) state.pend = fail; else delete state.pend;
     const now2 = JSON.stringify(state);
     if (now2 !== saved) { await env.KV.put('state', now2); saved = now2; }
   };
@@ -603,12 +643,19 @@ async function swingApi(request, url, env, cors) {
     // 比現有的還舊的掃描（例如 Yahoo 半夜少了最後一天）不收，免得把新名單蓋掉、又推播舊結果
     if (s.scan && scan.date && s.scan.date && scan.date < s.scan.date) return res({ ok: false, stale: true, error: `掃描日期 ${scan.date} 比現有的 ${s.scan.date} 舊，沒有存` }, 409);
     s.scan = scan;
+    const exr = ((await env.KV.get('swingFired', 'json')) || {}).exr;
     for (const u of upd || []) {
       const p = s.positions.find(x => x.id === u.id);
       if (!p || u.err) { if (p) p.err = u.err; continue; }
       delete p.err;
-      Object.assign(p, { A: p.A || u.A, hiClose: u.hiClose, stop: Math.max(p.stop || 0, u.stop), initStop: u.initStop, trailOn: u.trailOn,
-        last: u.last, lastDate: u.lastDate, days: u.days, broke: u.last < Math.max(p.stop || 0, u.stop), expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
+      // 盤中證交所已看到今天除權息，但 Yahoo 的還原價還沒更新（比例跟上次一樣）→ 這裡先換算，免得誤判跌破停損
+      const x = exr && exr.day === scan.date && exr.ids[u.id];
+      if (x && u.adj && p.adj && Math.abs(u.adj / p.adj - 1) < 0.001 && p.lastDate < u.lastDate)
+        Object.assign(u, { adj: u.adj * x, stop: ceilTick(u.stop * x), initStop: ceilTick(u.initStop * x), hiClose: Math.round(u.hiClose * x * 100) / 100 });
+      // 停損線「只升不降」由掃描程式負責（除權息時會跟著換算變低，所以這裡不能再跟舊的比大小）
+      const stop = u.adj ? u.stop : Math.max(p.stop || 0, u.stop);
+      Object.assign(p, { A: p.A || u.A, adj: u.adj || 1, hiClose: u.hiClose, stop, initStop: u.initStop, trailOn: u.trailOn,
+        last: u.last, lastDate: u.lastDate, days: u.days, broke: u.last < stop, expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
     }
     let sent = false;
     if ((s.pushed !== scan.date || url.searchParams.get('force') === '1') && env.BOT_TOKEN && env.CHAT_ID) {
@@ -646,7 +693,7 @@ async function swingApi(request, url, env, cors) {
     if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
     if (/^\d{4}-\d\d-\d\d$/.test(b.date || '')) p.date = b.date;
     if (parseFloat(b.A) > 0) p.A = parseFloat(b.A);
-    if (p.A) { p.initStop = ceilTick(p.price - SW.initAtr * p.A); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
+    if (p.A) { p.initStop = ceilTick((p.price - SW.initAtr * p.A) * (p.adj || 1)); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
     await swingSave(env, s);
     return out();
   }
@@ -707,9 +754,21 @@ async function swingMorning(env, now) {
   const p = twParts(now);
   if (!env.KV || p.dow < 1 || p.dow > 5 || p.min < 515 || p.min > 535) return;
   const s = (await env.KV.get('swing', 'json')) || {};
-  if (!s.scan || s.morning === todayYmd(now)) return;
-  s.morning = todayYmd(now);
-  await env.KV.put('swing', JSON.stringify(s));
+  const today = todayYmd(now);
+  // 「今天已提醒」另外存，不跟持倉放一起（以前在網頁按「已買」會把記號蓋掉，同一則再推一次）
+  if (!s.scan || (await env.KV.get('swingMorning')) === today) return;
+  const done = async L => { await sendTelegram(env, L.join('\n')); await env.KV.put('swingMorning', today); };   // 送成功才記；失敗下一分鐘再送
+  // 名單必須是「上一個交易日」收盤的；比較舊就代表昨天的收盤掃描沒成功 → 不列買單，只提醒
+  const prevDay = await prevTradeDay(now);
+  if (s.scan.date < prevDay) {
+    const old = (s.positions || []).filter(x => x.broke || x.expire);
+    const L = [`⚠️【波段帳・名單過期】最新名單是 ${s.scan.date.slice(5).replace('-', '/')}，不是上一個交易日 ${prevDay.slice(5).replace('-', '/')} 的。`,
+      '🚫 今天先不要照舊名單買。'];
+    if (old.length) L.push('', `🔴 依 ${s.scan.date.slice(5).replace('-', '/')} 收盤本來就該賣的（賣之前先看最新價格）：`, ...old.map(x => `・${x.name} ${x.code} ${sharesTxt(x.shares)}｜停損線 ${px(x.stop)}`));
+    if ((s.positions || []).length) L.push('', '持倉的停損線也還沒更新，13:20 的提醒會先用舊的停損線。');
+    L.push('', `要補跑：打開 https://github.com/${SWING_WORKFLOW} → Run workflow，約 15 分鐘後收到新名單。`, DISCLAIMER);
+    return done(L);
+  }
   const P = s.positions || [], sc = s.scan;
   const sell = P.filter(x => x.broke || x.expire);
   const free = Math.max(0, SW.slots - P.length);
@@ -727,7 +786,19 @@ async function swingMorning(env, now) {
     L.push('09:05 還沒成交就刪單，不追高（回測：這樣跟開盤直接買的績效差不多）。', '成交後到波段帳頁按「✓ 已買」，系統才會開始追蹤停損線。');
   }
   L.push(DISCLAIMER);
-  await sendTelegram(env, L.join('\n'));
+  await done(L);
+}
+// 上一個交易日（YYYY-MM-DD）：用 Yahoo 加權指數日 K 的日期，國定假日也會算對；抓不到就用上一個平日
+async function prevTradeDay(now) {
+  const today = todayYmd(now);
+  let t = now - 86400000;
+  while ([0, 6].includes(twParts(t).dow)) t -= 86400000;
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=1mo', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    const ts = (await r.json()).chart.result[0].timestamp.map(x => todayYmd(x * 1000)).filter(d => d < today);
+    if (ts.length) return ts[ts.length - 1];
+  } catch (e) { console.log('查不到上一個交易日，改用上一個平日', e.message); }
+  return todayYmd(t);
 }
 
 // 收盤名單保險：GitHub 的排程常常晚好幾個小時（2026-12-21 14:45 的掃描到 16:15 都沒跑）。
@@ -860,11 +931,9 @@ async function ordersWatch(env, now) {
     const bid = num(String(m.b || '').split('_')[0]);
     live[m.c] = { z: num(m.z) || bid || num(m.o), h: num(m.h), l: num(m.l), y: num(m.y) };
   }
-  const fired = (await env.KV.get('ordersFired', 'json')) || {};
-  for (const k of Object.keys(fired)) if (fired[k] !== today) delete fired[k];
-  const before = JSON.stringify(fired);
+  const fired = firedToday(await env.KV.get('ordersFired', 'json'), today);
   const msgs = [];
-  const fire = (k, text) => { if (fired[k] === today) return; fired[k] = today; msgs.push(text); };
+  const fire = (k, text) => { if (fired[k] !== today) msgs.push([k, text]); };
   const tbl = `（${o.date.slice(5).replace('-', '/')} 的掛單表）`;
   const hourEnd = [600, 660, 720, 780].find(m => min >= m && min < m + 3);   // 每根 1 小時 K 收完後 3 分鐘內確認
   const closed = min >= 812;                                                  // 13:32 後：今天收盤價
@@ -896,11 +965,9 @@ async function ordersWatch(env, now) {
       L.push(`・${row.name} ${row.code} 收 ${px(lv.z)}${lv.y ? `（${((lv.z / lv.y - 1) * 100).toFixed(1)}%）` : ''}｜${t.join('｜')}`);
     }
     L.push('明天的掛單價要重算：新表貼到處理帳頁的「📌 掛單價推播」。', DISCLAIMER);
-    fired.sum = today;
-    msgs.push(L.join('\n'));
+    msgs.push(['sum', L.join('\n')]);
   }
-  if (JSON.stringify(fired) !== before) await env.KV.put('ordersFired', JSON.stringify(fired));
-  for (const m of msgs.slice(0, 10)) { try { await sendTelegram(env, m); } catch (e) { console.log(e.message); } }
+  await deliver(env, 'ordersFired', fired, msgs, today);
 }
 
 async function swingIntraday(env, now) {
@@ -912,17 +979,24 @@ async function swingIntraday(env, now) {
   const ex = P.map(p => `${p.mkt === 'otc' ? 'otc' : 'tse'}_${p.code}.tw`).join('|');
   const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
   const j = await r.json();
-  const live = {};
-  for (const m of j.msgArray || []) { const z = parseFloat(m.z); if (isFinite(z) && z > 0) live[m.c] = z; }
   const today = todayYmd(now);
-  const fired = (await env.KV.get('swingFired', 'json')) || {};
-  for (const k of Object.keys(fired)) if (fired[k] !== today) delete fired[k];
+  const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+  const live = {};
+  for (const m of j.msgArray || []) {
+    if (m.tlong && dayStart(parseInt(m.tlong, 10)) !== dayStart(now)) continue;
+    // 剛好沒成交時 z 是 "-"：改用最佳買價（跟處理帳一樣）
+    live[m.c] = { z: num(m.z) || num(String(m.b || '').split('_')[0]), y: num(m.y), u: num(m.u), w: num(m.w) };
+  }
+  const fired = firedToday(await env.KV.get('swingFired', 'json'), today), before = JSON.stringify(fired);
   const msgs = [];
-  const fire = (k, text) => { if (fired[k] === today) return; fired[k] = today; msgs.push(text); };
-  for (const p of P) {
-    const z = live[p.code];
+  const fire = (k, text) => { if (fired[k] !== today) msgs.push([k, text]); };
+  for (const p0 of P) {
+    const lv = live[p0.code] || {}, z = lv.z;
+    const ex = exRatio(p0, lv, today);
+    const p = ex === 1 ? p0 : { ...p0, stop: ceilTick(p0.stop * ex) };
+    if (ex !== 1) fired.exr = { day: today, ids: { ...((fired.exr && fired.exr.ids) || {}), [p0.id]: Math.round(ex * 1e4) / 1e4 } };   // 收盤掃描時核對用
     const day = (p.days || 1) + (p.lastDate && p.lastDate < today ? 1 : 0);
-    const head = `${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}｜${sharesTxt(p.shares)}`;
+    const head = `${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}${ex === 1 ? '' : `（今天除權息，已從 ${px(p0.stop)} 換算）`}｜${sharesTxt(p.shares)}`;
     if (day >= SW.maxDays && min >= 795) fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：13:25 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`);
     if (z == null) continue;
     if (min >= 800 && z < p.stop)
@@ -930,9 +1004,21 @@ async function swingIntraday(env, now) {
     else if (min < 800 && z < p.stop * 1.02)
       fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${z < p.stop ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`);
   }
-  if (!msgs.length) return;
-  await env.KV.put('swingFired', JSON.stringify(fired));
-  for (const m of msgs.slice(0, 8)) { try { await sendTelegram(env, m); } catch (e) { console.log(e.message); } }
+  await deliver(env, 'swingFired', fired, msgs, today, 10, before);
+}
+// 今天是不是除權息日？是的話回傳「參考價 ÷ 昨天收盤」，停損線要乘這個比例（收盤掃描 14:45 才會更新，盤中先在這裡換算）
+//   p.last／p.lastDate = 上次掃描的收盤；lv.y = 證交所的昨收或參考價；lv.u／lv.w = 今天漲停／跌停價（用參考價算的）
+//   ※ war.js 的 exRatio 是同一套，改這裡要一起改
+function exRatio(p, lv, today) {
+  if (!p.adj || !p.last || !p.lastDate || p.lastDate >= today) return 1;   // 沒有 adj = 買進後還沒掃描過，p.last 是買進價不是收盤價，不能比
+  // 只有上次掃描是「前一個平日」才比；掃描漏跑時，舊收盤跟今天參考價的差是正常漲跌，不能當成除權息
+  let t = Date.parse(today + 'T00:00:00Z') - 86400000;
+  while ([0, 6].includes(new Date(t).getUTCDay())) t -= 86400000;
+  if (p.lastDate !== new Date(t).toISOString().slice(0, 10)) return 1;
+  let r = 1;
+  if (lv.y && lv.y < p.last) r = lv.y / p.last;
+  if (lv.u && lv.w) { const m = (lv.u + lv.w) / 2 / p.last; if (m < 0.985) r = Math.min(r, m); }   // 漲跌停有跳動單位誤差，差 1.5% 以上才算
+  return r < 0.997 && r > 0.5 ? r : 1;
 }
 
 // ══════════════════════════════════════════════
@@ -1036,7 +1122,6 @@ async function radarWatch(env, now) {
     const hit = t.op === '>' ? z > t.p : z < t.p;
     const k = `${t.op}${t.p}`;
     if (!hit || R.fired[k]) continue;
-    R.fired[k] = min;
     const s = b.state, up = t.dir > 0;
     const act = up
       ? (b.tt && b.tt.trend !== 1
@@ -1045,9 +1130,10 @@ async function radarWatch(env, now) {
       : (b.tt && b.tt.trend === 1
         ? (t.key ? `波段帳：今天收盤若還在 ${t.p.toLocaleString('en-US')} 之下，日線翻空，明天起暫停買新股。已買的照停損線，看收盤。` : '波段帳：今天名單先別加碼，已買的照停損線看收盤。處理帳：不殺低，等反彈。')
         : '波段帳：本來就不買。處理帳：不在大跌當天追殺（看收盤），等下一次反彈到減碼價再賣 1/3。');
-    msgs.push(`${up ? '🟢' : '🔴'}【總經雷達・盤中】加權 ${Math.round(z).toLocaleString('en-US')}（${y > 0 ? ((z / y - 1) * 100).toFixed(1) + '%' : ''}）${t.why}\n目前燈號 ${s.icon}${s.label}（${b.date.slice(5)} ${b.mode === 'morn' ? '盤前' : '盤後'}算的）。這個價位收盤守住的話，今晚燈號可能${up ? '升級' : '降級'}。\n動作：${act}\n${DISCLAIMER}`);
+    msgs.push([k, `${up ? '🟢' : '🔴'}【總經雷達・盤中】加權 ${Math.round(z).toLocaleString('en-US')}（${y > 0 ? ((z / y - 1) * 100).toFixed(1) + '%' : ''}）${t.why}\n目前燈號 ${s.icon}${s.label}（${b.date.slice(5)} ${b.mode === 'morn' ? '盤前' : '盤後'}算的）。這個價位收盤守住的話，今晚燈號可能${up ? '升級' : '降級'}。\n動作：${act}\n${DISCLAIMER}`]);
   }
-  if (!msgs.length) return;
-  await env.KV.put('radar', JSON.stringify(R));
-  for (const x of msgs.slice(0, 3)) { try { await sendTelegram(env, x); } catch (e) { console.log(e.message); } }
+  // 送成功才記；失敗的 5 分鐘後價位還在就再送
+  let sent = 0;
+  for (const [k, x] of msgs.slice(0, 3)) { try { await sendTelegram(env, x); R.fired[k] = min; sent++; } catch (e) { console.log(e.message); } }
+  if (sent) await env.KV.put('radar', JSON.stringify(R));
 }

@@ -101,9 +101,29 @@
     for (const m of j.msgArray || []) {
       let z = parseFloat(m.z);
       if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, y: parseFloat(m.y), t: parseInt(m.tlong, 10) };
+      if (z > 0) out[m.c] = { z, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
     }
     return out;
+  }
+  // 今天除權息時，停損線要乘的比例（沒有就是 1）。跟 worker.js 的 exRatio 同一套，改這裡要一起改
+  function exRatio(p, lv, today) {
+    if (!lv || !p.adj || !p.last || !p.lastDate || p.lastDate >= today) return 1;
+    if (lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) !== today) return 1;
+    let t = Date.parse(today + 'T00:00:00Z') - 86400000;
+    while ([0, 6].includes(new Date(t).getUTCDay())) t -= 86400000;
+    if (p.lastDate !== new Date(t).toISOString().slice(0, 10)) return 1;
+    let r = 1;
+    if (lv.y && lv.y < p.last) r = lv.y / p.last;
+    if (lv.u && lv.w) { const m = (lv.u + lv.w) / 2 / p.last; if (m < 0.985) r = Math.min(r, m); }
+    return r < 0.997 && r > 0.5 ? r : 1;
+  }
+  // 現在該看的停損線（盤中遇到除權息先換算，14:45 收盤掃描後會正式更新）
+  function liveStop(p, lv) {
+    if (!p.stop) return p.stop;
+    const r = exRatio(p, lv, todayYmd());
+    if (r === 1) return p.stop;
+    const s = p.stop * r, t = tick(s);
+    return Math.round(Math.ceil(s / t - 1e-9) * t * 100) / 100;
   }
   function marketOpen() {
     const d = new Date(Date.now() + 8 * 3600e3), m = d.getUTCHours() * 60 + d.getUTCMinutes(), w = d.getUTCDay();
@@ -119,6 +139,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, marketOpen, stats };
+  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

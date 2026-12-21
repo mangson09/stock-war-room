@@ -146,25 +146,34 @@ async function pool(items, n, fn) {
 }
 
 // 已買進的波段持倉：重新算最高收盤、停損線、持有天數
+// 除權息：買進價、ATR、舊停損線都是「當時」的價格，除息後股價會自然變低，所以要一起換算成「現在」的價格
+// （跟回測用還原權值算是同一回事）。換算比例 = 那天的還原比例 ÷ 最新一天的還原比例，沒除權息就是 1。
 function updatePos(p, bars) {
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
   if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
   const g = bars[bars.length - 1].raw / bars[bars.length - 1].c;    // 還原價 → 目前的原始價
-  let A = p.A;
+  const adjAt = k => { const f = bars[k].c / bars[k].raw * g; return Math.abs(f - 1) < 1e-4 ? 1 : f; };   // 第 k 天的價格 → 現在的價格
+  const adj = adjAt(k0);
+  let A = p.A;     // A 一律存「買進當時」的價格單位
   if (!(A > 0)) {   // 手動新增、沒有 ATR 時：用買進前一天的 ATR(14)
     const atr = TT.atr(bars, 14), a = atr[Math.max(0, k0 - 1)];
-    A = a ? r2(a * g) : null;
+    A = a ? r2(a * g / adj) : null;
   }
   if (!(A > 0)) return { id: p.id, code: p.code, err: 'ATR 算不出來' };
-  let hi = p.price;
+  const entry = p.price * adj, An = A * adj;     // 換算成現在的價格
+  let hi = entry;
   for (let k = k0; k < bars.length; k++) hi = Math.max(hi, bars[k].c * g);
-  const init = p.price - RULE.initAtr * A, trail = hi - RULE.trailAtr * A;
-  const stop = ceilTick(Math.max(init, trail, p.stop || 0));   // 只往上、不往下；往上取到跳動單位（偏保守）
+  const init = entry - RULE.initAtr * An, trail = hi - RULE.trailAtr * An;
+  // 上次的停損線是 lastDate 那天的價格：之後有除權息就先換算，再比大小
+  let kp = bars.length - 1;
+  if (p.lastDate) { const tp = Date.parse(p.lastDate + 'T00:00:00+08:00'); while (kp > 0 && bars[kp].t > tp) kp--; }
+  const prevStop = (p.stop || 0) * adjAt(kp);
+  const stop = ceilTick(Math.max(init, trail, prevStop));   // 除權息以外只往上、不往下；往上取到跳動單位（偏保守）
   const last = bars[bars.length - 1];
   const days = bars.length - k0;
   return {
-    id: p.id, code: p.code, A, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
+    id: p.id, code: p.code, A, adj: Math.round(adj * 1e6) / 1e6, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
     last: r2(last.raw), lastDate: ymd(last.t), days, broke: last.raw < stop, expire: days >= RULE.maxDays, expireTomorrow: days === RULE.maxDays - 1,
     pnlPct: r2((last.raw / p.price - 1) * 100),
   };

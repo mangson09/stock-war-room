@@ -1,0 +1,33 @@
+# 第十輪：轉強進場 vs 拉回進場（只在 claude/** 分支、改到 run10.js 時跑），結果存回同一分支的 backtest-hwr/output/
+name: 轉強進場回測
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['backtest-hwr/run10.js', '.github/workflows/entry-backtest.yml']
+permissions:
+  contents: write
+concurrency: entry-bt-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 跑回測
+        run: node --max-old-space-size=12000 backtest-hwr/run10.js
+      - name: 把結果存回分支
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          cp -r backtest-hwr/output /tmp/hwr-out
+          git fetch origin "$GITHUB_REF_NAME"
+          git reset --hard FETCH_HEAD
+          mkdir -p backtest-hwr/output && cp -r /tmp/hwr-out/. backtest-hwr/output/
+          git add backtest-hwr/output || true
+          git commit -m "轉強進場回測結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo "沒有變更"
+          git push

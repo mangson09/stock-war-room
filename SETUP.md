@@ -128,6 +128,11 @@ GitHub 的排程有時會晚好幾個小時。Worker 15:20 還沒收到當天名
 3. Permissions → Repository permissions → **Actions** 選 **Read and write**（其他都不用動）→ **Generate token**，複製那串字（只會顯示一次，不要貼在對話裡）。
 4. Cloudflare → `stock-proxy` → **Settings** → **Variables and Secrets** → **+ Add** → Type 選 **Secret**，Name 填 `GH_TOKEN`，Value 貼上 → **Deploy**。
 
+## 處理帳掛單價推播（不用另外設定）
+
+更新 Worker 程式後就能用：打開「📦 處理帳」頁 →「📌 掛單價推播」→ 貼上當天的掛單表 → **存到 Worker**（要先在波段帳頁輸入過戰情室密碼）。
+盤中碰到第一批、第二批、停損價會推播；停損看 1 小時收盤的，每個整點收完會再確認；13:32 送一則收盤對照。表超過 4 天沒更新就停止推播。
+
 ## 富果即時 K 線（選填，讓上市股 15 分、1 小時 K 不延遲）
 
 Yahoo 的上市股 K 線延遲約 20 分鐘。設定富果（Fugle）免費 API Key 之後：

@@ -36,6 +36,8 @@ export default {
     if (url.pathname.startsWith('/swing')) return swingApi(request, url, env, cors);
     // 總經雷達：綜合燈號＋下一步（要密碼 WAR_KEY）
     if (url.pathname.startsWith('/radar')) return radarApi(request, url, env, cors);
+    // 處理帳掛單價：每天算好的第一批／第二批／保留線／停損，碰到就推播（要密碼 WAR_KEY）
+    if (url.pathname === '/orders') return ordersApi(request, env, cors);
 
     const target = url.searchParams.get('url');
     if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
@@ -82,6 +84,7 @@ export default {
     ctx.waitUntil(swingIntraday(env, now).catch(e => console.log('波段盤中檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(swingMorning(env, now).catch(e => console.log('波段開盤前提醒錯誤', e && e.stack || e)));
     ctx.waitUntil(swingKick(env, now).catch(e => console.log('波段補跑檢查錯誤', e && e.stack || e)));
+    ctx.waitUntil(ordersWatch(env, now).catch(e => console.log('處理帳掛單價檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(radarKick(env, now).catch(e => console.log('雷達補跑檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(radarWatch(env, now).catch(e => console.log('雷達盯盤錯誤', e && e.stack || e)));
   },
@@ -801,6 +804,101 @@ async function radarKick(env, now) {
   await sendTelegram(env, ok
     ? `⏳【總經雷達】GitHub 的${name}還沒跑，已自動請它補跑，幾分鐘後送到。`
     : `⚠️【總經雷達】${name}還沒跑（GitHub 排程延遲）。${env.GH_TOKEN ? `自動補跑失敗：${why}。` : ''}\n請打開 https://github.com/${RADAR_WORKFLOW} → Run workflow → mode 填 ${mode} → Run workflow。`);
+}
+
+// ══════════════════════════════════════════════
+// 處理帳掛單價推播（2026-12-22 Manson 要的）
+// ══════════════════════════════════════════════
+// 每天算好的掛單表（處理帳頁「📌 掛單價推播」貼上 → 存在 KV 'orders'）：
+//   rows: [{ code, name, b1 第一批 1/3, b2 第二批 1/3, keep 收盤 ≥ 這個價就留最後 1/3, stop 停損, stopBy '1h'（1 小時收盤）或 'close'（日收盤） }]
+// 盤中每分鐘看今天最高／最低價：
+//   最高 ≥ 第一批、第二批 → 通知（每檔每種每天一次）
+//   最低 ≤ 停損 → 提醒「規則看收盤，先不賣」
+//   10:00、11:00、12:00、13:00 每根 1 小時 K 收完：停損看 1 小時收盤的，現價 < 停損 → 停損成立
+//   13:32 收盤後：一則總結（每檔收盤 vs 保留線、停損）
+const ORDERS_MAX_AGE_DAYS = 4;   // 表超過 4 天沒更新就不推（避免用很舊的價位）
+async function ordersApi(request, env, cors) {
+  const json = { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  const res = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: json });
+  if (!env.KV) return res({ error: 'Worker 還沒綁定 KV' }, 501);
+  if (!env.WAR_KEY) return res({ error: 'Worker 還沒設定 WAR_KEY（密碼）' }, 501);
+  if (request.headers.get('X-Key') !== env.WAR_KEY) return res({ error: '密碼不對' }, 401);
+  if (request.method === 'GET') return res((await env.KV.get('orders', 'json')) || { rows: [] });
+  if (request.method !== 'POST') return res({ error: '不支援' }, 405);
+  let b;
+  try { b = await request.json(); } catch (e) { return res({ error: '資料格式錯誤' }, 400); }
+  const n = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+  const rows = [];
+  for (const r of (b.rows || []).slice(0, 20)) {
+    if (!/^\d{4,6}[A-Z]?$/.test(r.code || '')) return res({ error: '代號格式錯誤：' + r.code }, 400);
+    rows.push({ code: r.code, name: String(r.name || r.code).slice(0, 12), b1: n(r.b1), b2: n(r.b2), keep: n(r.keep), stop: n(r.stop), stopBy: r.stopBy === 'close' ? 'close' : '1h' });
+  }
+  const o = { date: /^\d{4}-\d\d-\d\d$/.test(b.date || '') ? b.date : todayYmd(Date.now()), set: new Date().toISOString(), rows };
+  await env.KV.put('orders', JSON.stringify(o));
+  return res(o);
+}
+
+async function ordersWatch(env, now) {
+  if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID || !isMarketOpen(now)) return;
+  const o = await env.KV.get('orders', 'json');
+  if (!o || !o.rows || !o.rows.length) return;
+  const today = todayYmd(now);
+  if ((Date.parse(today) - Date.parse(o.date)) / 86400000 > ORDERS_MAX_AGE_DAYS) return;
+  const min = twParts(now).min;
+  // 上市、上櫃都問一次（不用記哪一檔在哪個市場；問錯的那邊不會回資料）
+  const ex = o.rows.flatMap(r => [`tse_${r.code}.tw`, `otc_${r.code}.tw`]).join('|');
+  const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
+  const j = await r.json();
+  const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+  const live = {};
+  for (const m of j.msgArray || []) {
+    const t = parseInt(m.tlong, 10);
+    if (!t || dayStart(t) !== dayStart(now)) continue;
+    // 剛好沒成交時 z 是 "-"：改用最佳買價，再不行就用開盤價
+    const bid = num(String(m.b || '').split('_')[0]);
+    live[m.c] = { z: num(m.z) || bid || num(m.o), h: num(m.h), l: num(m.l), y: num(m.y) };
+  }
+  const fired = (await env.KV.get('ordersFired', 'json')) || {};
+  for (const k of Object.keys(fired)) if (fired[k] !== today) delete fired[k];
+  const before = JSON.stringify(fired);
+  const msgs = [];
+  const fire = (k, text) => { if (fired[k] === today) return; fired[k] = today; msgs.push(text); };
+  const tbl = `（${o.date.slice(5).replace('-', '/')} 的掛單表）`;
+  const hourEnd = [600, 660, 720, 780].find(m => min >= m && min < m + 3);   // 每根 1 小時 K 收完後 3 分鐘內確認
+  const closed = min >= 812;                                                  // 13:32 後：今天收盤價
+  for (const row of o.rows) {
+    const lv = live[row.code];
+    if (!lv || !lv.z) continue;
+    const head = `${row.name} ${row.code} 現價 ${px(lv.z)}`;
+    const stopTxt = row.stop ? `停損：${row.stopBy === 'close' ? '收盤' : '1 小時收盤'} < ${px(row.stop)}` : '';
+    if (row.b1 && lv.h >= row.b1)
+      fire(row.code + ':b1', `🟠【處理帳・到第一批 1/3】${head}\n今天最高 ${px(lv.h)} 已到第一批 ${px(row.b1)}。\n動作：有掛限價單的話應該已成交（到元大 App 確認）；還沒掛的現在掛 ${px(row.b1)} 賣 1/3。${row.b2 ? `下一批 ${px(row.b2)}。` : ''}\n${tbl}\n${DISCLAIMER}`);
+    if (row.b2 && lv.h >= row.b2)
+      fire(row.code + ':b2', `🟠【處理帳・到第二批 1/3】${head}\n今天最高 ${px(lv.h)} 已到第二批 ${px(row.b2)}。\n動作：有掛單應該已成交；沒掛的現在掛 ${px(row.b2)} 再賣 1/3。${row.keep ? `最後 1/3：收盤 ≥ ${px(row.keep)} 就留著。` : ''}\n${tbl}\n${DISCLAIMER}`);
+    if (row.stop && lv.l <= row.stop && !closed)
+      fire(row.code + ':touch', `🟤【處理帳・盤中碰到停損價】${head}\n今天最低 ${px(lv.l)}，碰到停損價 ${px(row.stop)}。\n規則看${row.stopBy === 'close' ? '收盤（13:30）' : ' 1 小時收盤（每個整點）'}：盤中碰到先不賣，不要殺低。收完會再通知。\n${tbl}\n${DISCLAIMER}`);
+    if (row.stop && row.stopBy === '1h' && hourEnd != null && lv.z < row.stop)
+      fire(row.code + ':h' + hourEnd, `🔴【處理帳・1 小時收盤跌破停損】${head}\n${Math.floor(hourEnd / 60)}:00 收完的這根 1 小時 K 收在 ${px(lv.z)}，低於停損 ${px(row.stop)}，停損成立。\n動作：照出場表處理剩下的持股（原則每次賣 1/3，不要一天全賣）。\n${tbl}\n${DISCLAIMER}`);
+  }
+  // 收盤總結（一則）
+  if (closed && fired.sum !== today) {
+    const L = [`📋【處理帳・收盤對照掛單表】${today.slice(5).replace('-', '/')} ${tbl}`];
+    for (const row of o.rows) {
+      const lv = live[row.code];
+      if (!lv || !lv.z) { L.push(`・${row.name}：抓不到收盤價`); continue; }
+      const t = [];
+      if (row.b1) t.push(lv.h >= row.b1 ? `第一批 ${px(row.b1)} ✓到了` : `第一批 ${px(row.b1)} 沒到`);
+      if (row.b2) t.push(lv.h >= row.b2 ? `第二批 ${px(row.b2)} ✓到了` : `第二批 ${px(row.b2)} 沒到`);
+      if (row.keep) t.push(lv.z >= row.keep ? `收盤 ≥ 保留線 ${px(row.keep)} → 最後 1/3 留著` : `保留線 ${px(row.keep)} 沒站上`);
+      if (row.stop) t.push(lv.z < row.stop ? `🔴 收盤 < 停損 ${px(row.stop)}${row.stopBy === 'close' ? ' → 明天照表賣' : ''}` : `停損 ${px(row.stop)} 守住`);
+      L.push(`・${row.name} ${row.code} 收 ${px(lv.z)}${lv.y ? `（${((lv.z / lv.y - 1) * 100).toFixed(1)}%）` : ''}｜${t.join('｜')}`);
+    }
+    L.push('明天的掛單價要重算：新表貼到處理帳頁的「📌 掛單價推播」。', DISCLAIMER);
+    fired.sum = today;
+    msgs.push(L.join('\n'));
+  }
+  if (JSON.stringify(fired) !== before) await env.KV.put('ordersFired', JSON.stringify(fired));
+  for (const m of msgs.slice(0, 10)) { try { await sendTelegram(env, m); } catch (e) { console.log(e.message); } }
 }
 
 async function swingIntraday(env, now) {

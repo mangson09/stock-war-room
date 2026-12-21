@@ -81,6 +81,7 @@ export default {
     ctx.waitUntil(runCheck(env, now).catch(e => console.log('排程錯誤', e && e.stack || e)));
     ctx.waitUntil(swingIntraday(env, now).catch(e => console.log('波段盤中檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(swingMorning(env, now).catch(e => console.log('波段開盤前提醒錯誤', e && e.stack || e)));
+    ctx.waitUntil(swingKick(env, now).catch(e => console.log('波段補跑檢查錯誤', e && e.stack || e)));
     ctx.waitUntil(radarWatch(env, now).catch(e => console.log('雷達盯盤錯誤', e && e.stack || e)));
   },
 };
@@ -721,6 +722,50 @@ async function swingMorning(env, now) {
   }
   L.push(DISCLAIMER);
   await sendTelegram(env, L.join('\n'));
+}
+
+// 收盤名單保險：GitHub 的排程常常晚好幾個小時（2026-12-21 14:45 的掃描到 16:15 都沒跑）。
+// 15:20 還沒收到今天的名單 → 有 GH_TOKEN 就請 GitHub 立刻補跑掃描；沒有就推播提醒你手動按 Run workflow。
+// 17:30 還是沒有 → 再提醒一次（補跑也失敗的時候）。每天每段只做一次（KV 'swingKick'）。
+const SWING_WORKFLOW = 'mangson09/stock-war-room/actions/workflows/swing-scan.yml';
+async function swingKick(env, now) {
+  const p = twParts(now);
+  if (!env.KV || p.dow < 1 || p.dow > 5) return;
+  const stage = p.min >= 920 && p.min < 930 ? 'kick' : p.min >= 1050 && p.min < 1060 ? 'late' : null;
+  if (!stage) return;
+  const today = todayYmd(now);
+  const k = (await env.KV.get('swingKick', 'json')) || {};
+  if (k[stage] === today) return;
+  const s = (await env.KV.get('swing', 'json')) || {};
+  if (s.pushed === today || (s.scan && s.scan.date === today)) return;   // 今天的名單已經到了
+  k[stage] = today;
+  await env.KV.put('swingKick', JSON.stringify(k));
+  // 休市日：GitHub 掃到的日 K 不是今天 → 不會推播，這裡也不吵你（大盤今天沒開，就沒有今天的 1 小時狀態）
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=5d', { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    const t = ((((await r.json()).chart || {}).result || [])[0] || {}).timestamp || [];
+    if (t.length && todayYmd(t[t.length - 1] * 1000) !== today) return;
+  } catch (e) { /* 查不到就照常補跑 */ }
+  let ok = false, why = '';
+  if (stage === 'kick' && env.GH_TOKEN) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${SWING_WORKFLOW}/dispatches`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'war-room-worker', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: 'main' }),
+      });
+      ok = r.status === 204;
+      if (!ok) why = 'HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120);
+    } catch (e) { why = e.message; }
+  }
+  if (!env.BOT_TOKEN || !env.CHAT_ID) return;
+  const link = 'https://github.com/' + SWING_WORKFLOW;
+  const msg = ok
+    ? '⏳【波段帳】GitHub 14:45 的收盤掃描還沒跑，已自動請它補跑，名單約 3 分鐘後送到。'
+    : stage === 'kick'
+      ? `⚠️【波段帳】15:20 還沒收到今天的收盤名單（GitHub 排程延遲）。${env.GH_TOKEN ? `自動補跑失敗：${why}。` : ''}\n請打開 ${link} → Run workflow → Run workflow，約 3 分鐘後名單會送到。`
+      : `⚠️【波段帳】17:30 還是沒收到今天的收盤名單。請打開 ${link} → Run workflow 手動跑一次。`;
+  await sendTelegram(env, msg);
 }
 
 async function swingIntraday(env, now) {

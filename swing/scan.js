@@ -170,6 +170,8 @@ async function main() {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
+      // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑
+      if (process.env.SCHEDULED === '1' && j.pushed === today) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
     } catch (e) { console.log('拿不到持倉：', e.message); }
   } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
 

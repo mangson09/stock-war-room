@@ -1,0 +1,20 @@
+name: 戰情室診斷
+on:
+  push:
+    branches: ['claude/diag-*']
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 讀 Worker 狀態（只印日期和觸發價，不印持倉）
+        env:
+          K: ${{ secrets.WAR_KEY }}
+        run: |
+          W=https://stock-proxy.mangshin.workers.dev
+          curl -s -H "X-Key: $K" $W/radar | python3 -c "
+          import json,sys;d=json.load(sys.stdin);c=d.get('radar') or {}
+          print('radar cur', c.get('date'), c.get('mode'), 'made', c.get('made'), 'state', (c.get('state') or {}).get('label'))
+          print('tt', c.get('tt')); print('triggers', c.get('triggers')); print('fired', d.get('fired'))
+          p=d.get('prev') or {}; print('prev', p.get('date'), p.get('mode'))"
+          curl -s -H "X-Key: $K" $W/swing/state | python3 -c "
+          import json,sys;d=json.load(sys.stdin);print('swing scan', (d.get('scan') or {}).get('date'), 'pushed', d.get('pushed'), 'updated', d.get('updated'), 'npos', len(d.get('positions') or []))"

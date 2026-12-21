@@ -112,7 +112,26 @@ Cloudflare → stock-proxy → **Settings → Variables and Secrets**，Type 選
 4. **瀏覽器輸入密碼**：打開戰情室的「📈 波段帳」→ 右上角 **⚙ 設定** → 填密碼和總資金 → **儲存**。每台裝置（電腦、手機）各輸入一次。
 5. **測試**：GitHub → **Actions** → **波段收盤掃描** → **Run workflow**。大約 1 分鐘後，Telegram 會收到「波段帳・收盤名單」，波段帳頁也會出現名單。
 
-之後每個交易日 14:45 左右會自動掃描（GitHub 的排程常會晚 5～20 分鐘）。盤中的停損提醒由 Worker 每分鐘檢查。
+之後每個交易日 14:45 左右會自動掃描，15:10、15:50 各有一次備援（已經送過就不重跑）。盤中的停損提醒由 Worker 每分鐘檢查。
+
+### 名單沒準時到的保險（選填，約 5 分鐘）
+
+GitHub 的排程有時會晚好幾個小時。Worker 15:20 還沒收到當天名單時：
+- **沒設定 GH_TOKEN**：Telegram 推播提醒你，附上手動 Run workflow 的連結。
+- **有設定 GH_TOKEN**：Worker 直接請 GitHub 立刻補跑，約 3 分鐘後名單送到。
+
+總經雷達同樣處理：08:15 還沒有盤前雷達、22:15 還沒有盤後雷達，就補跑或提醒。
+
+設定 GH_TOKEN：
+1. 打開 https://github.com/settings/personal-access-tokens/new（Fine-grained token）。
+2. Token name 填 `war-room-worker`；Expiration 選 1 年；Repository access 選 **Only select repositories** → 選 `stock-war-room`。
+3. Permissions → Repository permissions → **Actions** 選 **Read and write**（其他都不用動）→ **Generate token**，複製那串字（只會顯示一次，不要貼在對話裡）。
+4. Cloudflare → `stock-proxy` → **Settings** → **Variables and Secrets** → **+ Add** → Type 選 **Secret**，Name 填 `GH_TOKEN`，Value 貼上 → **Deploy**。
+
+## 處理帳掛單價推播（不用另外設定）
+
+更新 Worker 程式後就能用：打開「📦 處理帳」頁 →「📌 掛單價推播」→ 貼上當天的掛單表 → **存到 Worker**（要先在波段帳頁輸入過戰情室密碼）。
+盤中碰到第一批、第二批、停損價會推播；停損看 1 小時收盤的，每個整點收完會再確認；13:32 送一則收盤對照。表超過 4 天沒更新就停止推播。
 
 ## 富果即時 K 線（選填，讓上市股 15 分、1 小時 K 不延遲）
 

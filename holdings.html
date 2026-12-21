@@ -134,6 +134,16 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
     ② 停損一律看<b>收盤</b>（1 小時看 1 小時收盤、日線看日線收盤），盤中碰到不算；③ 每次賣 <b>1/3</b>，不要一天全部出清。
   </div>
 
+  <div class="notice" id="orders-box" style="font-size:13px;">
+    <b>📌 掛單價推播</b>：把每天算好的掛單表貼在這裡按「存到 Worker」。盤中碰到第一批、第二批、停損價，Telegram 會通知你；13:32 收盤後再送一則對照總結。<br>
+    一行一檔：<code>代號 名稱 第一批 第二批 保留線 停損</code>，已經賣掉的那批填 <code>-</code>；停損看「日收盤」的在最後加 <code>收</code>（沒寫就是看 1 小時收盤）。<br>
+    例：<code>2344 華邦 106.5 111.5 112.5 100</code>　<code>6451 訊芯 - 224.5 232.5 198.5</code>　<code>2303 聯電 90 - - 75 收</code>
+    <textarea id="orders-text" rows="8" style="width:100%;margin-top:6px;font-family:monospace;font-size:13px;background:#0b1220;color:inherit;border:1px solid #334155;border-radius:6px;padding:6px;"></textarea>
+    <button class="btn" onclick="saveOrders()">存到 Worker</button>
+    <button class="btn" onclick="loadOrders()">重新讀取</button>
+    <span id="orders-status" style="margin-left:8px;"></span>
+  </div>
+
   <div class="notice warn">
     ⚠️ <b>免責聲明：</b>本面板的多空標記與進出場價位，是依 Target Trend 公式自動計算的<b>技術面參考</b>，不構成投資建議。最後的交易決定和風險都由你自己負責。下單前請以元大 App 的即時報價再確認一次。
   </div>
@@ -740,6 +750,54 @@ async function loadAll(force) {
   if (p && /^https:\/\//.test(p)) { localStorage.setItem('ttProxy', p); history.replaceState(null, '', location.pathname); }
 })();
 
+// ── 📌 掛單價推播（存在 Worker 的 KV 'orders'，要戰情室密碼）──
+async function ordersCall(body) {
+  const k = WAR.getKey();
+  if (!k) throw new Error('還沒輸入戰情室密碼（到「📈 波段帳」→ ⚙ 設定輸入一次）');
+  const r = await fetch(WAR.worker() + '/orders', { method: body ? 'POST' : 'GET', cache: 'no-store',
+    headers: { 'X-Key': k, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok || !j) throw new Error((j && j.error) || (r.status === 404 || r.status === 400 ? 'Worker 還是舊版，請先更新 Worker 程式' : 'HTTP ' + r.status));
+  return j;
+}
+function ordersToText(o) {
+  const f = v => v == null ? '-' : String(v);
+  return (o.rows || []).map(r => [r.code, r.name, f(r.b1), f(r.b2), f(r.keep), f(r.stop)].join(' ') + (r.stopBy === 'close' ? ' 收' : '')).join('\n');
+}
+function parseOrders(text) {
+  const rows = [];
+  for (const line of text.split(/\n+/).map(x => x.trim()).filter(Boolean)) {
+    const t = line.split(/[\s,，、/]+/).filter(Boolean);
+    const code = t.shift();
+    if (!/^\d{4,6}[A-Z]?$/.test(code)) throw new Error('看不懂這一行（第一個要是代號）：' + line);
+    const name = t.length && !/^[-\d.]+$/.test(t[0]) && t[0] !== '收' ? t.shift() : code;
+    const byClose = t[t.length - 1] === '收';
+    if (byClose) t.pop();
+    if (t.length !== 4) throw new Error('要有 4 個價（第一批 第二批 保留線 停損，沒有的填 -）：' + line);
+    const v = t.map(x => (x === '-' ? null : parseFloat(x)));
+    if (v.some(x => x !== null && !(x > 0))) throw new Error('價格格式錯誤：' + line);
+    rows.push({ code, name, b1: v[0], b2: v[1], keep: v[2], stop: v[3], stopBy: byClose ? 'close' : '1h' });
+  }
+  return rows;
+}
+async function loadOrders() {
+  const st = document.getElementById('orders-status');
+  try {
+    const o = await ordersCall();
+    if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
+    st.textContent = o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '還沒存過掛單表';
+  } catch (e) { st.textContent = '⚠ ' + e.message; }
+}
+async function saveOrders() {
+  const st = document.getElementById('orders-status');
+  try {
+    const rows = parseOrders(document.getElementById('orders-text').value);
+    const o = await ordersCall({ date: WAR.todayYmd(), rows });
+    document.getElementById('orders-text').value = ordersToText(o);
+    st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;
+  } catch (e) { st.textContent = '⚠ ' + e.message; }
+}
+loadOrders();
 loadAll(true);
 loadAlerts();
 setInterval(() => { if (isMarketOpen()) loadAll(false); }, 5000);   // 每 5 秒檢查：證交所 10 秒內的快取、富果 15 分 K 每 15 秒、1 小時 K 每 60 秒

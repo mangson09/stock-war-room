@@ -600,6 +600,8 @@ async function swingApi(request, url, env, cors) {
 
   if (route === 'ingest') {          // GitHub Actions 每天收盤後送來的掃描結果
     const { positions: upd, ...scan } = b;
+    // 比現有的還舊的掃描（例如 Yahoo 半夜少了最後一天）不收，免得把新名單蓋掉、又推播舊結果
+    if (s.scan && scan.date && s.scan.date && scan.date < s.scan.date) return res({ ok: false, stale: true, error: `掃描日期 ${scan.date} 比現有的 ${s.scan.date} 舊，沒有存` }, 409);
     s.scan = scan;
     for (const u of upd || []) {
       const p = s.positions.find(x => x.id === u.id);

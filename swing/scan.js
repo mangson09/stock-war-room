@@ -95,6 +95,15 @@ async function yahooDaily(yf) {
     if (p && p.t === t) { p.h = Math.max(p.h, h); p.l = Math.min(p.l, l); p.c = c; p.raw = raw; p.val += val; }
     else if (!p || t > p.t) bars.push({ t, o, h, l, c, raw, val });
   });
+  // Yahoo 半夜重整資料時，最後一天的日 K 常變成全部 null（2026-12-22 00:18：12/21 那根不見了，
+  // 掃描就拿 12/18 當最新一天，把「大盤翻多」蓋回「大盤空」）。這時用 meta 的今日行情補回最後一根。
+  const m = r.meta || {}, lastTs = r.timestamp[r.timestamp.length - 1];
+  const tLast = dayOf(lastTs * 1000), pb = bars[bars.length - 1];
+  if (m.regularMarketPrice > 0 && m.regularMarketTime && dayOf(m.regularMarketTime * 1000) === tLast && (!pb || pb.t < tLast) && pb) {
+    const c = m.regularMarketPrice, h = Math.max(m.regularMarketDayHigh || c, c), l = Math.min(m.regularMarketDayLow || c, c);
+    const o = Math.min(Math.max(pb.raw, l), h);   // meta 沒有開盤價：用昨收夾在今天高低之間（指標只用高低收）
+    bars.push({ t: tLast, o, h, l, c, raw: c, val: c * (m.regularMarketVolume || 0), fromMeta: true });
+  }
   // 單日漲跌超過 ±11% 的 K 棒當壞資料（跟回測一樣）
   return bars.filter((b, i) => i === 0 || Math.abs(b.c / bars[i - 1].c - 1) < 0.11);
 }
@@ -165,11 +174,12 @@ async function main() {
   const t0 = Date.now();
   const today = ymd(Date.now());
   // 1) 目前的波段持倉（要有密碼；沒有就只算名單）
-  let positions = [];
+  let positions = [], lastScan = null;
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
+      lastScan = j.scan && j.scan.date;
       // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑
       if (process.env.SCHEDULED === '1' && j.pushed === today) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
     } catch (e) { console.log('拿不到持倉：', e.message); }
@@ -187,6 +197,8 @@ async function main() {
     M = await yahooDaily('^TWII');
   }
   const mDate = ymd(M[M.length - 1].t);
+  // 保險：拿到的資料比 Worker 裡已經有的還舊 → 不送（不然會把新的名單蓋掉、推播舊結果）
+  if (lastScan && mDate < lastScan) { console.log(`Yahoo 最新只到 ${mDate}，比 Worker 已有的 ${lastScan} 舊：這次不送出`); process.exitCode = 1; return; }
   const mTT = ttState(M), mRs = rs60(M);
   const market = { date: mDate, close: r2(M[M.length - 1].raw), trend: mTT.trend, upper: r2(mTT.upper), lower: r2(mTT.lower), rs60: r2(mRs * 100), flip: mTT.flipT ? ymd(mTT.flipT) : null };
   console.log(`加權指數 ${mDate} 收 ${market.close}，日線${mTT.trend === 1 ? '多' : '空'}`);

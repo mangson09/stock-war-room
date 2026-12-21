@@ -37,6 +37,17 @@ async function daily(sym, range = '5y') {
     const b = { d, o: q.open[i] || c, h: q.high[i] || c, l: q.low[i] || c, c };
     if (out.length && out[out.length - 1].d === d) out[out.length - 1] = b; else out.push(b);
   });
+  // Yahoo 半夜重整時，最後一天的日 K 常變成全部 null（2026-12-22 05:51：12/21 那根不見，
+  // 雷達就拿 12/18 當最新一天，把「大盤日線多」蓋回「日線空」）。跟 swing/scan.js 一樣，用 meta 的行情補回最後一根。
+  const m = r.meta || {}, ts = r.timestamp || [], day = t => new Date((t + off) * 1000).toISOString().slice(0, 10);
+  const pb = out[out.length - 1];
+  if (pb && ts.length && m.regularMarketPrice > 0 && m.regularMarketTime) {
+    const d = day(ts[ts.length - 1]);
+    if (pb.d < d && day(m.regularMarketTime) === d) {
+      const c = m.regularMarketPrice, h = Math.max(m.regularMarketDayHigh || c, c), l = Math.min(m.regularMarketDayLow || c, c);
+      out.push({ d, o: Math.min(Math.max(pb.c, l), h), h, l, c, fromMeta: true });   // meta 沒有開盤價：用昨收夾在今天高低之間
+    }
+  }
   return out;
 }
 

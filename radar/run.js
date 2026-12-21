@@ -174,6 +174,9 @@ async function main() {
   if (mode === 'backtest') return backtest(D, P);
 
   const i = D.length - 1;
+  // 保險：加權指數日 K 比證交所資料舊 → 日線多空會算錯，不送出（留著 Worker 裡原本的雷達；08:15／22:15 Worker 會補跑或提醒）
+  const twLast = P.tw.length ? P.tw[P.tw.length - 1].d : '沒有資料';
+  if (!P.tw.length || twLast < D[i].date) throw new Error(`加權指數日 K 只到 ${twLast}，比證交所的 ${D[i].date} 舊：這次不送出`);
   const ev = R.evaluate(D, i, P, mode);
   const prevEv = i > 0 ? R.evaluate(D, i - 1, P, 'morn') : null;
   const lv = R.levels(P, D[i].date, ev.tt);

@@ -1,0 +1,57 @@
+# 每日前三名：收盤後選三檔、追蹤 5 個交易日。只是紙上紀錄，不下單、不推播，也不需要任何密碼
+# 正式紀錄存在 picks-data 分支（網頁直接讀那裡）；每次更新都是一筆 git 紀錄，事後改過一定看得出來
+name: 每日前三名追蹤
+on:
+  schedule:
+    - cron: '40 7 * * 1-5'      # 台北 15:40
+    - cron: '30 10 * * 1-5'     # 台北 18:30（備援，選過的日子不會重選）
+    - cron: '30 13 * * 1-5'     # 台北 21:30（備援）
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['picks/*.js', '.github/workflows/daily-picks.yml']
+permissions:
+  contents: write
+concurrency: daily-picks-${{ github.ref }}
+jobs:
+  picks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 測試規則
+        run: node picks/test.js
+      - name: 拿出之前的紀錄
+        if: github.ref == 'refs/heads/main'
+        run: |
+          rc=0; git ls-remote --exit-code --heads origin picks-data || rc=$?
+          if [ $rc -eq 0 ]; then
+            git fetch --depth=1 origin picks-data
+            git worktree add -B picks-data /tmp/data FETCH_HEAD
+          else
+            [ $rc -eq 2 ] || exit 1      # 2 = 真的還沒有這個分支；其他是連線失敗，停下來，不要蓋掉紀錄
+            git worktree add --detach /tmp/data
+            cd /tmp/data && git checkout --orphan picks-data && git rm -rfq .
+          fi
+      - name: 選股與追蹤
+        env:
+          DATA: ${{ github.ref == 'refs/heads/main' && '/tmp/data' || '/tmp/demo' }}
+          DEMO_DAYS: ${{ github.ref == 'refs/heads/main' && '0' || '25' }}
+        run: node picks/run.js
+      - name: 存回紀錄
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cd /tmp/data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "每日前三名 $(TZ=Asia/Taipei date +'%Y-%m-%d %H:%M')" || exit 0
+          git push origin HEAD:picks-data
+      # 測試分支：假裝 25 個交易日前就開始，結果印在紀錄裡給預覽用，不會進正式紀錄
+      - name: 印出測試結果
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "DEMO_BEGIN"; gzip -9c /tmp/demo/picks.json | base64 -w 0; echo; echo "DEMO_END"

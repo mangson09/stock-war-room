@@ -1,0 +1,38 @@
+# 第十二輪研究（只在 claude/round12-* 分支跑；不碰正式版、不用任何密碼、不推播）
+name: 第十二輪研究
+on:
+  push:
+    branches: ['claude/round12-*']
+    paths: ['round12/**', '.github/workflows/round12.yml', '!round12/output/**']
+permissions:
+  contents: write
+concurrency: round12
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/cache/restore@v4
+        id: c
+        with:
+          path: round12/data
+          key: round12-snap-20261221-v1
+      - run: node round12/test.js && node round12/guard.js
+      - run: node --max-old-space-size=12000 round12/data.js
+      - uses: actions/cache/save@v4
+        if: steps.c.outputs.cache-hit != 'true'
+        with:
+          path: round12/data
+          key: round12-snap-20261221-v1
+      - run: node --max-old-space-size=12000 round12/run.js && node --max-old-space-size=8000 round12/record.js
+      - name: 存回研究分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add round12/output
+          git commit -m "第十二輪結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo 沒有變更
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push

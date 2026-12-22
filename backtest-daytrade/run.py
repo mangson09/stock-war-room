@@ -1,5 +1,5 @@
 """小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
-用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine|mkt]
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine|mkt|sells]
 count：只數訊號，不看損益。wide：第二輪，停損設寬。"""
 import sys, os, json, pickle, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +69,7 @@ def prepare(c):
     R = np.vstack([D[q][di] for q in ('ma20', 'ma60', 'hi10c', 'hi20', 'hi60')] + [x['up60'], np.r_[np.nan, dh[:-1]][di], dayhigh(H, f, l)])
     x['res'] = np.nanmin(np.where(R > C, R, np.inf), 0)
     x['room'] = (x['res'] - C) / F
+    x['res2'] = np.nanmin(np.where(R >= C * 1.02, R, np.inf), 0) / F   # 上方 2% 以上最近的壓力，真實股價
     for q in 'OHLC': x['r' + q] = np.round(x[q] / F, 2)
     x['tk'] = tick(x['rC']); x['rpc'] = np.round(pc / x['F'], 2)[di]
 
@@ -89,7 +90,7 @@ def sim(o, h, l, c, di, last, rpc, idx, sl, tp, pctm, slip, best, hold):
     for q in range(n):
         i = idx[q] + 1
         if i >= len(c) or di[i] != di[idx[q]] or o[i] >= rpc[i] * 1.095: continue
-        b = o[i]; e = b + slip * tk(b); s = b * (1 - sl[q]) if pctm else b - sl[q]; g = b * (1 + tp) if pctm else b + tp  # 停損停利從開盤成交價算，滑價另外當成本
+        b = o[i]; e = b + slip * tk(b); s = b * (1 - sl[q]) if pctm else b - sl[q]; g = b * (1 + tp[q]) if pctm else b + tp[q]  # 停損停利從開盤成交價算，滑價另外當成本
         s = np.floor(s / tk(s) + 1e-6) * tk(s) if s > 0 else -1.; g = np.ceil(g / tk(g) - 1e-6) * tk(g)
         ep[q] = e; j = i; pend = False
         while True:
@@ -114,8 +115,8 @@ def one(c, turn='T1', lit=True, n=14, th=30, top=50, room=10, sl=2.5, tp=10., pc
     if not all_: m &= x['turn'][turn]
     i = np.flatnonzero(m)
     if not len(i): return None
-    nx = x['rO'][np.minimum(i + 1, len(di) - 1)]; sv = sl(nx, x['rngY'][di[i]]) if callable(sl) else np.full(len(i), float(sl))
-    ep, xp, why, xi = sim(x['rO'], x['rH'], x['rL'], x['rC'], di, x['last'], x['rpc'], i, sv, tp, pctm, slip, best, hold)
+    nx = x['rO'][np.minimum(i + 1, len(di) - 1)]; sv = sl(nx, x['rngY'][di[i]]) if callable(sl) else np.full(len(i), float(sl)); tv = tp(nx, x['res2'][i]) if callable(tp) else np.full(len(i), float(tp))
+    ep, xp, why, xi = sim(x['rO'], x['rH'], x['rL'], x['rC'], di, x['last'], x['rpc'], i, sv, tv, pctm, slip, best, hold)
     k = xi >= 0; i, ep, xp, why, xi = i[k], ep[k], xp[k], why[k], xi[k]
     if not len(i): return None
     if not all_: _, u = np.unique(di[i], return_index=True); i, ep, xp, why, xi = i[u], ep[u], xp[u], why[u], xi[u]
@@ -223,6 +224,39 @@ def mkt():
     r = S['mine']; r = r[r.win == 0]; print(r.groupby('d')[['M1', 'M2', 'M4', 'M5', 'M6', 'M7', '抱到翻空', '5%抱3天']].mean().round(3).assign(n=r.groupby('d').size()).to_string())
 
 
+@njit(cache=True)
+def trail(o, h, l, c, di, last, rpc, F, ei, ep, stop, back, hold):
+    """停損 stop、從最高點回落 back 就賣（最高點只看前面收完的 K 棒）、最多抱 hold 天。價格換算回買進當天的基準。"""
+    n = len(ei); xp = np.zeros(n)
+    for q in range(n):
+        i = ei[q]; b = o[i]; top = b; j = i
+        while True:
+            a = F[di[j]] / F[di[i]]; s = max(b * (1 - stop), top * (1 - back)) / a; lock = h[j] == l[j] and c[j] <= rpc[j] * .905
+            if l[j] <= s and not lock: xp[q] = min(o[j], s) * .9985 * a; break
+            if j == len(c) - 1 or (j == last[di[j]] and di[j] - di[i] >= hold and not lock): xp[q] = c[j] * a; break
+            top = max(top, h[j] * a); j += 1
+    return xp
+
+
+def sells():
+    """第五輪：漲上去先賣。環境變數 MINE 同 mkt。"""
+    P5 = lambda o, r: o * .05; res = lambda o, r: np.where(np.isfinite(r), np.where(r > o * 1.002, r - o, o * .02), 1e5); pc = lambda v: (lambda o, r: o * v); me = set(os.environ['MINE'].split(',')); out = []; led = []
+    D = sorted({d for x in X.values() for d in x['iso'] if d >= START}); win = {d: (len(D) - 1 - i) // 20 for i, d in enumerate(D)}
+    for n in ('mine', 'top200'):
+        for hd in (3, 5):
+            def run(tp): return pd.concat([v for v in (one(c, turn='T1', rsi=False, room=-1, top=1e9 if n == 'mine' else 200, sl=P5, tp=tp, hold=hd) for c in X if n == 'top200' or c in me) if v is not None], ignore_index=True)
+            Q = {k: run(t) for k, t in (('壓力價', res), ('+3%', pc(.03)), ('+5%', pc(.05)), ('+8%', pc(.08)), ('+10%', pc(.1)), ('到期', 1e5))}; q = Q['到期'][['code', 'i', 'd', 'es', 'ep']].copy()
+            for k in Q: q[k] = Q[k].r.values
+            q['半+3%半+10%'] = (q['+3%'] + q['+10%']) / 2; q['半+5%半+10%'] = (q['+5%'] + q['+10%']) / 2; q['半壓力半到期'] = (q['壓力價'] + q['到期']) / 2; q['回落3%'] = 0.
+            for c, g in q.groupby('code'):
+                x = X[c]; xp = trail(x['rO'], x['rH'], x['rL'], x['rC'], x['di'], x['last'], x['rpc'], x['F'], g.i.values + 1, g.ep.values, .05, .03, hd); q.loc[g.index, '回落3%'] = xp * (1 - FEE - TAX_N) / (g.ep.values * (1 + FEE)) - 1
+            q['win'] = q.d.map(win); q.to_csv(f'{OUT}/sells_{n}_{hd}.csv', index=False)
+            for e in ('壓力價', '+3%', '+5%', '+8%', '+10%', '半+3%半+10%', '半+5%半+10%', '半壓力半到期', '回落3%', '到期'):
+                a, b = q[q.win == 0], q[q.win > 0]; w = b.groupby('win')[e].mean(); g1, g2 = b[e][b.d < HALF], b[e][b.d >= HALF]
+                out.append(dict(樣本=n, 抱=hd, 賣法=e, 近n=len(a), 近勝=(a[e] > 0).mean(), 近平均=a[e].mean(), 近無1216=a[e][a.d != '2026-12-16'].mean(), n=len(b), 勝=(b[e] > 0).mean(), 平均=b[e].mean(), 賺時=b[e][b[e] > 0].mean(), 賠時=b[e][b[e] <= 0].mean(), 前半=g1.mean(), 後半=g2.mean(), 賺段=(w > 0).sum(), 段=len(w), 每日=b.groupby('d')[e].mean().mean()))
+    o = pd.DataFrame(out); o.to_csv(OUT + '/sells.csv', index=False); print(o.round(4).to_string())
+
+
 def wide():
     """第二輪：停損設寬。"""
     SL = {'2.5元': 2.5, '5元': 5., '7.5元': 7.5, '10元': 10., '15元': 15., '1%': lambda o, r: o * .01, '2%': lambda o, r: o * .02, '3%': lambda o, r: o * .03, '5%': lambda o, r: o * .05,
@@ -243,6 +277,7 @@ def wide():
 
 
 if __name__ == '__main__':
+    if A_[4:] == ['sells']: sells(); sys.exit()
     if A_[4:] == ['mkt']: mkt(); sys.exit()
     if A_[4:] == ['wide']: wide(); sys.exit()
     if A_[4:] == ['mine']: pd.set_option('display.width', 300, 'display.max_columns', 40); mine(); sys.exit()

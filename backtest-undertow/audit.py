@@ -15,9 +15,7 @@ def find(o, h, l, c, tk):
     hit = {}
     for p, i in LB.items(): hit.setdefault(i, []).append(p)
     def level(i):
-        for p in reversed(PH[:np.searchsorted(PH, i - 3, 'right')]):
-            if HB[p] > i: return h[p]
-        return None
+        k = np.searchsorted(PH, i - 3, 'right'); return h[PH[k - 1]] if k and h[PH[k - 1]] > c[i] else None
     def swept(i):
         L = []
         for p in hit.get(i, []):
@@ -26,26 +24,23 @@ def find(o, h, l, c, tk):
             for t in (q + 8 for q in nw):
                 if sum(1 for q in nw if q + 8 <= t and LB[q] > t) >= 6: gone = True; break
             if not gone and c[i] > l[p]: L.append(p)
-        return bool(L)
+        return bool(L) and level(i) is not None
     out = {}; i = 0; sw = [i for i in sorted(hit) if i < n and swept(i)]; sws = set(sw)
     for s in sw:
         ext, eb, ms, m, i = l[s], s, level(s), None, s + 1
         while i < n:
             if i in sws: break
             if m is None:
-                if l[i] < ext: ext, eb, ms = l[i], i, level(i)
-                elif ms is not None and c[i] > ms and i - s <= 20: m = i
-                elif ms is None: ms = level(i)
-                if m is None and i - s >= 20: break
+                if i - s > 20: break
+                if l[i] < ext: ext, eb, ms = l[i], i, (level(i) or ms)
+                if c[i] > ms: m = i
             elif l[i] < ext: break
             if m is not None:
-                g = None
-                for k in range(i, eb + 1, -1):
-                    top = min(l[k:i + 1]); z = top - h[k - 2]
-                    if .1 * A[i] <= z <= .85 * A[i]: g = (top, z); break
-                if g:
-                    e = math.floor((g[0] - g[1] / 2) / tk[i] + 1e-6) * tk[i]; st = min(ext - A[i] / 4, e - A[i] / 2)
-                    if e - st <= 4 * A[i] and max(h[m:i + 1]) < e + 2 * (e - st): out[i] = (e, st); break
+                gaps = [(min(l[k:i + 1]), h[k - 2]) for k in range(eb + 2, i + 1)]; gaps = [(t, t - f) for t, f in gaps if t - f >= max(.1 * A[i], tk[i]) * (1 - 1e-9)]
+                if gaps:
+                    t, z = gaps[-1]; e = math.floor((t - z / 2) / tk[i] + 1e-6) * tk[i]; st = min(ext - A[i] / 4, e - A[i] / 2)
+                    if z <= .85 * A[i] and e - st <= 4 * A[i] and max(h[m:i + 1]) < e + 2 * (e - st): out[i] = (e, st)
+                    break
                 if i - m >= 2: break
             i += 1
     return out

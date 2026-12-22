@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import *
 warnings.simplefilter('ignore')
 SRC, TF, OUT = sys.argv[1:4]; ME = os.environ['MINE'].split(','); HALF = {'D': '2015-01-01'}.get(TF, '2025-05-01')
-VAR = {'主版本': {}, '成本過濾7%': dict(costmax=.07), '作者同根算法': dict(same=1), '前低5根': dict(piv=5), '前低13根': dict(piv=13), '掛缺口上緣': dict(depth=0.), '掛缺口下緣': dict(depth=1.), '停損1.5ATR': dict(slmode=1), '2R就賣': dict(tpR=2.), '不移保本': dict(be=0), '缺口不限大': dict(gmax=99.), '讀法：取最大缺口': dict(pick=1), '讀法：轉強看最新高點': dict(newest=1)}
+VAR = {'主版本': {}, '成本過濾7%': dict(costmax=.07), '作者同根算法': dict(same=1), '前低5根': dict(piv=5), '前低13根': dict(piv=13), '掛缺口上緣': dict(depth=0.), '掛缺口下緣': dict(depth=1.), '停損1.5ATR': dict(slmode=1), '2R就賣': dict(tpR=2.), '不移保本': dict(be=0), '缺口不限大': dict(gmax=99.), '作者成交方式': dict(touch=1, same=1)}
 iso = lambda t: dt.date.fromordinal(int(t) + 719163).isoformat()
 X = None
 
@@ -19,7 +19,7 @@ def side(x, short):
 def one(code):
     x = X[code]; R = []; P = []; sig = {}
     for vn, v in VAR.items():
-        p = BASE | v; key = (p['piv'], p['depth'], p['slmode'], p['gmax'], p['costmax'], p['pick'], p['newest'])
+        p = BASE | v; key = (p['piv'], p['depth'], p['slmode'], p['gmax'], p['costmax'], p['touch'])
         for sh in (False, True):
             if (key, sh) not in sig:
                 o, h, l, c, _ = side(x, sh); sig[key, sh] = setups(h, l, c, atr(h, l, c), x['tk'], *key, COST)
@@ -27,7 +27,7 @@ def one(code):
             o, h, l, c, lock = side(x, sh); E, S = sig[key, sh]; opp = ~np.isnan(sig[key, not sh][0])
             for g in ('前200', '10檔'):
                 if g == '10檔' and code not in ME: continue
-                T, pl = trades(o, h, l, c, x['tk'], lock, x['bad'], E, S, opp, x['elig'] if g == '前200' else x['base'], p['tpR'], p['be'], p['same']); P.append((g, vn, sh, pl))
+                T, pl = trades(o, h, l, c, x['tk'], lock, x['bad'], E, S, opp, x['elig'] if g == '前200' else x['base'], p['tpR'], p['be'], p['same'], p['touch']); P.append((g, vn, sh, pl))
                 if not len(T): continue
                 a, i, j = T[:, 0].astype(int), T[:, 1].astype(int), T[:, 2].astype(int); b, s, ex = T[:, 3], T[:, 4], T[:, 5]; sd = x['day'][i] == x['day'][j]
                 R.append(pd.DataFrame(dict(g=g, v=vn, short=sh, code=code, name=x['name'], a=a, i=i, j=j, t=x['day'][i], tj=x['day'][j], slot=x['slot'][i], b=np.abs(b), s=np.abs(s), x=np.abs(ex), why=T[:, 6].astype(int), risk=(b - s) / np.abs(b), gross=(ex - b) / np.abs(b), r=ret(b, ex, sd, sh), r28=ret(b, ex, sd, sh, FEE * .28), bars=j - i)))
@@ -51,7 +51,7 @@ def rnd(Q, K=20):
         for short in (False, True):
             m = sh[A[:, 0]] == short
             if not m.any(): continue
-            q = A[m]; o, h, l, cc, lock = side(x, short); o2, h2, l2, c2, _ = side(x, not short); opp = ~np.isnan(setups(h2, l2, c2, atr(h2, l2, c2), x['tk'], 8, .5, 0, .85, 0., 0, 0, COST)[0])
+            q = A[m]; o, h, l, cc, lock = side(x, short); o2, h2, l2, c2, _ = side(x, not short); opp = ~np.isnan(setups(h2, l2, c2, atr(h2, l2, c2), x['tk'], 8, .5, 0, .85, 0., 0, COST)[0])
             f = batch(o, h, l, cc, x['tk'], lock, x['bad'], opp, q[:, 2], risk[q[:, 0]]); out[q[:, 0], q[:, 1]] = np.where(np.isnan(f[:, 0]), np.nan, ret(cc[q[:, 2]], f[:, 0], x['day'][q[:, 2]] == x['day'][f[:, 1].astype(int)], short))
     return out
 
@@ -62,7 +62,7 @@ def batch(o, h, l, c, tk, lock, bad, opp, i, risk):
     for q in range(len(i)):
         z = i[q]; e = c[z]
         if z + 1 >= len(c): r[q] = np.nan; r[q, 1] = z; continue
-        x, j, w = hold(o, h, l, c, tk, lock, bad, opp, z + 1, e, e - abs(e) * risk[q], 3., 1, 0, False); r[q, 0] = x; r[q, 1] = j
+        x, j, w = hold(o, h, l, c, tk, lock, bad, opp, z + 1, e, e - abs(e) * risk[q], 3., 1, 0, 0, False); r[q, 0] = x; r[q, 1] = j
     return r
 
 

@@ -1,0 +1,46 @@
+# 把研究用的原始資料從快取（7 天沒用會被刪）搬到草稿版本附件（不公開、不過期）。不抓新資料、不用任何密碼、不推播。
+name: 保存原始資料
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['archive/README.md', '.github/workflows/archive-data.yml']
+permissions: {contents: write}
+concurrency: archive-data
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: {path: round12/data, key: round12-snap-20261221-v1, fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v4
+        with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
+      - uses: actions/cache/restore@v4
+        with: {path: backtest-books/.cache, key: books-x, restore-keys: books-}
+      - uses: actions/cache/restore@v4
+        with: {path: backtest-overnight/.cache, key: overnight-5m-x, restore-keys: overnight-5m-}
+      - uses: actions/cache/restore@v4
+        with: {path: radar/data, key: radar-data-x, restore-keys: radar-data-}
+      - name: 核對第十四輪資料和當時跑回測的是同一份
+        run: |
+          cd round14/data && find . -type f | sort | xargs sha256sum | sha256sum > /tmp/fp.txt
+          cat /tmp/fp.txt && diff /tmp/fp.txt ../output/資料指紋.txt
+      - name: 打包並存成草稿版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          pack() {
+            if [ ! -d "$2" ] || [ -z "$(find "$2" -type f | head -1)" ]; then echo "沒有快取：$1"; return; fi
+            (cd "$2" && find . -type f | sort | while read -r f; do printf '%s\t%s\t%s\n' "$(sha256sum < "$f" | cut -d' ' -f1)" "$(stat -c %s "$f")" "$f"; done) > "out/$1.list.txt"
+            tar -C "$2" -cf - . | zstd -10 -T0 | split -b 1900M -d - "out/$1.tar.zst."
+            echo "$1 檔案數 $(wc -l < "out/$1.list.txt")"
+          }
+          pack daily-snapshot-20261221 round12/data
+          pack daily-delisted-official-20261221 round14/data
+          pack fugle-books backtest-books/.cache
+          pack fugle-overnight-5m backtest-overnight/.cache
+          pack radar-macro radar/data
+          (cd out && sha256sum * > SHA256SUMS.txt); ls -l out
+          gh release create "data-${{ github.run_id }}" --draft --title "回測原始資料 2026-12-22（不公開）" --notes "由快取保存，內容見各 list.txt" --target claude/round12-research out/*

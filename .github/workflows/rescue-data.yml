@@ -1,0 +1,33 @@
+# 一次性備份：把這個分支的富果資料從快取（7 天沒用會被刪）存成不公開的草稿版本附件。不抓新資料、不推播、不改其他檔案。
+name: 備份短線資料
+on:
+  push:
+    branches: ['claude/project-thread-8cdjgr']
+    paths: ['.github/workflows/rescue-data.yml']
+permissions: {contents: write}
+concurrency: rescue-data-${{ github.ref_name }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: backtest-overnight/.cache
+          key: overnight-5m-x
+          restore-keys: |
+            overnight-5m-
+          fail-on-cache-miss: true
+      - name: 打包並存成草稿版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          cd backtest-overnight/.cache
+          test -n "$(find . -type f | head -1)"
+          find . -type f | sort | tr '\n' '\0' | xargs -0 sha256sum > "$GITHUB_WORKSPACE/out/fugle-overnight-5m.list.txt"
+          tar -cf - . | zstd -10 -T0 | split -b 1900M -d - "$GITHUB_WORKSPACE/out/fugle-overnight-5m.tar.zst."
+          cd "$GITHUB_WORKSPACE/out" && sha256sum * > fugle-overnight-5m.SHA256SUMS.txt
+          echo "檔案數 $(wc -l < fugle-overnight-5m.list.txt)"; ls -l
+          cd .. && gh release create "data-fugle-overnight-5m-${{ github.run_id }}" --draft --title "回測原始資料 fugle-overnight-5m（不公開）" --notes "由快取保存" --target "${{ github.ref_name }}" out/*

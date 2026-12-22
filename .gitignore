@@ -2,3 +2,5 @@ daytrade-scan/output/
 *.png
 backtest-overnight/.cache/
 swing/output/
+round14/data/
+round12/data/

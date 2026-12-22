@@ -1,0 +1,34 @@
+# 第十四輪研究（只在研究分支跑；不碰正式版、不用任何密碼、不推播）。放行檔有變動才跑。
+name: 第十四輪研究
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['round14/放行.md']
+permissions: {contents: write}
+concurrency: round14
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/cache/restore@v4
+        with: {path: round12/data, key: round12-snap-20261221-v1, fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v4
+        with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
+      - run: node round14/test.js
+      - run: node --max-old-space-size=14000 round14/run14.js
+      - run: |
+          python3 round14/verify14.py round14/output | tee round14/output/驗證結果.txt
+          test "${PIPESTATUS[0]}" = 0
+      - name: 資料快照指紋
+        run: cd round14/data && find . -type f | sort | xargs sha256sum | sha256sum | tee ../output/資料指紋.txt && find . -type f | wc -l
+      - uses: actions/upload-artifact@v4
+        with: {name: round14-raw, path: round14/data, retention-days: 90}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add round14/output && git commit -m "第十四輪研究輸出 $(date -u +%Y-%m-%dT%H:%MZ)" || echo 沒有變更
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push

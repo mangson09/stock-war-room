@@ -1,0 +1,20 @@
+name: 第十四輪補除權息
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['round14/補除權息.md']
+permissions: {contents: read}
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/cache/restore@v4
+        with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
+      - run: node round14/fetch2.js
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: round14/data, key: 'round14-raw-${{ github.run_id }}'}

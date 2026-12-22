@@ -1,5 +1,5 @@
 """小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
-用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide]
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine]
 count：只數訊號，不看損益。wide：第二輪，停損設寬。"""
 import sys, os, json, pickle, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -153,6 +153,37 @@ def port(q, slots=5):
     return dict(trades=n, total=e.iloc[-1] - 1, dd=(e / e.cummax().clip(lower=1) - 1).min(), mavg=m.mean(), mmed=m.median(), mpos=(m > 0).mean(), m5=int((m >= .05).sum()), months=len(m), mworst=m.min(), mbest=m.max()), m
 
 
+def flip(x, j, ep, a):
+    """抱到 15 分 Target Trend 翻空，下一根開盤賣；還沒翻空就用最後收盤。回傳報酬、抱幾天。"""
+    k = np.flatnonzero(x['t15'][j:] == -1); m = j + k[0] + 1 if len(k) else len(x['di']); m, p = (m, x['rO'][m] - x['tk'][m]) if m < len(x['di']) else (len(x['di']) - 1, x['rC'][-1]); d = x['di'][m] - x['di'][j]
+    return p * a[m] * (1 - FEE - (TAX_N if d else TAX_D)) / (ep * (1 + FEE)) - 1, d
+
+
+def mine():
+    """第三輪：指定股票（<prep.pkl> 只放這些股票）最近 20 個交易日，和更早的每一段 20 天比。"""
+    D = sorted({d for x in X.values() for d in x['iso'] if d >= START}); win = {d: (len(D) - 1 - i) // 20 for i, d in enumerate(D)}; di_ = {d: i for i, d in enumerate(D)}
+    P5 = lambda o, r: o * .05; ex = {f'{a}{b}': dict(sl=s, hold=h) for b, h in (('當日', 0), ('抱3天', 3), ('抱5天', 5)) for a, s in (('2.5元', 2.5), ('5%', P5), ('不停損', 1e5))}
+    out = []
+    for vn, k in (('只看轉強', dict(rsi=False, room=-1)), ('只看轉強、有10元空間', dict(rsi=False, room=10)), ('原版', dict(lit=True, room=10)), ('不要求空間', dict(lit=True, room=-1)), ('一天內<30', dict(lit=False, room=10)), ('一天內<30、不要求空間', dict(lit=False, room=-1))):
+        for t in ('T1', 'T2', 'T3', 'T4'):
+            Q = {n: go(turn=t, top=1e9, **k, **e) for n, e in ex.items()} if any(one(c, turn=t, top=1e9, **k) is not None for c in X) else {}
+            if not Q: continue
+            q = Q['2.5元當日'][['code', 'i', 'd', 'es', 'ep', 'room']].copy(); q.insert(0, 'v', vn); q.insert(1, 't', t)
+            for n in ex: q[n] = Q[n].r.values
+            up = []
+            for r in q.itertuples():
+                x = X[r.code]; j = r.i + 1; d = x['di'][j]; a = x['F'][x['di']] / x['F'][d]; h = x['rH'] * a; o = x['rO'][j]; l = x['last']; e = lambda n: l[min(d + n, len(l) - 1)] + 1
+                up.append((h[j:e(0)].max() / o - 1, h[j:e(3)].max() / o - 1, h[j:e(5)].max() / o - 1, x['rL'][j:e(0)].min() / o - 1, x['rC'][e(0) - 1] / o - 1, x['rsi'][14][0][r.i], *[x['rC'][e(n) - 1] * a[e(n) - 1] * (1 - FEE - TAX_N) / (r.ep * (1 + FEE)) - 1 for n in (3, 5)], *flip(x, j, r.ep, a), o))
+            q[['up0', 'up3', 'up5', 'dn0', 'cl0', 'rsi', 'c3', 'c5', 'fr', 'fdays', 'px']] = up; q['win'] = q.d.map(win); q['left'] = q.d.map(lambda d: len(D) - 1 - di_[d]); out.append(q)
+    o = pd.concat(out, ignore_index=True); o.to_csv(OUT + '/mine.csv', index=False)
+    print('最近 20 天', D[-20], D[-1]); w = o[o.win == 0]
+    for v, g in w[w.v.isin(['原版', '一天內<30、不要求空間'])].groupby('v', sort=False): print('\n', v); print(g.drop(columns=['v', 'i', 'win']).sort_values(['d', 'es']).round(3).to_string())
+    for (v, t), g in o.groupby(['v', 't'], sort=False):
+        a = g[g.win == 0]; print(f'\n{v} {t} 最近 {len(a)} 筆、之前 {len(g) - len(a)} 筆')
+        z = pd.DataFrame({'最近': a[[*ex, 'up0', 'up3', 'up5']].mean(), '最近勝率': (a[[*ex]] > 0).mean(), '之前': g[g.win > 0][[*ex, 'up0', 'up3', 'up5']].mean(), '之前勝率': (g[g.win > 0][[*ex]] > 0).mean()}); m = g[g.win > 0].groupby('win')[list(ex)].mean(); m = m[g[g.win > 0].groupby('win').size() >= 1]
+        z['之前有訊號的段數'] = len(m); z['賺的段數'] = (m > 0).sum(); print(z.round(4).to_string())
+
+
 def wide():
     """第二輪：停損設寬。"""
     SL = {'2.5元': 2.5, '5元': 5., '7.5元': 7.5, '10元': 10., '15元': 15., '1%': lambda o, r: o * .01, '2%': lambda o, r: o * .02, '3%': lambda o, r: o * .03, '5%': lambda o, r: o * .05,
@@ -174,6 +205,7 @@ def wide():
 
 if __name__ == '__main__':
     if A_[4:] == ['wide']: wide(); sys.exit()
+    if A_[4:] == ['mine']: pd.set_option('display.width', 300, 'display.max_columns', 40); mine(); sys.exit()
     pd.set_option('display.width', 260, 'display.max_columns', 40)
     vs = [(f'{"甲" if l else "乙"}+{t}', dict(turn=t, lit=l)) for l in (True, False) for t in ('T1', 'T2', 'T3', 'T4')]
     if len(A_) > 4:

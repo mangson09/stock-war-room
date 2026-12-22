@@ -1,0 +1,23 @@
+name: 第十四輪抓資料
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['round14/fetch.js', '.github/workflows/round14-fetch.yml']
+permissions: {contents: read}
+concurrency: round14-fetch
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/cache/restore@v4
+        with: {path: round12/data, key: round12-snap-20261221-v1, fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v4
+        with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
+      - run: node --max-old-space-size=6000 round14/fetch.js
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: round14/data, key: 'round14-raw-${{ github.run_id }}'}

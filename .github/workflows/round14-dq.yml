@@ -1,0 +1,24 @@
+# 第十四輪研究（只在研究分支跑；不碰正式版、不用任何密碼、不推播）。放行檔有變動才跑。
+name: 第十四輪資料品質
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['round14/dq.js']
+permissions: {contents: read}
+concurrency: round14dq
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/cache/restore@v4
+        with: {path: round12/data, key: round12-snap-20261221-v1, fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v4
+        with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
+      - run: node --max-old-space-size=14000 round14/dq.js
+      - uses: actions/upload-artifact@v4
+        with: {name: r14raw, path: "round14/data\nround12/data", retention-days: 1}
+

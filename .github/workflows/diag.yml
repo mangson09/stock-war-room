@@ -6,19 +6,17 @@ jobs:
   d:
     runs-on: ubuntu-latest
     steps:
-      - name: 讀 Worker 狀態（只印日期和檔數，不印價格和持倉）
+      - name: 檢查部署並重推雷達、波段帳（只印日期和檔數）
         env:
           K: ${{ secrets.WAR_KEY }}
         run: |
           W=https://stock-proxy.mangshin.workers.dev
-          echo "no-key /orders: $(curl -s -o /dev/null -w '%{http_code}' $W/orders)"
           curl -s -H "X-Key: $K" $W/orders | python3 -c "
           import json,sys;d=json.load(sys.stdin);r=d.get('rows') or []
-          print('orders date',d.get('date'),'set',d.get('set'),'rows',len(r),'codes',[x['code'] for x in r])
-          print('fields ok', all(('b1' in x and 'stop' in x and 'stopBy' in x) for x in r), 'close-stops', [x['code'] for x in r if x.get('stopBy')=='close'])"
-          curl -s -H "X-Key: $K" $W/swing/state | python3 -c "
-          import json,sys;d=json.load(sys.stdin);s=d.get('scan') or {};m=s.get('market') or {}
-          print('swing scan',s.get('date'),'buyOk',s.get('buyOk'),'trend',m.get('trend'),'pushed',d.get('pushed'))"
-          curl -s -H "X-Key: $K" $W/radar | python3 -c "
-          import json,sys;d=json.load(sys.stdin);c=d.get('radar') or {}
-          print('radar',c.get('date'),c.get('mode'),'made',c.get('made'))"
+          print('orders date',d.get('date'),'set',d.get('set'),'rows',len(r),'codes',[x['code'] for x in r],'close-stops',[x['code'] for x in r if x.get('stopBy')=='close'],'b1-null',[x['code'] for x in r if x.get('b1') is None])"
+          curl -s -H "X-Key: $K" $W/radar > r.json
+          python3 -c "import json;c=json.load(open('r.json'))['radar'];print('radar',c['date'],c['mode'],c.get('made'));json.dump(c,open('rb.json','w'))"
+          echo "radar push: $(curl -s -X POST -H "X-Key: $K" -H 'Content-Type: application/json' --data @rb.json "$W/radar/ingest?force=1")"
+          curl -s -H "X-Key: $K" $W/swing/state > s.json
+          python3 -c "import json;s=json.load(open('s.json'))['scan'];print('swing',s['date'],s['buyOk']);s['positions']=[];json.dump(s,open('sb.json','w'))"
+          echo "swing push: $(curl -s -X POST -H "X-Key: $K" -H 'Content-Type: application/json' --data @sb.json "$W/swing/ingest?force=1")"

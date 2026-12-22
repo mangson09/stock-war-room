@@ -81,6 +81,9 @@ async function yahooDaily(yf) {
   const j = await viaProxy(u);
   const r = j.chart.result && j.chart.result[0];
   if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
+  return parseDaily(r);
+}
+function parseDaily(r) {
   const q = r.indicators.quote[0];
   const adj = (r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose) || null;
   const bars = [];
@@ -93,7 +96,7 @@ async function yahooDaily(yf) {
     o *= f; h *= f; l *= f; c *= f; h = Math.max(h, o, c); l = Math.min(l, o, c);
     const t = dayOf(ts * 1000), p = bars[bars.length - 1];
     if (p && p.t === t) { p.h = Math.max(p.h, h); p.l = Math.min(p.l, l); p.c = c; p.raw = raw; p.val += val; }
-    else if (!p || t > p.t) bars.push({ t, o, h, l, c, raw, val });
+    else if (!p || t > p.t) bars.push({ t, o, h, l, c, raw, val, idle: !v && q.open[i] === q.close[i] && q.high[i] === q.low[i] });
   });
   // Yahoo 半夜重整資料時，最後一天的日 K 常變成全部 null（2026-12-22 00:18：12/21 那根不見了，
   // 掃描就拿 12/18 當最新一天，把「大盤翻多」蓋回「大盤空」）。這時用 meta 的今日行情補回最後一根。
@@ -105,7 +108,37 @@ async function yahooDaily(yf) {
     bars.push({ t: tLast, o, h, l, c, raw: c, val: c * (m.regularMarketVolume || 0), fromMeta: true });
   }
   // 單日漲跌超過 ±11% 的 K 棒當壞資料（跟回測一樣）
-  return bars.filter((b, i) => i === 0 || Math.abs(b.c / bars[i - 1].c - 1) < 0.11);
+  const splits = splitsOf(r), B = fixHalts(bars, splits);
+  const out = B.filter((b, i) => i === 0 || Math.abs(b.c / B[i - 1].c - 1) < 0.11);
+  out.splits = splits;
+  return out;
+}
+
+// 減資、股票分割：Yahoo 的 events.splits。s = 1 股變成幾股（減資 25% → 0.75；1 股拆 4 股 → 4），t = 停牌第一天
+function splitsOf(r) {
+  return Object.values((r.events && r.events.splits) || {})
+    .map(x => ({ t: dayOf(x.date * 1000), s: x.numerator / x.denominator }))
+    .filter(x => x.s > 0 && isFinite(x.s) && x.s !== 1).sort((a, b) => a.t - b.t);
+}
+// 減資／分割會停牌好幾天。Yahoo 有時只換算了停牌前的股價、漏掉停牌那幾天（或反過來），
+// 中間就出現假的大跌（例：中華電 2011/1 假跌 20%），會被誤判成跌破停損。
+function fixHalts(bars, splits) {
+  // ① 停牌日（沒有成交量、開高低收都一樣）的價格跟最後一次有成交的收盤對不上 → 那幾天不算
+  let ref = null;
+  const B = bars.filter(b => {
+    if (!b.idle) { if (b.val > 0) ref = b.raw; return true; }
+    return ref == null || Math.abs(b.raw / ref - 1) < 0.01;
+  });
+  // ② 恢復交易後股價跳了一大段，而且幅度就是減資／分割的比例 → Yahoo 還沒換算舊股價，這裡補上
+  for (const { t, s } of splits) {
+    const j = B.findIndex(b => b.t >= t && !b.idle);
+    let i = j - 1;
+    while (i >= 0 && (B[i].idle || B[i].t >= t)) i--;
+    if (i < 0 || Math.abs(Math.log(s)) < 0.05) continue;
+    const jump = Math.log(B[j].raw / B[i].raw);
+    if (Math.abs(jump + Math.log(s)) < Math.abs(jump)) for (let k = 0; k < j; k++) for (const f of ['o', 'h', 'l', 'c', 'raw']) B[k][f] /= s;
+  }
+  return B;
 }
 
 function ttState(bars) {
@@ -148,12 +181,20 @@ async function pool(items, n, fn) {
 // 已買進的波段持倉：重新算最高收盤、停損線、持有天數
 // 除權息：買進價、ATR、舊停損線都是「當時」的價格，除息後股價會自然變低，所以要一起換算成「現在」的價格
 // （跟回測用還原權值算是同一回事）。換算比例 = 那天的還原比例 ÷ 最新一天的還原比例，沒除權息就是 1。
+// 減資／分割：Yahoo 會把舊的收盤價直接改掉，還原比例看不出來，所以另外除以 splits 的比例。
 function updatePos(p, bars) {
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
   if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
+  // 減資／分割還在停牌（還沒有復牌後的成交）：Yahoo 換算到一半，這時不算，復牌那天再算
+  const splits = bars.splits || [], traded = bars.filter(b => !b.idle), lt = traded.length ? traded[traded.length - 1].t : 0;
+  if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, err: '減資或分割停牌中，復牌後再重算停損線' };
+  // 買進後股價一天少掉 35% 以上，真的跌不可能這麼多 = 分割還沒換算好：不硬算停損，請人工看（門檻放寬，免得擋掉真的大跌）
+  for (let k = k0 + 1; k < bars.length; k++)
+    if (bars[k].c / bars[k - 1].c < 0.65) return { id: p.id, code: p.code, err: `${ymd(bars[k].t)} 股價突然少了三成以上，可能是減資或分割，今天的停損線先不更新，請人工確認` };
   const g = bars[bars.length - 1].raw / bars[bars.length - 1].c;    // 還原價 → 目前的原始價
-  const adjAt = k => { const f = bars[k].c / bars[k].raw * g; return Math.abs(f - 1) < 1e-4 ? 1 : f; };   // 第 k 天的價格 → 現在的價格
+  const splitAfter = t => splits.reduce((f, x) => (x.t > t ? f * x.s : f), 1);   // t 那天之後累計 1 股變幾股
+  const adjAt = k => { const f = bars[k].c / bars[k].raw * g / splitAfter(bars[k].t); return Math.abs(f - 1) < 1e-4 ? 1 : f; };   // 第 k 天的價格 → 現在的價格
   const adj = adjAt(k0);
   let A = p.A;     // A 一律存「買進當時」的價格單位
   if (!(A > 0)) {   // 手動新增、沒有 ATR 時：用買進前一天的 ATR(14)
@@ -165,17 +206,15 @@ function updatePos(p, bars) {
   let hi = entry;
   for (let k = k0; k < bars.length; k++) hi = Math.max(hi, bars[k].c * g);
   const init = entry - RULE.initAtr * An, trail = hi - RULE.trailAtr * An;
-  // 上次的停損線是 lastDate 那天的價格：之後有除權息就先換算，再比大小
-  let kp = bars.length - 1;
-  if (p.lastDate) { const tp = Date.parse(p.lastDate + 'T00:00:00+08:00'); while (kp > 0 && bars[kp].t > tp) kp--; }
-  const prevStop = (p.stop || 0) * adjAt(kp);
+  // 上次的停損線是用「上次的換算比例」算的：之後有除權息、減資就先換算，再比大小
+  const prevStop = (p.stop || 0) * adj / (p.adj || 1);
   const stop = ceilTick(Math.max(init, trail, prevStop));   // 除權息以外只往上、不往下；往上取到跳動單位（偏保守）
   const last = bars[bars.length - 1];
   const days = bars.length - k0;
   return {
     id: p.id, code: p.code, A, adj: Math.round(adj * 1e6) / 1e6, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
     last: r2(last.raw), lastDate: ymd(last.t), days, broke: last.raw < stop, expire: days >= RULE.maxDays, expireTomorrow: days === RULE.maxDays - 1,
-    pnlPct: r2((last.raw / p.price - 1) * 100),
+    pnlPct: r2((last.raw * splitAfter(bars[k0].t) / p.price - 1) * 100),
   };
 }
 
@@ -302,4 +341,5 @@ async function main() {
   }
 }
 
-main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+module.exports = { parseDaily, updatePos, ymd };

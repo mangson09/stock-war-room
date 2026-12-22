@@ -8,7 +8,7 @@
 <style>
   .d5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 10px; }
   .d5 > div { background: var(--bg3); border-radius: 5px; padding: 5px 2px; text-align: center; font-family: var(--mono); font-size: 12.5px; }
-  .d5 span { display: block; font-family: var(--sans); font-size: 10.5px; color: var(--text3); }
+  .d5 .k { display: block; font-family: var(--sans); font-size: 10.5px; color: var(--text3); }
   td.l, th.l { text-align: left; }
 </style>
 </head>
@@ -81,7 +81,7 @@ async function load() {
 
 function dayBoxes(t) {
   const D = (t && t.days) || [];
-  return `<div class="d5">${[1, 2, 3, 4, 5].map(k => { const x = D[k - 1]; return `<div><span>第 ${k} 天</span>${x ? P(x.ret) : '<span style="font-size:12.5px">—</span>'}</div>`; }).join('')}</div>`;
+  return `<div class="d5">${[1, 2, 3, 4, 5].map(k => { const x = D[k - 1]; return `<div><span class="k">第 ${k} 天</span>${x ? P(x.ret) : '—'}</div>`; }).join('')}</div>`;
 }
 
 function render() {

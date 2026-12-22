@@ -1,0 +1,17 @@
+name: 補抓已下市公司月營收（研究用）
+on:
+  push:
+    branches: [claude/project-thread-p4nqmb]
+    paths: [revenue-surprise/fetch-dead.js, revenue-surprise/dead-codes.txt]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: node revenue-surprise/fetch-dead.js
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create data-revenue-dead-${{ github.run_id }} revenue-surprise/dead-rev.json --draft --title "已下市公司月營收 (FinMind)" --notes "研究用，不公開"

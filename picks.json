@@ -1,0 +1,178 @@
+{
+ "version": "v2",
+ "rule": {
+  "volX": 2,
+  "avgDays": 4,
+  "minPrice": 10,
+  "a": {
+   "minPct": 3,
+   "maxPct": 8,
+   "nearHigh": 0.985,
+   "minLots": 1000,
+   "topValue": 25
+  },
+  "b": {
+   "minPct": 9.5,
+   "maxPct": 10.5,
+   "minLots": 500
+  },
+  "top": 3,
+  "days": 5,
+  "cost": 0.585,
+  "minBars": 60,
+  "look": 120,
+  "minRoom": 2
+ },
+ "start": "2026-12-22",
+ "days": [
+  {
+   "date": "2026-12-22",
+   "made": "2026-12-22T11:20:47.017Z",
+   "late": false,
+   "matched": {
+    "a": 3,
+    "b": 20
+   },
+   "market": {
+    "close": 38667.49,
+    "trend": 1
+   },
+   "picks": [
+    {
+     "id": "2026-12-22-6143",
+     "date": "2026-12-22",
+     "group": "a",
+     "rank": 1,
+     "code": "6143",
+     "name": "振曜",
+     "mkt": "otc",
+     "close": 70.7,
+     "pct": 5.21,
+     "lots": 1034,
+     "volX": 3.45,
+     "tt": 1,
+     "stop": 67.4,
+     "target": 79.3,
+     "targetFrom": "前波高點",
+     "atr": 3.02,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-22-6719",
+     "date": "2026-12-22",
+     "group": "a",
+     "rank": 2,
+     "code": "6719",
+     "name": "力智",
+     "mkt": "tse",
+     "close": 178,
+     "pct": 3.79,
+     "lots": 1006,
+     "volX": 3.17,
+     "tt": 1,
+     "stop": 169.5,
+     "target": 187.5,
+     "targetFrom": "前波高點",
+     "atr": 6.59,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-22-5490",
+     "date": "2026-12-22",
+     "group": "a",
+     "rank": 3,
+     "code": "5490",
+     "name": "同亨",
+     "mkt": "otc",
+     "close": 57.2,
+     "pct": 7.92,
+     "lots": 17345,
+     "volX": 2.16,
+     "tt": 1,
+     "stop": 51.5,
+     "target": 63.6,
+     "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
+     "atr": 3.21,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-22-5353",
+     "date": "2026-12-22",
+     "group": "b",
+     "rank": 1,
+     "code": "5353",
+     "name": "台林",
+     "mkt": "otc",
+     "close": 28.9,
+     "pct": 9.89,
+     "lots": 1043,
+     "volX": 22.17,
+     "tt": 1,
+     "stop": 26.35,
+     "target": 30,
+     "targetFrom": "前波高點",
+     "atr": 1.16,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-22-4968",
+     "date": "2026-12-22",
+     "group": "b",
+     "rank": 2,
+     "code": "4968",
+     "name": "立積",
+     "mkt": "tse",
+     "close": 89.2,
+     "pct": 9.99,
+     "lots": 2717,
+     "volX": 6.36,
+     "tt": 1,
+     "stop": 81.9,
+     "target": 94.1,
+     "targetFrom": "前波高點",
+     "atr": 4.43,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-22-4747",
+     "date": "2026-12-22",
+     "group": "b",
+     "rank": 3,
+     "code": "4747",
+     "name": "強生*",
+     "mkt": "otc",
+     "close": 16.4,
+     "pct": 9.7,
+     "lots": 631,
+     "volX": 5.92,
+     "tt": 1,
+     "stop": 15.05,
+     "target": 25,
+     "targetFrom": "前波高點",
+     "atr": 0.81,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    }
+   ]
+  }
+ ],
+ "updated": "2026-12-22T11:20:47.017Z",
+ "lastDate": "2026-12-22"
+}

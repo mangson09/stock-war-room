@@ -9,6 +9,9 @@
   .d5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 10px; }
   .d5 > div { background: var(--bg3); border-radius: 5px; padding: 5px 2px; text-align: center; font-family: var(--mono); font-size: 12.5px; }
   .d5 .k { display: block; font-family: var(--sans); font-size: 10.5px; color: var(--text3); }
+  .fold { margin-top: 28px; border: 1px solid var(--border2); border-radius: 8px; padding: 0 14px; }
+  .fold summary { cursor: pointer; padding: 12px 0; font-size: 14px; }
+  .fold[open] { padding-bottom: 14px; }
   td.l, th.l { text-align: left; }
 </style>
 </head>
@@ -27,24 +30,17 @@
   <div class="notice warn">⚠️ <b>免責聲明：</b>這一頁是<b>紙上追蹤</b>，用來驗證選股準不準，不會下單，也不是買進建議。買賣決定和風險由你自己負責。</div>
   <div id="status"></div>
 
-  <h2>🏆 最新選出的前三名 <span class="sub" id="new-sub"></span></h2>
-  <div id="newest"></div>
+  <div id="ga"></div>
 
-  <h2>📊 目前成績 <span class="sub" id="score-sub"></span></h2>
-  <div id="score"></div>
-  <div class="table-wrap" style="margin-top:12px" id="bydays"></div>
-
-  <h2>⏳ 追蹤中 <span class="sub" id="open-sub"></span></h2>
-  <div id="open"></div>
-
-  <h2>📒 已滿 5 天 <span class="sub">漲的跌的都列，不刪除</span></h2>
-  <div id="done"></div>
+  <details class="fold" id="fold-b"><summary>B 組對照：有大人、但昨天漲停 <span class="muted" id="b-sub"></span></summary>
+    <div id="gb"></div>
+  </details>
 
   <h2>📖 規則 <span class="sub">固定不變；要改規則就重新累積成績</span></h2>
   <div class="notice" style="margin-top:0">
     <b>怎麼選：</b>跟當沖頁「① 8:30 盤前掃描」同一套條件，再加「有大人」（成交量是前 4 天平均的 2 倍以上）。掃描看的是前一天收盤資料，所以收盤後就能先算好，隔天早上不用等。<br>
     <b>A 組・有大人、沒隔日沖賣壓：</b>漲 3%～8%（沒漲停）、收在當天最高價 1.5% 以內、量 1,000 張以上、股價 10 元以上，成交金額前 25 名。<br>
-    <b>B 組・有大人、但昨天漲停：</b>漲停、量 500 張以上、股價 10 元以上。這組隔天常被隔日沖的人倒貨，放在這裡是為了<b>對照</b>。<br>
+    <b>B 組・有大人、但昨天漲停：</b>漲停、量 500 張以上、股價 10 元以上。這組隔天常被隔日沖的人倒貨，只記錄下來<b>對照</b>，收在上面的摺疊區。<br>
     兩組各自按「量比」（成交量是平均的幾倍）由大到小，取前三名。不到三檔就有幾檔算幾檔。Target Trend 日線多空只記錄，不當條件。<br>
     <b>怎麼追蹤：</b>假設隔天開盤買進，買進那天是第 1 天，看到第 5 天收盤。隔天整天鎖漲停買不到的，不算進勝率。<br>
     <b>停損價</b>＝選出當天的最低價。<b>壓力價</b>＝上方最近的前波高點；上方沒有的話，用收盤價加 2 倍 ATR（ATR＝這檔股票平常一天的波動幅度）。同一天兩個都碰到時，算先碰到停損。<br>
@@ -86,18 +82,23 @@ function dayBoxes(t) {
 }
 
 const tt = p => p.tt === 1 ? '<span class="tag long">TT 日線多</span>' : p.tt === -1 ? '<span class="tag short">TT 日線空</span>' : '';
-const G = { a: ['A 組', '有大人、沒隔日沖賣壓'], b: ['B 組', '有大人、但昨天漲停（對照用）'] };
+const G = { a: ['A 組', '有大人、沒隔日沖賣壓'], b: ['B 組', '有大人、但昨天漲停'] };
 
 function render() {
-  const days = DB.days.filter(d => !d.skipped), all = days.flatMap(d => d.picks), last = days[days.length - 1];
+  const n = PICKS.stats(DB.days.flatMap(d => d.picks).filter(p => p.group === 'b')).n;
+  $('ga').innerHTML = section('a'); $('gb').innerHTML = section('b');
+  $('b-sub').textContent = `（只記錄、不建議買；滿 5 天 ${n} 筆，點開看）`;
+}
 
-  if (!last) {
-    $('new-sub').textContent = ''; $('newest').innerHTML = '<div class="notice" style="margin-top:0">還沒有紀錄。啟用後的第一個交易日收盤，就會選出第一批。</div>';
-  } else {
-    $('new-sub').textContent = `${W.md(last.date)} 收盤資料，隔天 8:30 掃描會看到的・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}`;
-    $('newest').innerHTML = ['a', 'b'].map(g => {
-      const L = last.picks.filter(p => p.group === g);
-      return `<div style="margin:10px 0 6px"><b>${G[g][0]}</b>・${G[g][1]} <span class="muted">（符合 ${last.matched[g]} 檔）</span></div>` + (L.length ? `<div class="grid">${L.map(p => {
+// 一組的完整畫面：最新名單、成績、追蹤中、已滿 5 天
+function section(g) {
+  const days = DB.days.filter(d => !d.skipped), all = days.flatMap(d => d.picks).filter(p => p.group === g), last = days[days.length - 1];
+  const h2 = (t, sub) => `<h2>${t} <span class="sub">${sub}</span></h2>`;
+
+  let html = h2('🏆 最新選出的前三名', last ? `${W.md(last.date)} 收盤資料，隔天 8:30 掃描會看到的・${G[g][1]}，符合 ${last.matched[g]} 檔・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}` : '');
+  const L = last ? last.picks.filter(p => p.group === g) : [];
+  if (!last) html += '<div class="notice" style="margin-top:0">還沒有紀錄。啟用後的第一個交易日收盤，就會選出第一批。</div>';
+  else html += L.length ? `<div class="grid">${L.map(p => {
         const t = p.track || {}, e = t.entry;
         return `<div class="card">
         <div class="card-top"><div><span class="rank">#${p.rank}</span><span class="name">${W.esc(p.name)}</span><span class="code">${W.esc(p.code)}${p.mkt === 'otc' ? ' 上櫃' : ''}</span>${tt(p)}</div><div class="price up">${W.px(p.close)}<span style="font-size:12px"> ${W.pct(p.pct)}</span></div></div>
@@ -107,16 +108,11 @@ function render() {
           <span class="k">壓力價</span><span><b>${W.px(p.target)}</b>（離收盤 ${W.pct((p.target / p.close - 1) * 100)}，${W.esc(p.targetFrom)}）</span>
           <span class="k">停損價</span><span><b>${W.px(p.stop)}</b>（離收盤 ${W.pct((p.stop / p.close - 1) * 100)}，當天最低）</span>
         </div></div>`;
-      }).join('')}</div>` : '<div class="muted">這一天沒有符合的股票，不硬湊。</div>');
-    }).join('');
-  }
+      }).join('')}</div>` : '<div class="muted">這一天沒有符合的股票，不硬湊。</div>';
 
-  const ST = { a: PICKS.stats(all.filter(p => p.group === 'a')), b: PICKS.stats(all.filter(p => p.group === 'b')) };
-  const stage = s => s.n < 30 ? '還太少，先不要下結論' : s.n < 60 ? '可以先看方向' : '筆數夠了，比較可信';
-  $('score-sub').textContent = '兩組分開算';
-  $('score').innerHTML = ['a', 'b'].map(g => {
-    const s = ST[g], d3 = s.days[2], d5 = s.days[4], has = s.n > 0;
-    return `<div style="margin:10px 0 0"><b>${G[g][0]}</b>・${G[g][1]} <span class="muted">滿 5 天 ${s.n} 筆・${stage(s)}</span></div><div class="stats" style="margin-top:6px">` + [
+  const s = PICKS.stats(all), d3 = s.days[2], d5 = s.days[4], has = s.n > 0, H = HIS && HIS[g] ? [HIS[g].year, HIS[g].long] : [];
+  const stage = s.n < 30 ? '還太少，先不要下結論' : s.n < 60 ? '可以先看方向' : '筆數夠了，比較可信';
+  html += h2('📊 目前成績', `滿 5 天 ${s.n} 筆・${stage}`) + '<div class="stats">' + [
       ['抱 3 天勝率', has ? d3.win.toFixed(0) + '%' : '-', has ? `平均 ${W.pct(d3.avg)}` : '還沒有滿 5 天的'],
       ['抱 5 天勝率', has ? d5.win.toFixed(0) + '%' : '-', has ? `平均 ${W.pct(d5.avg)}・賺的 ${W.pct(d5.avgWin)}／賠的 ${W.pct(d5.avgLoss)}` : ''],
       ['照壓力／停損賣', has ? s.plan.win.toFixed(0) + '%' : '-', has ? `平均 ${W.pct(s.plan.avg)}・先碰壓力 ${s.target}、先碰停損 ${s.stop}` : ''],
@@ -124,26 +120,25 @@ function render() {
       ['第 1 天就賣太早？', has ? s.later.toFixed(0) + '%' : '-', has ? '抱到第 5 天比第 1 天收盤賣更好的比例' : ''],
       ['累積進度', `${s.n} / 60`, `<div class="bar"><i style="width:${Math.min(100, s.n / 60 * 100)}%"></i></div>${s.nofill ? `另有 ${s.nofill} 筆買不到` : ''}`],
     ].map(([k, v, x]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${x || ''}</div></div>`).join('') + '</div>';
-  }).join('');
 
-  $('bydays').innerHTML = `<table><tr><th>組別</th><th>抱到第幾天收盤</th><th>實際勝率</th><th>實際平均</th><th>大盤同期</th>${HIS ? ['year', 'long'].map(k => `<th>過去試算・${W.esc(HIS.a[k].label)}<br>勝率／平均</th>`).join('') : ''}</tr>` +
-    ['a', 'b'].map(g => ST[g].days.map((d, i) => `<tr><td>${G[g][0]}</td><td>第 ${d.d} 天</td><td>${ST[g].n ? d.win.toFixed(0) + '%' : '-'}</td><td>${ST[g].n ? P(d.avg, 2) : '-'}</td><td>${ST[g].n ? P(d.idx, 2) : '-'}</td>${HIS ? ['year', 'long'].map(k => `<td>${HIS[g][k].days[i].win.toFixed(0)}%／${P(HIS[g][k].days[i].avg, 2)}</td>`).join('') : ''}</tr>`).join('')).join('') + '</table>';
-  if (HIS) $('bydays').insertAdjacentHTML('beforeend', `<div class="muted" style="padding:8px 10px;font-size:12px;white-space:normal">「實際」是從啟用那天起，每天選了就鎖住的紀錄。「過去試算」是${W.esc(HIS.note)}，算到 ${W.esc(HIS.until)}；A 組最近一年 ${HIS.a.year.n.toLocaleString()} 筆、2015 年起 ${HIS.a.long.n.toLocaleString()} 筆，B 組 ${HIS.b.year.n.toLocaleString()} 筆、${HIS.b.long.n.toLocaleString()} 筆。兩種成績分開看，不混在一起。</div>`);
+  html += `<div class="table-wrap" style="margin-top:12px"><table><tr><th>抱到第幾天收盤</th><th>實際勝率</th><th>實際平均</th><th>大盤同期</th>${H.map(h => `<th>過去試算・${W.esc(h.label)}<br>勝率／平均（${h.n.toLocaleString()} 筆）</th>`).join('')}</tr>` +
+    s.days.map((d, i) => `<tr><td>第 ${d.d} 天</td><td>${has ? d.win.toFixed(0) + '%' : '-'}</td><td>${has ? P(d.avg, 2) : '-'}</td><td>${has ? P(d.idx, 2) : '-'}</td>${H.map(h => `<td>${h.days[i].win.toFixed(0)}%／${P(h.days[i].avg, 2)}</td>`).join('')}</tr>`).join('') + '</table>' +
+    (H.length ? `<div class="muted" style="padding:8px 10px;font-size:12px;white-space:normal">「實際」是從啟用那天起，每天選了就鎖住的紀錄。「過去試算」是${W.esc(HIS.note)}，算到 ${W.esc(HIS.until)}。兩種成績分開看，不混在一起。</div>` : '') + '</div>';
 
   const open = all.filter(p => p.date !== (last && last.date) && (!p.track || ['wait', 'open'].includes(p.track.status))).reverse();
-  $('open-sub').textContent = open.length ? `${open.length} 檔・數字是扣成本後，從買進價算` : '';
-  $('open').innerHTML = open.length ? `<div class="grid">${open.map(p => {
+  html += h2('⏳ 追蹤中', open.length ? `${open.length} 檔・數字是扣成本後，從買進價算` : '') + (open.length ? `<div class="grid">${open.map(p => {
     const t = p.track || {}, f = t.first && t.first !== 'none' ? `<span class="tag ${t.first === 'stop' || t.first === 'gapdown' ? 'yellow' : 'long'}">${FIRST[t.first]}・第 ${t.firstDay} 天</span>` : '';
-    return `<div class="card"><div class="card-top"><div>${nm(p)}${f}</div><div class="muted" style="font-size:12px">${W.md(p.date)} ${G[p.group][0]}第 ${p.rank} 名</div></div>
+    return `<div class="card"><div class="card-top"><div>${nm(p)}${f}</div><div class="muted" style="font-size:12px">${W.md(p.date)} 第 ${p.rank} 名</div></div>
       <div class="muted" style="font-size:12.5px;margin-top:4px">買進 ${t.entry ? W.px(t.entry) : '等開盤'}｜壓力 ${W.px(p.target)}｜停損 ${W.px(p.stop)}</div>${dayBoxes(t)}</div>`;
-  }).join('')}</div>` : '<div class="muted">目前沒有追蹤中的股票。</div>';
+  }).join('')}</div>` : '<div class="muted">目前沒有追蹤中的股票。</div>');
 
   const done = all.filter(p => p.track && ['done', 'nofill'].includes(p.track.status)).reverse();
-  $('done').innerHTML = done.length ? `<div class="table-wrap"><table><tr><th>選出日・組別名次</th><th class="l">股票</th><th>買進價</th><th>第 1 天</th><th>第 2 天</th><th>第 3 天</th><th>第 4 天</th><th>第 5 天</th><th>最高</th><th>最低</th><th>先碰到</th><th>大盤 5 天</th></tr>${done.map(p => {
+  html += h2('📒 已滿 5 天', '漲的跌的都列，不刪除') + (done.length ? `<div class="table-wrap"><table><tr><th>選出日・名次</th><th class="l">股票</th><th>買進價</th><th>第 1 天</th><th>第 2 天</th><th>第 3 天</th><th>第 4 天</th><th>第 5 天</th><th>最高</th><th>最低</th><th>先碰到</th><th>大盤 5 天</th></tr>${done.map(p => {
     const t = p.track;
-    if (t.status === 'nofill') return `<tr><td>${W.md(p.date)} ${p.group.toUpperCase()}${p.rank}</td><td class="l">${nm(p)}</td><td colspan="10" class="l muted">${W.esc(t.why)}（不算進勝率）</td></tr>`;
-    return `<tr><td>${W.md(p.date)} ${p.group.toUpperCase()}${p.rank}</td><td class="l">${nm(p)}</td><td>${W.px(t.entry)}</td>${t.days.map(x => `<td>${P(x.ret)}</td>`).join('')}<td>${W.pct(Math.max(...t.days.map(x => x.hi)))}</td><td>${W.pct(Math.min(...t.days.map(x => x.lo)))}</td><td>${FIRST[t.first]}${t.firstDay ? `・第 ${t.firstDay} 天` : ''}</td><td>${P(t.days[4].idx)}</td></tr>`;
-  }).join('')}</table></div>` : '<div class="muted">還沒有滿 5 天的股票。</div>';
+    if (t.status === 'nofill') return `<tr><td>${W.md(p.date)} #${p.rank}</td><td class="l">${nm(p)}</td><td colspan="10" class="l muted">${W.esc(t.why)}（不算進勝率）</td></tr>`;
+    return `<tr><td>${W.md(p.date)} #${p.rank}</td><td class="l">${nm(p)}</td><td>${W.px(t.entry)}</td>${t.days.map(x => `<td>${P(x.ret)}</td>`).join('')}<td>${W.pct(Math.max(...t.days.map(x => x.hi)))}</td><td>${W.pct(Math.min(...t.days.map(x => x.lo)))}</td><td>${FIRST[t.first]}${t.firstDay ? `・第 ${t.firstDay} 天` : ''}</td><td>${P(t.days[4].idx)}</td></tr>`;
+  }).join('')}</table></div>` : '<div class="muted">還沒有滿 5 天的股票。</div>');
+  return html;
 }
 document.addEventListener('DOMContentLoaded', load);
 </script>

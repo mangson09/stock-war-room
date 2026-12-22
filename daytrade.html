@@ -125,7 +125,7 @@ td.left { text-align: left; white-space: normal; }
 
   <!-- ① 盤前 -->
   <div class="section-header">
-    <span class="section-title">① 8:30 盤前掃描：當沖候選 ＋ 昨漲停倒貨名單（只看不買）</span>
+    <span class="section-title">① 8:30 盤前掃描：當沖候選</span>
     <button class="btn small" id="scan-btn" onclick="scanTop()">掃描</button>
     <button class="btn small" onclick="clearTop()">🗑 清除結果</button>
     <span class="section-sub" id="scan-meta">上市＋上櫃普通股，股價 10 元以上</span>
@@ -483,8 +483,9 @@ function renderTop(errs) {
   box.innerHTML =
     `<div class="sub" style="margin:4px 0 6px;color:var(--long)">✅ 盤前候選：昨天漲 3%~8%（沒漲停、沒有隔日沖倒貨壓力）、收在高點附近、量比前幾天放大 1.5 倍以上。加入今日自選後，一樣要等 SOP 9:40 過關才進場。</div>` +
     (cand.length ? head('') + cand.map(s => row(s, trackBtns(s, 'top'))).join('') + '</table></div>' : '<div class="empty">今天沒有符合的盤前候選（寧缺勿濫）</div>') +
-    `<div class="sub" style="margin:14px 0 6px;color:#fca5a5">⚠ 昨漲停倒貨名單（跟隔日沖策略無關）：昨天漲幅前 20 名，幾乎都是漲停股。今天常常「開高被倒貨」，<b>只觀察、不做多</b>。用來看族群和大人的動向。</div>` +
-    head('') + risk.map(s => row(s, '<span class="pill hot">只觀察</span>')).join('') + '</table></div>';
+    `<details style="margin-top:14px"><summary class="sub" style="cursor:pointer;color:#fca5a5">⚠ 昨漲停倒貨名單 ${risk.length} 檔（只看不買，點開看）</summary>` +
+    `<div class="sub" style="margin:8px 0 6px;color:#fca5a5">跟隔日沖策略無關：昨天漲幅前 20 名，幾乎都是漲停股。今天常常「開高被倒貨」，<b>只觀察、不做多</b>。用來看族群和大人的動向。</div>` +
+    head('') + risk.map(s => row(s, '<span class="pill hot">只觀察</span>')).join('') + '</table></div></details>';
   if (errs !== undefined) {
     const saved = JSON.parse(localStorage.getItem('dtTop') || '{}');
     document.getElementById('scan-meta').innerHTML = `上次掃描：${fmtTime(saved.time || Date.now())}` + (errs && errs.length ? `　<span style="color:var(--yellow)">⚠ ${esc(errs.join('；'))}</span>` : '');

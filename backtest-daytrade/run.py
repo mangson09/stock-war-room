@@ -316,6 +316,44 @@ def div():
     o = pd.DataFrame(out); o.to_csv(OUT + '/div.csv', index=False); print(o.sort_values(['樣本', '抱'], kind='stable').round(4).to_string())
 
 
+def pctr():
+    """第七輪：%R 白線從 −80 以下往上，搭配 15 分 Target Trend。環境變數 MINE 同 mkt。"""
+    me = set(os.environ['MINE'].split(',')); P5 = lambda o, r: o * .05; out = []; SG = {}
+    D = sorted({d for x in X.values() for d in x['iso'] if d >= START}); win = {d: (len(D) - 1 - i) // 20 for i, d in enumerate(D)}
+    pv = lambda a, n=1: np.r_[np.full(n, np.nan), a[:-n]]
+    for c, x in X.items():
+        H, L, C = x['H'], x['L'], x['C']; hh, ll = roll(H, 21, np.max), roll(L, 21, np.min)
+        f = ema(np.where(hh > ll, 100 * (C - hh) / (hh - ll), np.nan), 7); x['fast'] = f; up = x['t15'] == 1; was = pv(x['t15'].astype(float)) == 1; fl = x['turn']['T1']
+        def sig(k, cr):
+            near = cr | np.any([pv(cr.astype(float), n) == 1 for n in range(1, 5)], 0); t = x['turn']
+            t[k + 'A'] = cr & up & was; t[k + 'B'] = fl & near; t[k + 'AB'] = t[k + 'A'] | t[k + 'B']; t[k + 'C'] = cr & ~up
+        for k, th in (('穿80', -80), ('穿70', -70), ('穿90', -90)): sig(k, (pv(f) <= th) & (f > th))
+        sig('彎', (pv(f) <= -80) & (pv(f) <= pv(f, 2)) & (f > pv(f)))
+        dif = ema(C, 12) - ema(C, 26); SG[c] = {k: divsig(H, v, 3, 60) for k, v in (('RSI背離', np.nan_to_num(rma_rsi(C, 14), nan=50.)), ('DIF背離', dif))}
+    for n in ('mine', 'top200'):
+        cs = [c for c in X if n == 'top200' or c in me]
+        def run(t, **k): return pd.concat([v for v in (one(c, turn=t, rsi=False, room=-1, top=1e9 if n == 'mine' else 200, **k) for c in cs) if v is not None], ignore_index=True)
+        al = {}
+        for hd in (3, 5): g = run('T1', all_=True, sl=P5, tp=1e5, hold=hd); al[hd] = g.groupby('d').r.mean()
+        for t in ('T1', '穿80A', '穿80B', '穿80AB', '穿80C', '彎A', '彎B', '彎AB', '彎C', '穿70AB', '穿90AB'):
+            for hd in (0, 3, 5) if t[:3] not in ('穿70', '穿90') else (5,):
+                a = run(t, sl=P5, tp=1e5, hold=hd); q = a[['code', 'i', 'd', 'es', 'ep']].copy(); q['到期'] = a.r.values; es = ['到期']
+                if hd == 0: q['原版'] = run(t, sl=2.5, tp=10., hold=0).r.values; es = ['原版', '到期']
+                else:
+                    q['+10%'] = run(t, sl=P5, tp=lambda o, r: o * .1, hold=hd).r.values; es += ['+10%', '回落3%', 'RSI背離', 'DIF背離']; q['任何時間'] = q.d.map(al[hd])
+                    for e in es[2:]: q[e] = 0.
+                    for c, g in q.groupby('code'):
+                        x = X[c]; A = (x['rO'], x['rH'], x['rL'], x['rC'], x['di'], x['last'], x['rpc'], x['F']); e = g.i.values + 1; N = lambda xp, xd: xp * (1 - FEE - np.where(xd > 0, TAX_N, TAX_D)) / (g.ep.values * (1 + FEE)) - 1
+                        q.loc[g.index, '回落3%'] = N(*trail(*A, e, g.ep.values, .05, .03, hd))
+                        for k in SG[c]: xp, xd, y = sigexit(*A, x['tk'], e, SG[c][k], 3, .05, hd); q.loc[g.index, k] = N(xp, xd); q.loc[g.index, 'why_' + k] = y
+                q['win'] = q.d.map(win); q.to_csv(f'{OUT}/pctr_{n}_{t}_{hd}.csv', index=False); a, b = q[q.win == 0], q[q.win > 0]
+                for e in es:
+                    w = b.groupby('win')[e].mean()
+                    out.append(dict(樣本=n, 進場=t, 抱=hd, 賣法=e if hd or e == '原版' else '5%當天', 近n=len(a), 近勝=(a[e] > 0).mean(), 近平均=a[e].mean(), 近無1216=a[e][a.d != '2026-12-16'].mean(), n=len(b), 勝=(b[e] > 0).mean(), 平均=b[e].mean(), 賺時=b[e][b[e] > 0].mean(), 賠時=b[e][b[e] <= 0].mean(), 前半=b[e][b.d < HALF].mean(), 後半=b[e][b.d >= HALF].mean(), 賺段=(w > 0).sum(), 段=len(w), 任何時間=b['任何時間'].mean() if hd else np.nan, 近任何時間=a['任何時間'].mean() if hd else np.nan))
+    o = pd.DataFrame(out); o.to_csv(OUT + '/pctr.csv', index=False); pd.set_option('display.width', 300, 'display.max_columns', 40, 'display.max_rows', 500); print(o.round(4).to_string())
+    print('有效', o[(o.平均 > 0) & (o.前半 > 0) & (o.後半 > 0)][['樣本', '進場', '抱', '賣法', '平均']].to_string())
+
+
 def wide():
     """第二輪：停損設寬。"""
     SL = {'2.5元': 2.5, '5元': 5., '7.5元': 7.5, '10元': 10., '15元': 15., '1%': lambda o, r: o * .01, '2%': lambda o, r: o * .02, '3%': lambda o, r: o * .03, '5%': lambda o, r: o * .05,
@@ -336,6 +374,7 @@ def wide():
 
 
 if __name__ == '__main__':
+    if A_[4:] == ['pctr']: pctr(); sys.exit()
     if A_[4:] == ['div']: div(); sys.exit()
     if A_[4:] == ['sells']: sells(); sys.exit()
     if A_[4:] == ['mkt']: mkt(); sys.exit()

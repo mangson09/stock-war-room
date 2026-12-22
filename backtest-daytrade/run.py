@@ -1,6 +1,6 @@
 """小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
-用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count]
-count：只數訊號，不看損益。"""
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide]
+count：只數訊號，不看損益。wide：第二輪，停損設寬。"""
 import sys, os, json, pickle, warnings
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd
@@ -89,7 +89,7 @@ def sim(o, h, l, c, di, last, rpc, idx, sl, tp, pctm, slip, best, hold):
     for q in range(n):
         i = idx[q] + 1
         if i >= len(c) or di[i] != di[idx[q]] or o[i] >= rpc[i] * 1.095: continue
-        b = o[i]; e = b + slip * tk(b); s = b * (1 - sl) if pctm else b - sl; g = b * (1 + tp) if pctm else b + tp  # 停損停利從開盤成交價算，滑價另外當成本
+        b = o[i]; e = b + slip * tk(b); s = b * (1 - sl[q]) if pctm else b - sl[q]; g = b * (1 + tp) if pctm else b + tp  # 停損停利從開盤成交價算，滑價另外當成本
         s = np.floor(s / tk(s) + 1e-6) * tk(s) if s > 0 else -1.; g = np.ceil(g / tk(g) - 1e-6) * tk(g)
         ep[q] = e; j = i; pend = False
         while True:
@@ -114,7 +114,8 @@ def one(c, turn='T1', lit=True, n=14, th=30, top=50, room=10, sl=2.5, tp=10., pc
     if not all_: m &= x['turn'][turn]
     i = np.flatnonzero(m)
     if not len(i): return None
-    ep, xp, why, xi = sim(x['rO'], x['rH'], x['rL'], x['rC'], di, x['last'], x['rpc'], i, sl, tp, pctm, slip, best, hold)
+    nx = x['rO'][np.minimum(i + 1, len(di) - 1)]; sv = sl(nx, x['rngY'][di[i]]) if callable(sl) else np.full(len(i), float(sl))
+    ep, xp, why, xi = sim(x['rO'], x['rH'], x['rL'], x['rC'], di, x['last'], x['rpc'], i, sv, tp, pctm, slip, best, hold)
     k = xi >= 0; i, ep, xp, why, xi = i[k], ep[k], xp[k], why[k], xi[k]
     if not len(i): return None
     if not all_: _, u = np.unique(di[i], return_index=True); i, ep, xp, why, xi = i[u], ep[u], xp[u], why[u], xi[u]
@@ -152,7 +153,27 @@ def port(q, slots=5):
     return dict(trades=n, total=e.iloc[-1] - 1, dd=(e / e.cummax().clip(lower=1) - 1).min(), mavg=m.mean(), mmed=m.median(), mpos=(m > 0).mean(), m5=int((m >= .05).sum()), months=len(m), mworst=m.min(), mbest=m.max()), m
 
 
+def wide():
+    """第二輪：停損設寬。"""
+    SL = {'2.5元': 2.5, '5元': 5., '7.5元': 7.5, '10元': 10., '15元': 15., '1%': lambda o, r: o * .01, '2%': lambda o, r: o * .02, '3%': lambda o, r: o * .03, '5%': lambda o, r: o * .05,
+          '0.25倍波動': lambda o, r: r * .25, '0.5倍波動': lambda o, r: r * .5, '1倍波動': lambda o, r: r * 1., '不停損': 1e5}
+    rng = np.random.default_rng(1); out = []; mon = {}
+    for tn, tp in (('停利10元', 10.), ('不停利', 1e5)):
+        for sn, sl in SL.items():
+            pool = {d: g.r.values for d, g in go(all_=True, sl=sl, tp=tp).groupby('d')}
+            for t in ('T1', 'T2', 'T3', 'T4'):
+                q = go(turn=t, sl=sl, tp=tp); z = np.zeros(1000)
+                for d, m in q.groupby('d').size().items(): z += pool[d][rng.integers(0, len(pool[d]), (1000, m))].sum(1)
+                z /= len(q); p, m = port(q); mon[f'{t} {tn} {sn}'] = m; L = q.d.map(lab); s = st(q); b = q[q.ep < 500]
+                out.append(dict(t=t, tp_=tn, sl_=sn, n=s['n'], win=s['win'], avg=s['avg'], gross=s['gross'], h1=s['h1'], h2=s['h2'], hitT=s['tp'], hitS=s['sl'], aw=s['aw'], al=s['al'], rnd=z.mean(), pct=(z < s['avg']).mean(), mavg=p['mavg'], dd=p['dd'], m5=p['m5'], mworst=p['mworst'], radar=q.r[L.isin(['green', 'yellow'])].mean(), lt500=b.r.mean(), lt500h1=b.r[b.d < HALF].mean(), lt500h2=b.r[b.d >= HALF].mean(), y23=q.r[q.d < '2024'].mean(), y24=q.r[q.d.str[:4] == '2024'].mean(), y25=q.r[q.d.str[:4] == '2025'].mean(), y26=q.r[q.d >= '2026'].mean(), worst=q.r.min(), noNov19=q.r[q.d != '2026-11-19'].mean()))
+    o = pd.DataFrame(out); o.to_csv(OUT + '/wide.csv', index=False); pd.DataFrame(mon).to_csv(OUT + '/wide_months.csv')
+    pd.set_option('display.width', 300, 'display.max_columns', 40)
+    print((o.set_index(['t', 'tp_', 'sl_']).sort_index(level=[0, 1], sort_remaining=False) * 1).round(4).to_string())
+    print('有效', len(o[(o.avg > 0) & (o.h1 > 0) & (o.h2 > 0) & (o.pct > .95)]), '平均>0', (o.avg > 0).sum(), '/', len(o))
+
+
 if __name__ == '__main__':
+    if A_[4:] == ['wide']: wide(); sys.exit()
     pd.set_option('display.width', 260, 'display.max_columns', 40)
     vs = [(f'{"甲" if l else "乙"}+{t}', dict(turn=t, lit=l)) for l in (True, False) for t in ('T1', 'T2', 'T3', 'T4')]
     if len(A_) > 4:

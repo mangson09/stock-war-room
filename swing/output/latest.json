@@ -1,7 +1,7 @@
 {
  "v": 1,
  "date": "2026-12-22",
- "made": "2026-12-22T10:43:16.346Z",
+ "made": "2026-12-22T08:26:29.771Z",
  "rule": {
   "rsiMax": 25,
   "initAtr": 2.5,
@@ -23,9 +23,9 @@
  },
  "buyOk": true,
  "universe": {
-  "listed": 801,
-  "fetched": 798,
-  "fresh": 797,
+  "listed": 799,
+  "fetched": 796,
+  "fresh": 795,
   "top": 200
  },
  "cands": [
@@ -234,5 +234,5 @@
    "flip": "2026-12-21"
   }
  ],
- "secs": 53
+ "secs": 26
 }

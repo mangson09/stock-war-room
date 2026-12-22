@@ -26,7 +26,7 @@ jobs:
       - name: 資料快照指紋
         run: cd round14/data && find . -type f | sort | xargs sha256sum | sha256sum | tee ../output/資料指紋.txt && find . -type f | wc -l
       - uses: actions/upload-artifact@v4
-        with: {name: round14-raw, path: round14/data, retention-days: 90}
+        with: {name: round14-raw, path: round14/data, retention-days: 1}
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"

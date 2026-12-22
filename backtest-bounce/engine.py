@@ -88,6 +88,7 @@ def part2(o, h, c, di, first, last, R, state, H, stopchk, bad_end):
 
 def resist(x, lo=1.005, hi=1.095):
     D = x['D']; pc = D['pc']; V = np.vstack([D['ma20'], D['hi10c'], D['up60_prev']])
+    import warnings; warnings.simplefilter('ignore')
     with np.errstate(all='ignore'): R = np.nanmin(np.where((V >= pc * lo) & (V <= pc * hi), V, np.nan), 0)
     Fp = np.r_[x['F'][0], x['F'][:-1]]
     return ftick(R / x['F']) * x['F']

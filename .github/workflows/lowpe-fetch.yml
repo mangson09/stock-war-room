@@ -1,0 +1,19 @@
+name: 抓歷史本益比表（研究用）
+on:
+  push:
+    branches: [claude/project-thread-7ih4k5]
+    paths: [backtest-lowpe/fetch.js, backtest-lowpe/days.json]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: node backtest-lowpe/fetch.js
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -C backtest-lowpe -cf pe-tables.tar pe
+          gh release create data-pe-tables-${{ github.run_id }} pe-tables.tar --draft --title "歷史本益比、殖利率、淨值比表（證交所、櫃買）" --notes "研究用，不公開"

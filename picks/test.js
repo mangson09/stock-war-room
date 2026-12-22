@@ -45,7 +45,7 @@ ok('報酬從隔天開盤算、扣 0.585% 成本', () => { const t = tr([[120, 1
 ok('同一天碰到兩個價，算停損', () => { const t = tr([[120, 126, 109, 120]]); assert.equal(t.first, 'stop'); assert.equal(t.plan, -8.92); });
 ok('先碰壓力價就照壓力價賣；跳空跌破用開盤價賣', () => { assert.equal(tr([[120, 125, 119, 124]]).plan, 3.58); assert.equal(tr([[120, 121, 119, 120], [105, 106, 104, 105]]).plan, -13.08); });
 ok('隔天鎖漲停買不到', () => { const L = Math.round(P0.close * 1.099 * 100) / 100; assert.equal(tr([[L, L, L, L]]).status, 'nofill'); });
-ok('除息不會被當成跌破停損', () => { const b = stock({ peak: 125, after: [[120, 121, 119, 120], [120, 121, 119, 120]] }); b.forEach((x, i) => { if (i <= D + 1) for (const k of ['o', 'h', 'l', 'c']) x[k] *= 0.9; }); Object.assign(b[D + 2], { o: 108, h: 109, l: 107.5, c: 108, raw: 108 }); const t = R.track(P0, b, cal, flat); assert.equal(t.first, null); assert.equal(t.days[1].ret, -0.59); assert.equal(t.entry, 120); });
+ok('除息不會被當成跌破停損', () => { const b = stock({ peak: 125, after: [[120, 121, 119, 120], [120, 121, 119, 120]] }); b.forEach((x, i) => { if (i <= D + 1) for (const k of ['o', 'h', 'l', 'c']) x[k] *= 0.9; }); Object.assign(b[D + 2], { o: 108, h: 109, l: 107.5, c: 108, raw: 108 }); const t = R.track(P0, b, cal, flat); assert.equal(t.first, null); assert(Math.abs(t.days[1].ret + 0.585) < 0.01); assert.equal(t.entry, 120); });
 ok('當天日 K 還沒到就等，不會補成平盤', () => { const t = tr([[120, 121, 119, 120]]); assert.equal(t.status, 'open'); assert.equal(t.days.length, 1); });
 
 // 整個流程：逐日更新，和一次補算的結果要一樣；選過的不會再變

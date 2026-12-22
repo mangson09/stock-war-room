@@ -1,0 +1,44 @@
+# 第十二輪補正＋第十三輪研究（只在研究分支跑；不碰正式版、不用任何密碼、不推播）
+name: 第十三輪研究
+on:
+  push:
+    branches: ['claude/round12-research']
+    paths: ['round13/**', '.github/workflows/round13.yml', '!round13/output/**']
+permissions:
+  contents: write
+concurrency: round13
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/cache/restore@v4
+        with:
+          path: round12/data
+          key: round12-snap-20261221-v1
+          fail-on-cache-miss: true
+      - run: node round13/test.js
+      - name: 第一階段：補正與對帳
+        run: |
+          node --max-old-space-size=12000 round13/supplement.js
+          node --max-old-space-size=12000 round13/dropsens.js
+          python3 round13/verify12.py round12/output/補充對帳 | tee round12/output/補充對帳/驗證結果.txt
+          test "${PIPESTATUS[0]}" = 0
+      - name: 第二階段：排序研究（要有放行檔才跑）
+        if: hashFiles('round13/第一階段已釐清.md') != ''
+        run: |
+          node --max-old-space-size=12000 round13/run13.js
+          python3 round13/verify13.py round13/output | tee round13/output/驗證結果.txt
+          test "${PIPESTATUS[0]}" = 0
+      - name: 存回研究分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add round12/output/補充對帳
+          git add round13/output 2>/dev/null || true
+          git commit -m "第十三輪研究輸出 $(date -u +%Y-%m-%dT%H:%MZ)" || echo 沒有變更
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push

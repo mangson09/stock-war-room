@@ -1,0 +1,24 @@
+name: diag-orders
+on:
+  push:
+    branches: ['claude/project-thread-1bz5d9']
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Worker /orders matches the 12/23 table (prints match/mismatch only)
+        env:
+          WAR_KEY: ${{ secrets.WAR_KEY }}
+          WORKER_URL: ${{ vars.WORKER_URL }}
+        run: |
+          U="${WORKER_URL:-https://stock-proxy.mangshin.workers.dev}"
+          curl -s -m 20 -H "X-Key: $WAR_KEY" "$U/orders" > o.json || true
+          node -e '
+          const exp = {"2344":[107.5,110,112.5,100,"1h"],"2449":[178.5,181.5,182,168,"1h"],"2472":[140,145,146,134,"1h"],"2351":[116,118.5,120,109.5,"1h"],"6451":[null,null,231.5,201,"1h"],"3363":[null,null,276,228.5,"1h"],"4991":[null,null,267.5,225,"1h"],"2330":[2195,2230,null,2035,"close"],"2303":[88,null,null,75,"close"]};
+          let o; try { o = JSON.parse(require("fs").readFileSync("o.json","utf8")); } catch(e) { console.log("RESULT: not JSON"); process.exit(0); }
+          if (o.error) { console.log("RESULT: error", o.error); process.exit(0); }
+          console.log("date", o.date, "set", o.set, "rows", (o.rows||[]).length);
+          const got = {}; for (const r of o.rows||[]) got[r.code] = [r.b1,r.b2,r.keep,r.stop,r.stopBy];
+          for (const c of Object.keys(exp)) { const g = got[c]; console.log(c, !g ? "MISSING" : JSON.stringify(g)===JSON.stringify(exp[c]) ? "match" : "MISMATCH " + JSON.stringify(g)); }
+          for (const c of Object.keys(got)) if (!exp[c]) console.log(c, "EXTRA");
+          '

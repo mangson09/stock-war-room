@@ -1,5 +1,5 @@
 name: probe
-on: { push: { branches: ['claude/round12-research'], paths: ['.github/workflows/probe.yml'] } }
+on: { push: { branches: ['claude/round12-research'], paths: ['.github/workflows/probe-splits.yml'] } }
 jobs:
   p:
     runs-on: ubuntu-latest

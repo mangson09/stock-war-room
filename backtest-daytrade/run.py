@@ -1,0 +1,188 @@
+"""小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count]
+count：只數訊號，不看損益。"""
+import sys, os, json, pickle, warnings
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np, pandas as pd
+from numba import njit
+A_ = sys.argv[1:]; sys.argv = ['x', '', '', '']
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../backtest-bounce'))
+from prep import tt, tick, roll
+warnings.simplefilter('ignore')
+PK, TW, RAD, OUT = A_[:4]; os.makedirs(OUT, exist_ok=True)
+FEE, TAX_D, TAX_N = .001425, .0015, .003
+START, HALF = '2023-09-01', '2025-05-01'
+X = pickle.load(open(PK, 'rb'))
+T = pd.DataFrame(json.load(open(TW)), columns=['d', 'o', 'h', 'l', 'c']).set_index('d')
+T['tt'] = tt(*(T[k].values.astype(float) for k in 'hlc'))[0]; T['ma60'] = T.c.rolling(60).mean(); PT = T.shift(1)
+rad = pd.Series({r['d']: r['l'] for r in json.load(open(RAD))['rows']})
+lab = {d: rad.get(p) for d, p in zip(T.index[1:], T.index[:-1])}   # 前一交易日收盤後＋當晚美股，開盤前就知道
+
+
+@njit(cache=True)
+def rma_rsi(c, n):
+    o = np.full(len(c), np.nan); u = d = 0.
+    for i in range(1, len(c)):
+        x = c[i] - c[i - 1]; a = max(x, 0.); b = max(-x, 0.)
+        if i <= n:
+            u += a / n; d += b / n
+            if i < n: continue
+        else: u = (u * (n - 1) + a) / n; d = (d * (n - 1) + b) / n
+        o[i] = 100. if d == 0 else 100 - 100 / (1 + u / d)
+    return o
+
+
+@njit(cache=True)
+def ema(x, n):
+    o = np.full(len(x), np.nan); a = 2 / (n + 1); p = np.nan
+    for i in range(len(x)):
+        if np.isnan(x[i]): continue
+        p = x[i] if np.isnan(p) else p + a * (x[i] - p); o[i] = p
+    return o
+
+
+@njit(cache=True)
+def dayhigh(h, first, last):
+    o = np.empty(len(h))
+    for d in range(len(first)):
+        m = 0.
+        for j in range(first[d], last[d] + 1): m = max(m, h[j]); o[j] = m
+    return o
+
+
+def prepare(c):
+    x = X[c]; di = x['di']; F = x['F'][di]; D = x['D']; H, L, C = x['H'], x['L'], x['C']; he = np.flatnonzero(x['hour_end'])
+    k = np.searchsorted(he, np.arange(len(C)), 'right') - 1
+    x['rsi'] = {}
+    for n in (7, 9, 14):
+        r = rma_rsi(C[he], n); m5 = roll(np.nan_to_num(r, nan=99.), 5, np.min)
+        x['rsi'][n] = (np.where(k >= 0, r[k], np.nan), np.where(k >= 0, m5[k], np.nan))
+    f, l = x['first'], x['last']; dh = np.maximum.reduceat(H, f); dl = np.minimum.reduceat(L, f); pc = np.r_[np.nan, C[l][:-1]]
+    x['pc'] = pc; rng = (dh - dl) / pc; rng[0] = np.nan; v = np.full(len(rng), np.nan)
+    if len(rng) > 61: v[61:] = roll(rng[1:], 60, np.mean)[59:-1]
+    x['vol'] = v; x['rngY'] = np.where(pc > 0, v * pc / x['F'], np.nan)
+    ma10 = roll(C, 10, np.mean); O = x['O']; p = lambda a: np.r_[np.nan, a[:-1]]
+    def wr(n, e):
+        hh, ll = roll(H, n, np.max), roll(L, n, np.min); return ema(np.where(hh > ll, 100 * (C - hh) / (hh - ll), np.nan), e)
+    os_ = (wr(21, 7) <= -80) & (wr(112, 3) <= -80)
+    x['turn'] = {'T1': np.r_[False, (x['t15'][1:] == 1) & (x['t15'][:-1] == -1)], 'T2': (C > O) & (C > p(H)), 'T3': (C > ma10) & (p(C) <= p(ma10)), 'T4': np.r_[False, os_[:-1] & ~os_[1:]]}
+    R = np.vstack([D[q][di] for q in ('ma20', 'ma60', 'hi10c', 'hi20', 'hi60')] + [x['up60'], np.r_[np.nan, dh[:-1]][di], dayhigh(H, f, l)])
+    x['res'] = np.nanmin(np.where(R > C, R, np.inf), 0)
+    x['room'] = (x['res'] - C) / F
+    for q in 'OHLC': x['r' + q] = np.round(x[q] / F, 2)
+    x['tk'] = tick(x['rC']); x['rpc'] = np.round(pc / x['F'], 2)[di]
+
+
+with ThreadPoolExecutor(4) as p: list(p.map(prepare, X))
+# 每天股票池（成交金額前 200）內的波動排名
+V = pd.concat([pd.DataFrame(dict(d=x['iso'], c=c, v=np.where(x['D']['elig'], x['vol'], np.nan))) for c, x in X.items()]).dropna()
+V['rk'] = V.groupby('d').v.rank(ascending=False, method='first')
+for c, g in V.groupby('c'): X[c]['vrk'] = pd.Series(g.rk.values, g.d.values).reindex(X[c]['iso']).fillna(999).values
+for x in X.values(): x.setdefault('vrk', np.full(len(x['iso']), 999.))
+
+
+@njit(cache=True)
+def sim(o, h, l, c, di, last, rpc, idx, sl, tp, pctm, slip, best, hold):
+    """逐筆模擬。why：1 停利 2 停損 3 收盤 4 跌停留倉"""
+    n = len(idx); ep = np.zeros(n); xp = np.zeros(n); why = np.zeros(n, np.int8); xi = np.full(n, -1, np.int64)
+    def tk(p): return .01 if p < 10 else .05 if p < 50 else .1 if p < 100 else .5 if p < 500 else 1. if p < 1000 else 5.
+    for q in range(n):
+        i = idx[q] + 1
+        if i >= len(c) or di[i] != di[idx[q]] or o[i] >= rpc[i] * 1.095: continue
+        b = o[i]; e = b + slip * tk(b); s = b * (1 - sl) if pctm else b - sl; g = b * (1 + tp) if pctm else b + tp  # 停損停利從開盤成交價算，滑價另外當成本
+        s = np.floor(s / tk(s) + 1e-6) * tk(s) if s > 0 else -1.; g = np.ceil(g / tk(g) - 1e-6) * tk(g)
+        ep[q] = e; j = i; pend = False
+        while True:
+            lock = h[j] == l[j] and c[j] <= rpc[j] * .905; nl = j == last[di[j]]
+            if pend and not lock: xp[q] = o[j] - slip * tk(o[j]); why[q] = 4; xi[q] = j; break
+            hs = l[j] <= s and not lock; ht = h[j] > g
+            if hs and not (best and ht and o[j] > s): xp[q] = min(o[j], s) - slip * tk(s); why[q] = 2; xi[q] = j; break
+            if ht: xp[q] = max(o[j], g); why[q] = 1; xi[q] = j; break
+            if nl and di[j] - di[i] >= hold:
+                if lock: pend = True
+                else: xp[q] = c[j]; why[q] = 3; xi[q] = j; break
+            if j == len(c) - 1: xp[q] = c[j]; why[q] = 3; xi[q] = j; break
+            j += 1
+    return ep, xp, why, xi
+
+
+def one(c, turn='T1', lit=True, n=14, th=30, top=50, room=10, sl=2.5, tp=10., pctm=False, slip=1, best=False, hold=0, all_=False, rsi=True, fee=FEE, band=None):
+    x = X[c]; di = x['di']; iso = np.array(x['iso'])
+    m = (x['vrk'][di] <= top) & (iso[di] >= START) & (x['slot'] <= 13) & (x['room'] >= room)
+    if band: m &= (x['rC'] >= band[0]) & (x['rC'] < band[1])
+    if rsi: m &= x['rsi'][n][0 if lit else 1] < th
+    if not all_: m &= x['turn'][turn]
+    i = np.flatnonzero(m)
+    if not len(i): return None
+    ep, xp, why, xi = sim(x['rO'], x['rH'], x['rL'], x['rC'], di, x['last'], x['rpc'], i, sl, tp, pctm, slip, best, hold)
+    k = xi >= 0; i, ep, xp, why, xi = i[k], ep[k], xp[k], why[k], xi[k]
+    if not len(i): return None
+    if not all_: _, u = np.unique(di[i], return_index=True); i, ep, xp, why, xi = i[u], ep[u], xp[u], why[u], xi[u]
+    adj = x['F'][di[xi]] / x['F'][di[i]]; tax = np.where(di[xi] == di[i], TAX_D, TAX_N)
+    r = xp * adj * (1 - fee - tax) / (ep * (1 + fee)) - 1
+    return pd.DataFrame(dict(code=c, i=i, d=iso[di[i]], es=x['slot'][i] + 1, xs=x['slot'][xi], xd=iso[di[xi]], ep=ep, xp=xp, why=why, r=r, g=xp * adj / ep - 1, yuan=r * ep * (1 + fee), room=x['room'][i], vrk=x['vrk'][di[i]], rngY=x['rngY'][di[i]], unreach=ep + 10 > x['rpc'][i] * 1.1))
+
+
+def go(**k):
+    with ThreadPoolExecutor(4) as p: z = [y for y in p.map(lambda c: one(c, **k), X) if y is not None]
+    return pd.concat(z, ignore_index=True)
+
+
+def st(q):
+    if not len(q): return dict(n=0)
+    r = q.r.values; w = r > 0
+    return dict(n=len(q), win=w.mean(), avg=r.mean(), med=np.median(r), aw=r[w].mean() if w.any() else 0, al=r[~w].mean() if (~w).any() else 0, pf=r[w].sum() / max(1e-9, -r[~w].sum()), gross=q.g.mean(), yuan=q.yuan.mean(), tp=(q.why == 1).mean(), sl=(q.why == 2).mean(), cl=(q.why >= 3).mean(), h1=q.r[q.d < HALF].mean(), h2=q.r[q.d >= HALF].mean(), px=q.ep.median())
+
+
+cal = [d for d in T.index if START <= d <= '2026-12-21']
+
+
+def port(q, slots=5):
+    """當沖帳戶：每檔 1/slots，賣掉後同一天可再用。"""
+    byd = dict(tuple(q.sort_values(['es', 'vrk']).groupby('d'))); eq = 1.; E = []; n = 0
+    for d in cal:
+        if d in byd:
+            op = []; pl = 0.
+            for t in byd[d].itertuples():
+                op = [z for z in op if z >= t.es]
+                if len(op) < slots: op.append(t.xs if t.xd == d else 99); pl += t.r / slots; n += 1
+            eq *= 1 + pl
+        E.append(eq)
+    e = pd.Series(E, index=cal); m = e.groupby(e.index.str[:7]).last(); m = m / m.shift(1).fillna(1) - 1
+    return dict(trades=n, total=e.iloc[-1] - 1, dd=(e / e.cummax().clip(lower=1) - 1).min(), mavg=m.mean(), mmed=m.median(), mpos=(m > 0).mean(), m5=int((m >= .05).sum()), months=len(m), mworst=m.min(), mbest=m.max()), m
+
+
+if __name__ == '__main__':
+    pd.set_option('display.width', 260, 'display.max_columns', 40)
+    vs = [(f'{"甲" if l else "乙"}+{t}', dict(turn=t, lit=l)) for l in (True, False) for t in ('T1', 'T2', 'T3', 'T4')]
+    if len(A_) > 4:
+        for n, k in vs: q = go(**k); print(n, len(q), q.code.nunique(), q.d.nunique(), '停利價高於漲停', round(q.unreach.mean(), 2), '股價中位', q.ep.median())
+        sys.exit()
+    S = {n: go(**k) for n, k in vs}; show = lambda d, f: (pd.DataFrame(d).T.to_csv(f'{OUT}/{f}.csv'), print(f'\n## {f}\n', pd.DataFrame(d).T.astype(float).round(4).to_string()))
+    # 隨機時間對照
+    rng = np.random.default_rng(1); res = {}
+    PL = {l: {d: g.r.values for d, g in go(lit=l, all_=True).groupby('d')} for l in (True, False)}
+    for n, k in vs:
+        res[n] = st(S[n]); z = np.zeros(1000)
+        for d, m in S[n].groupby('d').size().items(): z += PL[k['lit']][d][rng.integers(0, len(PL[k['lit']][d]), (1000, m))].sum(1)
+        z /= len(S[n]); res[n].update(rnd=z.mean(), pct=(z < res[n]['avg']).mean())
+    show(res, 'main'); P, M = {}, {}
+    for n in S: P[n], M[n] = port(S[n])
+    MAIN = ['甲+T2', '甲+T1', '乙+T1']; cond = {}
+    for n in MAIN:
+        q = S[n]; L = q.d.map(lab); g = q.d.map(PT.tt); u = q.d.map(PT.c > PT.ma60).astype(bool)
+        C_ = {'雷達期間全部': L.notna(), '雷達🟢🟡': L.isin(['green', 'yellow']), '雷達🟠🔴': L.isin(['orange', 'red']), **{'雷達' + z: L == z for z in ('green', 'yellow', 'orange', 'red')}, '大盤日線多': g == 1, '大盤日線空': g == -1, '季線上': u, '季線下': ~u}
+        for z, m in C_.items():
+            cond[f'{n} {z}'] = st(q[m])
+            if z in ('雷達🟢🟡', '大盤日線多'): P[f'{n} {z}'], M[f'{n} {z}'] = port(q[m])
+        for y, z in q.groupby(q.d.str[:4]): cond[f'{n} {y}'] = st(z)
+        b = pd.cut(q.ep, [0, 100, 250, 500, 1000, 1e6], right=False)
+        for y, z in q.groupby(b, observed=True): cond[f'{n} 股價{y}'] = {**st(z), 'unreach': z.unreach.mean()}
+    show(cond, 'cond'); show(P, 'port'); pd.DataFrame(M).to_csv(OUT + '/months.csv')
+    N = {}
+    for n in MAIN:
+        b = dict(vs)[n]
+        for z, k in (('RSI7', dict(n=7)), ('RSI9', dict(n=9)), ('門檻25', dict(th=25)), ('門檻35', dict(th=35)), ('不看RSI', dict(rsi=False)), ('波動前25', dict(top=25)), ('波動前100', dict(top=100)), ('不看波動', dict(top=200)), ('空間不限', dict(room=-1)), ('空間5元', dict(room=5)), ('空間20元', dict(room=20)), ('改2.5%/10%', dict(sl=.025, tp=.1, pctm=True)), ('改5%/不停利', dict(sl=.05, tp=9., pctm=True)), ('不停利', dict(tp=1e5)), ('只收盤賣', dict(sl=1e5, tp=1e5)), ('留倉5天', dict(hold=5)), ('手續費2.8折', dict(fee=FEE * .28)), ('無滑價', dict(slip=0)), ('只做100–500元', dict(band=(100, 500))), ('只做100–500元、2.8折、無滑價', dict(band=(100, 500), fee=FEE * .28, slip=0)), ('只做500元以下、不停損只收盤賣', dict(band=(0, 500), sl=1e5, tp=1e5)), ('同根算停利', dict(best=True)), ('最樂觀：2.8折+無滑價+同根算停利', dict(fee=FEE * .28, slip=0, best=True))):
+            N[f'{n} {z}'] = st(go(**{**b, **k}))
+    show(N, 'neigh')
+    for n in MAIN: S[n].to_csv(f'{OUT}/ledger_{n}.csv', index=False)

@@ -8,7 +8,7 @@
 - `swing.html`：波段帳・高報酬版（收盤買進名單、零股股數、持倉與移動停利、交易紀錄）
 - `holdings.html`：處理帳（舊持股 9 檔的 15 分／1 小時／日線 Target Trend，只看減碼與出場）
 - `swing/scan.js`＋`.github/workflows/swing-scan.yml`：每個交易日 14:45 的波段收盤掃描（結果送到 Worker）
-- `picks.html`＋`picks/`＋`.github/workflows/daily-picks.yml`：每日前三名。跟 8:30 盤前掃描同條件＋有大人，分兩組各選三檔、追蹤 5 個交易日算勝率（紙上追蹤，紀錄存在 `picks-data` 分支）
+- `picks.html`＋`picks/`＋`.github/workflows/daily-picks.yml`：每日前三名。跟 8:30 盤前掃描同條件＋有大人，選三檔、追蹤 5 個交易日算勝率；當天漲停的另外存檔、頁面不顯示（紙上追蹤，紀錄存在 `picks-data` 分支）
 - `war.js`／`war.css`：新版頁面共用的選單、密碼、股數計算和樣式
 - `daytrade.html`＋`dt.js`：當沖・隔日衝頁，把「開盤 25 分鐘 SOP」套在富果即時 5 分 K 上自動判讀（盤前漲幅前 20 名、情緒底色、9:00~10:00 各時段檢查、隔日衝候選、收盤復盤）
 - `data.js`：共用的資料抓取與時間工具

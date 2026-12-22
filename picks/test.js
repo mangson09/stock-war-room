@@ -25,15 +25,17 @@ const S = (code, bars) => ({ s: { code, name: code, mkt: 'tse' }, bars });
 const pick = (...L) => R.pick(L, cal[D]);
 const flat = new Map(cal.map(t => [t, { o: 1000, c: 1000 }]));
 
-ok('符合全部條件會選到', () => { const r = pick(S('1111', stock())); assert.equal(r.matched, 1); assert.equal(r.picks[0].volX, 3); });
-ok('漲太少、漲太多、昨天漲停、量不夠、上影線太長都不選', () => {
-  for (const o of [{ pct: 2.9 }, { pct: 8.1 }, { prevLimit: true }, { lots: 1900 }, { high: 125 }]) assert.equal(pick(S('1', stock(o))).matched, 0, JSON.stringify(o));
+ok('符合全部條件會選到 A 組', () => { const r = pick(S('1111', stock())); assert.deepEqual(r.matched, { a: 1, b: 0 }); assert.equal(r.picks[0].volX, 3); assert.equal(r.picks[0].group, 'a'); assert.equal(r.picks[0].tt, 1); });
+ok('漲太少、漲 8%～9.5%、量不夠、沒有大人、上影線太長都不選', () => {
+  for (const o of [{ pct: 2.9 }, { pct: 8.1 }, { pct: 9.4 }, { lots: 900 }, { lots: 1900 }, { high: 125 }]) assert.deepEqual(pick(S('1', stock(o))).matched, { a: 0, b: 0 }, JSON.stringify(o));
 });
-ok('日線不是多方不選', () => {   // 前面一路在 130，五天前跌到 100，今天反彈 5%：形狀都符合，但日線是空方
+ok('漲停＋有大人歸 B 組，名次和 A 組分開算', () => { const r = pick(S('1', stock({ pct: 9.9, lots: 9000 })), S('2', stock())); assert.deepEqual(r.picks.map(p => [p.group, p.code, p.rank]), [['a', '2', 1], ['b', '1', 1]]); });
+ok('日線空方也會選，只是記錄方向', () => {   // 前面一路在 130，五天前跌到 100，今天反彈 5%
   const b = stock(); b.forEach((x, k) => Object.assign(x, k < D - 5 ? bar(x.t, 130, 131, 129, 130, 1000) : k < D ? bar(x.t, 100, 101, 99, 100, 1000) : bar(x.t, 100, 105, 99, 105, 3000)));
-  assert(R.shape(b, D)); assert.equal(R.trends(b)[D], -1); assert.equal(pick(S('1', b)).matched, 0);
+  assert.equal(pick(S('1', b)).picks[0].tt, -1);
 });
-ok('照量比排序，只取前三', () => { const r = pick(S('1', stock({ lots: 2500 })), S('2', stock({ lots: 5000 })), S('3', stock({ lots: 4000 })), S('4', stock({ lots: 3000 }))); assert.deepEqual(r.picks.map(p => p.code), ['2', '3', '4']); assert.equal(r.matched, 4); });
+ok('照量比排序，只取前三', () => { const r = pick(S('1', stock({ lots: 2500 })), S('2', stock({ lots: 5000 })), S('3', stock({ lots: 4000 })), S('4', stock({ lots: 3000 }))); assert.deepEqual(r.picks.map(p => p.code), ['2', '3', '4']); assert.equal(r.matched.a, 4); });
+ok('A 組只看成交金額前 25 名', () => { const L = Array.from({ length: 25 }, (_, i) => { const b = stock({ lots: 9000 }); b.slice(D - 4, D).forEach(x => { x.val = x.c * 8000 * 1000; }); return S('b' + i, b); }); assert.equal(pick(...L, S('small', stock())).matched.a, 0); assert.equal(pick(...L.slice(1), S('small', stock())).matched.a, 1); });
 ok('選股不受之後的 K 棒影響（沒有偷看未來）', () => { const a = pick(S('1', stock())), b = pick(S('1', stock({ after: [[200, 300, 50, 60], [60, 61, 59, 60]] }))); assert.deepEqual(a, b); });
 ok('壓力價用前波高點；沒有就用收盤＋2×ATR；停損是當天最低', () => {
   const a = pick(S('1', stock({ peak: 125 }))).picks[0], b = pick(S('1', stock())).picks[0];

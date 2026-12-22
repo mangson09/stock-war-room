@@ -1,12 +1,13 @@
 /*
  * 每日前三名：選股規則、5 天追蹤、成績統計（只負責「算」，網頁和 GitHub 的程式共用這一份）
  * ------------------------------------------------------------
- * 選股（每天收盤後，只用當天收盤前就知道的資料）：
- *   ① 個股日線 Target Trend 多方
- *   ② 有大人：今天成交量 ≥ 前 5 天平均的 2 倍，而且 ≥ 2,000 張
- *   ③ 沒有隔日沖賣壓：今天漲 3%~8%（沒漲停）、昨天也沒漲停、收在當日最高價 1% 以內
- *   ④ 股價 ≥ 10 元
- *   符合的股票照「量比」（今天成交量 ÷ 前 5 天平均）由大到小，取前三名
+ * 選股＝當沖頁「① 8:30 盤前掃描」同一套條件（用前一個交易日收盤資料，所以收盤後就能先算好），再加「有大人」：
+ *   A 組「有大人、沒隔日沖賣壓」：漲 3%~8%（沒漲停）、收在當日最高 1.5% 內、量 ≥ 1,000 張、股價 ≥ 10 元，
+ *        取成交金額前 25 名，再留下成交量 ≥ 前 4 天平均 2 倍的（掃描頁標「有大人」的標準）
+ *   B 組「有大人、但昨天漲停」：漲 9.5% 以上、量 ≥ 500 張、股價 ≥ 10 元、成交量 ≥ 前 4 天平均 2 倍
+ *        （掃描頁標「漲停 → 今天有隔日沖賣壓」的那種，拿來對照）
+ *   兩組各自照「量比」（當天成交量 ÷ 前 4 天平均）由大到小，取前三名
+ *   日線 Target Trend 多空只記錄、不當條件，之後可以比較「多方的有沒有比較準」
  * 追蹤：
  *   買進價 = 隔天開盤價（隔天整天鎖漲停就算買不到）。買進那天是第 1 天，看到第 5 天收盤
  *   停損價 = 選出來那天的最低價；壓力價 = 上方最近的一個前波高點，上方沒有就用收盤 + 2×ATR(14)
@@ -18,8 +19,9 @@
 (function (root) {
   'use strict';
   const TT = typeof module !== 'undefined' && module.exports ? require('../tt.js') : root.TT;
-  const VERSION = 'v1';
-  const RULE = { minPct: 3, maxPct: 8, nearHigh: 0.99, volX: 2, minLots: 2000, minPrice: 10, limitUp: 9.5, top: 3, days: 5, cost: 0.585, minBars: 420, look: 120, minRoom: 2 };
+  const VERSION = 'v2';
+  const RULE = { volX: 2, avgDays: 4, minPrice: 10, a: { minPct: 3, maxPct: 8, nearHigh: 0.985, minLots: 1000, topValue: 25 }, b: { minPct: 9.5, maxPct: 10.5, minLots: 500 }, top: 3, days: 5, cost: 0.585, minBars: 60, look: 120, minRoom: 2 };
+  const GROUPS = { a: '有大人、沒隔日沖賣壓', b: '有大人、但昨天漲停' };
   const DAY = 86400000, TW = 8 * 3600e3;
   const ymd = ms => new Date(ms + TW).toISOString().slice(0, 10);
   const r2 = x => (x == null || !isFinite(x) ? null : Math.round(x * 100) / 100);
@@ -42,17 +44,16 @@
     return out;
   }
 
-  // 便宜的條件先看（②③④），過了才需要算 Target Trend
+  // 第 i 根日 K 符合哪一組（還沒看成交金額排名）；都不符合回傳 null
   function shape(bars, i) {
-    if (i < 6 || i + 1 < RULE.minBars) return null;
-    const b = bars[i], p = bars[i - 1], pct = (b.c / p.c - 1) * 100;
-    if (!(pct >= RULE.minPct && pct < RULE.maxPct) || b.raw < RULE.minPrice || b.c < b.h * RULE.nearHigh) return null;
-    if ((p.c / bars[i - 2].c - 1) * 100 >= RULE.limitUp) return null;
-    const v = lots(b);
+    if (i + 1 < RULE.minBars) return null;
+    const b = bars[i], pct = (b.c / bars[i - 1].c - 1) * 100, v = lots(b), { a, b: L } = RULE;
+    if (b.raw < RULE.minPrice) return null;
+    const g = pct >= a.minPct && pct < a.maxPct && b.c >= b.h * a.nearHigh && v >= a.minLots ? 'a' : pct >= L.minPct && pct < L.maxPct && v >= L.minLots ? 'b' : null;
+    if (!g) return null;
     let s = 0;
-    for (let k = i - 5; k < i; k++) s += lots(bars[k]);
-    if (v < RULE.minLots || !(s > 0) || v < s / 5 * RULE.volX) return null;
-    return { pct: r2(pct), lots: Math.round(v), volX: v / (s / 5) };
+    for (let k = i - RULE.avgDays; k < i; k++) s += lots(bars[k]);
+    return { g, pct: r2(pct), lots: Math.round(v), val: b.val, volX: s > 0 ? v / (s / RULE.avgDays) : 0 };
   }
 
   // 上方最近的壓力：過去 120 天裡「左右各 3 天都比它低」的高點，挑離收盤最近、而且至少高 2% 的
@@ -70,25 +71,27 @@
     return { stop: r2(b.l * g), target: floorTick((hi != null ? hi : b.c + 2 * atr) * g), targetFrom: hi != null ? '前波高點' : '上方沒有前波高點，用收盤＋2×ATR', atr: r2(atr * g) };
   }
 
-  // stocks: [{ s:{code,name,mkt}, bars }]，t = 要選的那一天。回傳排好名次的前三名和符合的總檔數
+  // stocks: [{ s:{code,name,mkt}, bars }]，t = 要選的那一天。回傳兩組各自的前三名和符合檔數
   function pick(stocks, t) {
-    const hit = [];
+    const hit = { a: [], b: [] };
     for (const { s, bars, trend } of stocks) {
       let i = bars.length - 1;
       while (i >= 0 && bars[i].t > t) i--;
       if (i < 0 || bars[i].t !== t) continue;
       const x = shape(bars, i);
-      if (!x || (trend || trends(bars.slice(0, i + 1)))[i] !== 1) continue;
-      hit.push({ s, bars, i, x });
+      if (x) hit[x.g].push({ s, bars, trend, i, x });
     }
-    hit.sort((a, b) => b.x.volX - a.x.volX || (a.s.code < b.s.code ? -1 : 1));
-    return {
-      matched: hit.length,
-      picks: hit.slice(0, RULE.top).map(({ s, bars, i, x }, k) => ({
-        id: ymd(t) + '-' + s.code, date: ymd(t), rank: k + 1, code: s.code, name: s.name, mkt: s.mkt,
-        close: r2(bars[i].raw), pct: x.pct, lots: x.lots, volX: r2(x.volX), ...levels(bars, i),
-      })),
-    };
+    hit.a = hit.a.sort((p, q) => q.x.val - p.x.val).slice(0, RULE.a.topValue);
+    const matched = {}, picks = [];
+    for (const g of ['a', 'b']) {
+      const L = hit[g].filter(z => z.x.volX >= RULE.volX).sort((p, q) => q.x.volX - p.x.volX || (p.s.code < q.s.code ? -1 : 1));
+      matched[g] = L.length;
+      L.slice(0, RULE.top).forEach(({ s, bars, trend, i, x }, k) => picks.push({
+        id: ymd(t) + '-' + s.code, date: ymd(t), group: g, rank: k + 1, code: s.code, name: s.name, mkt: s.mkt,
+        close: r2(bars[i].raw), pct: x.pct, lots: x.lots, volX: r2(x.volX), tt: (trend || trends(bars.slice(0, i + 1)))[i], ...levels(bars, i),
+      }));
+    }
+    return { matched, picks };
   }
 
   /*
@@ -151,7 +154,7 @@
     };
   }
 
-  const api = { VERSION, RULE, trends, shape, levels, pick, track, stats, ymd, DAY };
+  const api = { VERSION, RULE, GROUPS, trends, shape, levels, pick, track, stats, ymd, DAY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PICKS = api;
 })(typeof window !== 'undefined' ? window : this);

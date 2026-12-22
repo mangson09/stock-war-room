@@ -2,7 +2,7 @@
  * 每日前三名：每個交易日收盤後由 GitHub Actions 執行（.github/workflows/daily-picks.yml）
  * ------------------------------------------------------------
  *   1. 抓全部上市櫃普通股的 Yahoo 日線
- *   2. 把還沒選過的交易日補選前三名（規則在 rules.js），選出來之後就不再改
+ *   2. 把還沒選過的交易日補選兩組前三名（規則在 rules.js），選出來之後就不再改
  *   3. 重算追蹤中的股票（還沒滿 5 天的），滿 5 天就定案
  *   4. 存成 DATA 資料夾的 picks.json（網頁讀這個檔），另存官方每日行情 market/日期.csv.gz（以後回測用）
  * 這裡只有公開的選股結果，沒有持股、成本或資金。不會下單，也不會推播。
@@ -72,7 +72,7 @@ function update(db, stocks, M, now, demo = 0) {
     }
     const r = R.pick(stocks, t), m = idx.get(t);
     db.days.push({ date: d, made: new Date(now).toISOString(), late: now >= nextOpen(t), matched: r.matched, market: { close: Math.round(m.raw * 100) / 100, trend: m.trend }, picks: r.picks });
-    console.log(d, `符合 ${r.matched} 檔 →`, r.picks.map(p => `${p.code} ${p.name}`).join('、') || '今天沒有');
+    for (const g of ['a', 'b']) console.log(d, R.GROUPS[g], `符合 ${r.matched[g]} 檔 →`, r.picks.filter(p => p.group === g).map(p => `${p.code} ${p.name}`).join('、') || '沒有');
   }
   const by = new Map(stocks.map(x => [x.s.code, x.bars]));
   for (const day of db.days) for (const p of day.picks) {
@@ -102,8 +102,10 @@ async function main() {
   db = update(db, got.filter(x => x && x.bars.length), M, Date.now(), DEMO);
   if (!DEMO) saveMarket(all);
   fs.writeFileSync(file, JSON.stringify(db, null, 1));
-  const s = R.stats(db.days.flatMap(d => d.picks));
-  console.log(`完成：紀錄 ${db.days.length} 天，滿 5 天 ${s.n} 筆，第 5 天勝率 ${s.n ? s.days[4].win.toFixed(0) + '%' : '-'}`);
+  for (const g of ['a', 'b']) {
+    const s = R.stats(db.days.flatMap(d => d.picks).filter(p => p.group === g));
+    console.log(`完成：${R.GROUPS[g]}，紀錄 ${db.days.length} 天，滿 5 天 ${s.n} 筆，第 5 天勝率 ${s.n ? s.days[4].win.toFixed(0) + '%' : '-'}`);
+  }
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

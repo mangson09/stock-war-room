@@ -37,9 +37,10 @@
   <div class="notice warn">⚠️ <b>免責聲明：</b>這一頁是<b>紙上追蹤</b>，用來驗證選股準不準，不會下單，也不是買進建議。買賣決定和風險由你自己負責。</div>
   <div id="status"></div>
 
+  <div class="muted" id="asof" style="margin-top:14px;font-size:12.5px"></div>
   <div id="ga"></div>
 
-  <details class="fold" id="fold-b"><summary>B 組對照：有大人、但昨天漲停 <span class="muted" id="b-sub"></span></summary>
+  <details class="fold" id="fold-b"><summary>B 組對照：當天漲停的股票 <span class="muted" id="b-sub"></span></summary>
     <div id="gb"></div>
   </details>
 
@@ -47,7 +48,7 @@
   <div class="notice" style="margin-top:0">
     <b>怎麼選：</b>跟當沖頁「① 8:30 盤前掃描」同一套條件，再加「有大人」（成交量是前 4 天平均的 2 倍以上）。掃描看的是前一天收盤資料，所以收盤後就能先算好，隔天早上不用等。<br>
     <b>A 組・有大人、沒隔日沖賣壓：</b>漲 3%～8%（沒漲停）、收在當天最高價 1.5% 以內、量 1,000 張以上、股價 10 元以上，成交金額前 25 名。<br>
-    <b>B 組・有大人、但昨天漲停：</b>漲停、量 500 張以上、股價 10 元以上。這組隔天常被隔日沖的人倒貨，只記錄下來<b>對照</b>，收在上面那一格，點開才看得到。<br>
+    <b>B 組・有大人、但當天漲停：</b>漲停、量 500 張以上、股價 10 元以上。這組隔天常被隔日沖的人倒貨，只記錄下來<b>對照</b>，收在上面那一格，點開才看得到。<br>
     兩組各自按「量比」（成交量是平均的幾倍）由大到小，取前三名。不到三檔就有幾檔算幾檔。Target Trend 日線多空只記錄，不當條件。<br>
     <b>怎麼追蹤：</b>假設隔天開盤買進，買進那天是第 1 天，看到第 5 天收盤。隔天整天鎖漲停買不到的，不算進勝率。<br>
     <b>停損價</b>＝選出當天的最低價。<b>壓力價</b>＝上方最近的前波高點；上方沒有的話，用收盤價加 2 倍 ATR（ATR＝這檔股票平常一天的波動幅度）。同一天兩個都碰到時，算先碰到停損。<br>
@@ -85,12 +86,13 @@ async function load() {
 }
 
 const tt = p => p.tt === 1 ? '<span class="tag long">TT 日線多</span>' : p.tt === -1 ? '<span class="tag short">TT 日線空</span>' : '';
-const G = { a: ['A 組', '有大人、沒隔日沖賣壓'], b: ['B 組', '有大人、但昨天漲停'] };
 
 function render() {
   const n = PICKS.stats(DB.days.flatMap(d => d.picks).filter(p => p.group === 'b')).n;
+  const last = DB.days.filter(d => !d.skipped).pop();
+  $('asof').textContent = last ? `📅 用 ${W.md(last.date)} 收盤資料選出，下一個交易日 8:30 掃描會看到同樣的資料・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}` : '';
   $('ga').innerHTML = section('a'); $('gb').innerHTML = section('b');
-  $('b-sub').textContent = `（只記錄、不建議買；滿 5 天 ${n} 筆，點開看）`;
+  $('b-sub').textContent = `（隔天容易被倒貨，只對照不買；滿 5 天 ${n} 筆，點開看）`;
 }
 
 // 一組的完整畫面：最新名單、成績、追蹤中、已滿 5 天
@@ -98,7 +100,7 @@ function section(g) {
   const days = DB.days.filter(d => !d.skipped), all = days.flatMap(d => d.picks).filter(p => p.group === g), last = days[days.length - 1];
   const h2 = (t, sub) => `<h2>${t} <span class="sub">${sub}</span></h2>`;
 
-  let html = h2('🏆 最新選出的前三名', last ? `${W.md(last.date)} 收盤資料，隔天 8:30 掃描會看到的・${G[g][1]}，符合 ${last.matched[g]} 檔・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}` : '');
+  let html = h2(g === 'a' ? '🏆 A 組前三名：漲 3%～8%、沒漲停' : '⚠ B 組前三名：當天漲停', (g === 'a' ? '成交量放大 2 倍以上（有大人），沒有隔日沖賣壓' : '成交量也放大 2 倍以上，但隔天容易被倒貨，只對照不買') + (last ? `・符合 ${last.matched[g]} 檔` : ''));
   const L = last ? last.picks.filter(p => p.group === g) : [];
   if (!last) html += '<div class="notice" style="margin-top:0">還沒有紀錄。啟用後的第一個交易日收盤，就會選出第一批。</div>';
   else html += L.length ? `<div class="grid">${L.map(p => {

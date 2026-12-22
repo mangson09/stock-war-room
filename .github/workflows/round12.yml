@@ -33,6 +33,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
-          git add round12/output
+          git add round12/output round12/twii_patch.json
           git commit -m "第十二輪結果 $(date -u +%Y-%m-%dT%H:%MZ)" || echo 沒有變更
           git pull --rebase origin "$GITHUB_REF_NAME" && git push

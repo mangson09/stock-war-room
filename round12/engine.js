@@ -88,7 +88,7 @@ function simulate(ctx, cfg) {
       let why = s.why;
       if (!why && c.needEma && !(s.X.E20[s.i] > s.X.E60[s.i])) why = 'EMA20未高於EMA60';
       if (!why && heldAtClose.has(s.X.code)) { why = '已持有'; cnt.held++; }
-      if (why) { signals.push({ d, X: s.X, i: s.i, r: why }); continue; }
+      if (why) { if (!c.light) signals.push({ d, X: s.X, i: s.i, r: why }); continue; }
       cnt.elig++;
       const g = { X: s.X, i: s.i, rs: s.rs, d };
       if (c.legacy) { const n = s.X.bars[s.i + 1]; if (n) { if (!legacyQ.has(n.t)) legacyQ.set(n.t, []); legacyQ.get(n.t).push(g); } }
@@ -103,6 +103,7 @@ function simulate(ctx, cfg) {
     const ledger = { bought: 0, sold: 0, reasons: {} };
     // ① 買進
     if (c.legacy) { orders = legacyQ.get(d) || []; legacyQ.delete(d); }
+    if (c.rnd) orders.forEach(o => { o.rs = c.rnd(); });      // 雜訊檢查：不照強度，隨機排順序
     orders.sort((a, b) => b.rs - a.rs || (a.X.code < b.X.code ? -1 : 1));
     let slots = c.maxPos - pos.length, avail = cash, ordered = 0;
     for (const o of orders) {
@@ -118,7 +119,7 @@ function simulate(ctx, cfg) {
         else { o.sh = sh; o.want = want; ordered++; r = buy(o, d, ledger); if (c.orderSlots || r === '成交') { slots--; avail -= sh * unit; } }
       }
       ledger.reasons[r] = (ledger.reasons[r] || 0) + 1;
-      signals.push({ d: o.d, X: o.X, i: o.i, r, sh: r === '成交' ? pos[pos.length - 1].sh0 : 0, want: o.want, id: r === '成交' ? seq : null });
+      if (!c.light) signals.push({ d: o.d, X: o.X, i: o.i, r, sh: r === '成交' ? pos[pos.length - 1].sh0 : 0, want: o.want, id: r === '成交' ? seq : null });
     }
     // ② 開盤賣出待賣單
     for (let j = pos.length - 1; j >= 0; j--) {

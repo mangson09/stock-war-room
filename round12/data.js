@@ -67,6 +67,22 @@ async function fetchAll() {
   fs.writeFileSync(path.join(DIR, 'snap.json.gz'), buf);
   return snap;
 }
+// Yahoo 的加權指數少了 10 天（多為補班日，加上 12/21 收盤價是空的），用證交所官方開高低收補上；證交所沒開盤的日子刪掉
+const PATCH = path.join(__dirname, 'twii_patch.json');
+async function fetchPatch() {
+  if (fs.existsSync(PATCH)) return;
+  const s = load(), yd = new Set(toBars(s.px['^TWII']).map(b => ymd(b.t))), od = Object.keys(s.tr).filter(d => d <= CUTOFF).sort();
+  const miss = od.filter(d => !yd.has(d)), o0 = od[0], set = new Set(od), extra = [...yd].filter(d => d >= o0 && !set.has(d));
+  const add = {};
+  for (const m of new Set(miss.map(d => d.slice(0, 7)))) {
+    const j = await getJson(`https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=${m.replace('-', '')}01&response=json`);
+    for (const r of j.data || []) { const [a, b, c] = r[0].trim().split('/'), d = `${+a + 1911}-${b}-${c}`; if (miss.includes(d)) add[d] = r.slice(1, 5).map(num); }
+    await sleep(2500);
+  }
+  fs.writeFileSync(PATCH, JSON.stringify({ source: 'TWSE MI_5MINS_HIST', add, extra, notFound: miss.filter(d => !add[d]) }, null, 1));
+  console.log('補交易日', JSON.stringify({ add, extra, notFound: miss.filter(d => !add[d]) }));
+}
+const patch = () => JSON.parse(fs.readFileSync(PATCH, 'utf8'));
 function load() {
   const f = path.join(DIR, 'snap.json.gz');
   const buf = fs.readFileSync(f);
@@ -87,8 +103,8 @@ function toBars(r, stat) {
     else if (!p || t > p.t) bars.push({ t, o, h, l, c, val, raw });
   });
   const out = bars.filter((b, i) => i === 0 || Math.abs(b.c / bars[i - 1].c - 1) < 0.11);
-  if (stat) stat.dropped = (stat.dropped || 0) + bars.length - out.length;
+  if (stat) { const ok = new Set(out); stat.dropped = (stat.dropped || 0) + bars.length - out.length; stat.days = bars.filter(b => !ok.has(b)).map(b => b.t); }
   return out;
 }
-module.exports = { fetchAll, load, toBars, OLD73, ymd, dayOf, CUTOFF, num, DIR, SRC, viaProxy };
-if (require.main === module) { if (fs.existsSync(path.join(DIR, 'snap.json.gz'))) console.log('已有快照，不重抓'); else fetchAll().catch(e => { console.error(e); process.exit(1); }); }
+module.exports = { patch, fetchAll, load, toBars, OLD73, ymd, dayOf, CUTOFF, num, DIR, SRC, viaProxy };
+if (require.main === module) (async () => { if (fs.existsSync(path.join(DIR, 'snap.json.gz'))) console.log('已有快照，不重抓'); else await fetchAll(); await fetchPatch(); })().catch(e => { console.error(e); process.exit(1); });

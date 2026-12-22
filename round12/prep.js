@@ -1,7 +1,7 @@
 /* 指標與訊號（公式同 run10.js / 實盤 swing/scan.js） */
 'use strict';
 const TT = require('../tt.js');
-const { toBars, OLD73 } = require('./data.js');
+const { toBars, OLD73, patch, ymd } = require('./data.js');
 function ttTrend(bars) {
   const n = bars.length;
   const atrS = TT.sma(TT.atr(bars, 200), 200).map(v => (v == null ? null : v * 0.8));
@@ -38,11 +38,17 @@ function prepX(code, name, bars) {
   X.v20 = v20; X.E = { 20: X.E20, 60: X.E60 };
   return X;
 }
-function build(snap, onlyTse) {
-  const stat = {};
-  const M = toBars(snap.px['^TWII']), mT = ttTrend(M), mI = new Map(M.map((b, i) => [b.t, i]));
-  const XS = [];
-  for (const u of snap.uni) { const r = snap.px[u.code]; if (!r) continue; const B = toBars(r, stat); if (B.length > 600) { const X = prepX(u.code, u.name, B); X.mkt = u.mkt; XS.push(X); } }
+function loadStocks(snap) {
+  const stat = {}, XS = [];
+  for (const u of snap.uni) { const r = snap.px[u.code]; if (!r) continue; const st = {}, B = toBars(r, st); stat.dropped = (stat.dropped || 0) + (st.dropped || 0); if (B.length > 600) { const X = prepX(u.code, u.name, B); X.mkt = u.mkt; X.dropped = st.days || []; XS.push(X); } }
+  return { XS, stat };
+}
+// fixed=true：補上 Yahoo 缺的大盤交易日、刪掉多出來的非交易日
+function build(snap, fixed = true, stocks = loadStocks(snap)) {
+  const { XS, stat } = stocks;
+  let M = toBars(snap.px['^TWII']);
+  if (fixed) { const P = patch(), ex = new Set(P.extra); M = M.filter(b => !ex.has(ymd(b.t))); for (const [d, [o, h, l, c]] of Object.entries(P.add)) M.push({ t: Date.parse(d + 'T00:00:00+08:00'), o, h, l, c, val: 1, raw: c }); M.sort((a, b) => a.t - b.t); }
+  const mT = ttTrend(M), mI = new Map(M.map((b, i) => [b.t, i]));
   const cal = M.map(b => b.t), thr = new Map();
   for (const d of cal) {
     const vals = [];
@@ -65,4 +71,4 @@ function signalMap(D, mRs) {
   }
   return { sigs, outPool };
 }
-module.exports = { ttTrend, rsi, ema, prepX, build, signalMap };
+module.exports = { loadStocks, ttTrend, rsi, ema, prepX, build, signalMap };

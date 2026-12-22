@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('fs'), path = require('path');
 const { load, ymd, CUTOFF } = require('./data.js');
-const { build, signalMap } = require('./prep.js');
+const { build, loadStocks, signalMap } = require('./prep.js');
 const { simulate } = require('./engine.js');
 const L = require('./legacy.js');
 const OUT = path.join(__dirname, 'output'); fs.mkdirSync(OUT, { recursive: true });
@@ -14,7 +14,7 @@ const med = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return 
 const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
 
 const snap = load();
-const D = build(snap);
+const STK = loadStocks(snap), D = build(snap, true, STK), DO = build(snap, false, STK);   // D = 補齊交易日（主表）；DO = 原始 Yahoo 日曆（重現舊結果）
 const S = {};       // 給摘要用的 JSON
 const END = tw(2026, 12, 21) + 1, A15 = tw(2015, 1, 1), A05 = tw(2005, 1, 1), M0 = '2015-01', M1 = '2026-11';
 console.log('股票', D.XS.length, '大盤', ymd(D.cal[0]), ymd(D.cal[D.cal.length - 1]));
@@ -24,7 +24,7 @@ const mRs = t => { const j = D.mI.get(t); return j != null && j >= 60 ? D.M[j].c
 const trAt = new Map(); { let last = null; for (const d of D.cal) { const v = snap.tr[ymd(d)]; if (v) last = v; if (last) trAt.set(d, last); } }
 const mRsTR = t => { const j = D.mI.get(t); if (j == null || j < 60) return 0; const a = trAt.get(t), b = trAt.get(D.cal[j - 60]); return a && b ? a / b - 1 : mRs(t); };
 const SG = signalMap(D, mRs), SGtr = signalMap(D, mRsTR);
-const ctx = { cal: D.cal, sigs: SG.sigs }, ctxTR = { cal: D.cal, sigs: SGtr.sigs };
+const ctx = { cal: D.cal, sigs: SG.sigs }, CTX = ctx, ctxTR = { cal: D.cal, sigs: SGtr.sigs };
 
 // ---- 績效 ----
 const mret = res => { const me = new Map(); for (const x of res.days) me.set(ymd(x.d).slice(0, 7), x.eq); const o = []; let p = res.cfg.capital; for (const [m, e] of me) { o.push({ m, r: e / p - 1, e0: p, e1: e }); p = e; } return o; };
@@ -55,12 +55,14 @@ const FULLT = ['獲利≥10%', '5%～10%', '0%～5%', '−5%～0%', '虧損超�
 
 // ========== 12.1 重現舊結果與新舊配對 ==========
 {
+  const D = DO, mRs = t => { const j = D.mI.get(t); return j != null && j >= 60 ? D.M[j].c / D.M[j - 60].c - 1 : 0; }, SG = signalMap(D, mRs), ctx = { cal: D.cal, sigs: SG.sigs };
+  const allCal = [...new Set([...D.cal, ...D.XS.flatMap(X => X.bars.map(b => b.t))])].filter(t => t >= D.cal[0]).sort((x, y) => x - y);
   const old = { risk: 0.01, maxPos: 8, cap: 0.15, slip: 0.001, from: Date.UTC(2015, 0, 1), to: Date.now() + DAY };
   const sigf = (X, i) => X.trend[i] === 1 && X.rsi2[i] < 25;
   const EXA = { init: 3, trail: 3, maxDays: 60 }, EXH = { init: 3, trail: 99, maxDays: 250, exitFn: (X, k) => X.E20[k] < X.E60[k] };
   const REF = { A: { cagr: 0.106, dd: -0.277, n: 582, expo: 0.530, win: 0.414, w: -0.086 }, H: { cagr: 0.176, dd: -0.347, n: 435, expo: 0.703, win: 0.349, w: -0.135 } };
   const rows = [], eqv = [];
-  S.pair = {};
+  S.pair = {}; const bridge = [];
   for (const [k, ex, cfg] of [['A', EXA, { trail: 3, maxDays: 60 }], ['H', EXH, { trail: 99, emaExit: true, maxDays: 250 }]]) {
     const virt = D.XS.flatMap(X => L.tradesSig(X, sigf, ex));
     const pass = T => (T.v20 >= D.thr.get(T.ts) || D.core.has(T.code)) && D.mI.get(T.ts) != null && D.mT[D.mI.get(T.ts)] === 1 && T.rs60 > mRs(T.ts);
@@ -69,7 +71,10 @@ const FULLT = ['獲利≥10%', '5%～10%', '0%～5%', '−5%～0%', '虧損超�
     // 等價測試：新引擎只餵舊版候選，結果必須和舊版一模一樣
     const E = simulate(ctx, { ...base, whitelist: new Set(cands.map(T => T.code + '|' + T.si)) });
     const diff = Math.max(...E.days.map((x, i) => Math.abs(x.eq / 600000 / O.curve[i][1] - 1)));
-    eqv.push([k, O.n, E.trades.length + E.open.length, O.eq, E.eq / 600000, diff]);
+    eqv.push([k + '（原始日曆）', O.n, E.trades.length + E.open.length, O.eq, E.eq / 600000, diff]);
+    { // 差異來源：舊版在「大盤日曆沒有、但個股有」的日子也會出場。把日曆補成聯集後應完全相同
+      const O3 = L.portfolio(cands, allCal, old), E3 = simulate({ cal: allCal, sigs: SG.sigs }, { ...base, whitelist: new Set(cands.map(T => T.code + '|' + T.si)) });
+      eqv.push([k + '（日曆補成聯集）', O3.n, E3.trades.length + E3.open.length, O3.eq, E3.eq / 600000, Math.max(...E3.days.map((x, i) => Math.abs(x.eq / 600000 / O3.curve[i][1] - 1)))]); }
     const N = simulate(ctx, base), nm = mret(N), nq = dd(N.days.map(x => [x.d, x.eq])), all = [...N.trades, ...N.open];
     const y = N.days.length / 245, nw = N.trades.filter(t => t.pnl > 0).length / N.trades.length;
     const ne = avg(N.days.map(x => x.mv / x.eq)), nc = Math.pow(N.eq / 600000, 1 / y) - 1;
@@ -96,11 +101,17 @@ const FULLT = ['獲利≥10%', '5%～10%', '0%～5%', '−5%～0%', '虧損超�
     void O2;
     list.sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : a[0] < b[0] ? -1 : 1);
     csv(`漏訊號清單_${k}.csv`, ['股票', '名稱', '漏掉的訊號日', '鎖住它的虛擬交易訊號日', '那筆虛擬交易沒買的原因', '舊版鎖定至', '新版結果', '新版模擬成交股數', '新版報酬%', '新版損益(元)', '狀態'], list);
+    { // 逐步拆解：從舊設定走到主表
+      const o5 = { ...old, risk: 0.005 }, OB = L.portfolio(cands, D.cal, o5), b5 = { ...base, risk: 0.005 }, q = (n, R) => { const m = metrics(R); bridge.push([k, n, pc(m.ann), pc(m.mdd), m.ge5, m.ge10, pc(m.expo), R.trades.length + R.open.length]); };
+      const om = monthsStat(OB.mr.filter(x => x.m >= M0 && x.m <= M1)); bridge.push([k, '0 舊版流程（風險 0.5%）', pc(om.ann), pc(OB.dd), om.ge5, om.ge10, pc(OB.expo), OB.n]);
+      const oc = { capital: 600000, maxPos: 8, cap: 0.15, risk: 0.005, ...(k === 'A' ? G.A60 : G.H250), from: A15, to: END };
+      q('1 修正漏訊號', simulate(ctx, b5)); q('2 補齊大盤交易日', simulate(CTX, b5)); q('3 初始停損 3→2.5ATR', simulate(CTX, { ...b5, init: 2.5 }));
+      q('4 開盤前決定股數、整股、限價 +3%', simulate(CTX, { ...oc, exitMode: 'close' })); q('5 改成隔天開盤賣（＝主表）', simulate(CTX, oc)); }
     S.pair[k] = { leak: c, old: { n: O.n, cagr: O.cagr, dd: O.dd, expo: O.expo, w: O.mWorst, eq: O.eq }, neu: { n: all.length, cagr: nc, dd: nq.mdd, expo: ne, w: Math.min(...nm.map(x => x.r)), eq: N.eq / 6e5 }, ref: R };
   }
   csv('新舊版對照.csv', ['版本', '來源', '交易筆數', '平均持股比例%', '年化%', '最大回落%', '最差月%', '勝率%'], rows);
   csv('引擎等價測試.csv', ['版本', '舊版筆數', '新引擎筆數(只餵舊候選)', '舊版期末倍數', '新引擎期末倍數', '每日淨值最大相對差'], eqv);
-  S.eqv = eqv; console.log(rows.map(r => r.join(' ')).join('\n')); console.log(eqv.join('\n'), JSON.stringify(S.pair.A.leak), JSON.stringify(S.pair.H.leak));
+  csv('逐步拆解.csv', ['版本', '步驟', '年化%', '每日最大回落%', '≥5%月數', '≥10%月數', '平均持股比例%', '筆數'], bridge); S.bridge = bridge; S.eqv = eqv; console.log(rows.map(r => r.join(' ')).join('\n')); console.log(eqv.join('\n'), JSON.stringify(S.pair.A.leak), JSON.stringify(S.pair.H.leak));
 }
 
 // ========== 12.2～12.4 五組主表（隔天開盤賣、正常成本、每筆 0.5%） ==========
@@ -110,7 +121,7 @@ const mrow = (n, m, res) => [n, pc(m.ann), pc(m.avg), pc(m.med), pc(m.worst), pc
 for (const g of NAMES) { MAIN[g] = sim(g); MET[g] = metrics(MAIN[g]); }
 csv('五組主表.csv', HEAD, NAMES.map(g => mrow(g, MET[g], MAIN[g])));
 const MM = {}; for (const g of NAMES) MM[g] = mret(MAIN[g]);
-csv('逐月報酬.csv', ['月份', '完整月', '前月底大盤日線', ...NAMES.map(g => g + '%'), '含息大盤%', '加權指數%'], MM.A60.map((x, i) => [x.m, x.m <= M1 ? '是' : '否(至12/21)', regime.get(x.m) === 1 ? '多' : '空', ...NAMES.map(g => pc(MM[g][i].r)), pc(BTR.get(x.m)), pc(BPX.get(x.m))]));
+csv('逐月報酬.csv', ['月份', '完整月', '前月底大盤日線', ...NAMES.map(g => g + '%'), '含息大盤%', '加權指數%'], MM.A60.map((x, i) => [x.m, x.m <= M1 ? '是' : '否(至' + ymd(D.cal[D.cal.length - 1]) + ')', regime.get(x.m) === 1 ? '多' : '空', ...NAMES.map(g => pc(MM[g][i].r)), pc(BTR.get(x.m)), pc(BPX.get(x.m))]));
 const inM = x => x.m >= M0 && x.m <= M1, L36 = MM.A60.filter(inM).slice(-36)[0].m;
 const CUTS = [['全期 2015-01～2026-11', inM], [`最近 36 個月 ${L36}～${M1}`, x => inM(x) && x.m >= L36], ['前月底大盤日線多', x => inM(x) && regime.get(x.m) === 1], ['前月底大盤日線空', x => inM(x) && regime.get(x.m) !== 1]];
 const dist = []; S.dist = {};
@@ -193,13 +204,33 @@ S.below = {}; csv('H組_進場時已低於均線.csv', ['代號', '筆數', '進
     const b = S.boot[g]; bt.push([g, BL, NB, SEED, pc(b.a5), pc(b.a50), pc(b.a95), pc(b.neg), pc(b.d50), pc(b.d5), pc(b.d1), pc(hist), pc(MET[g].mdd), ...b.c5, ...b.c10]); }
   csv('區塊重抽樣.csv', ['代號', '區塊長度(月)', '次數', '亂數種子', '年化 5% 分位%', '年化中位數%', '年化 95% 分位%', '年化為負的比例%', '月底回落中位數%', '月底回落最差 5%%', '月底回落最差 1%%', '歷史月底回落%', '歷史每日回落%', '≥5%月數 5%分位', '中位', '95%分位', '≥10%月數 5%分位', '中位', '95%分位'], bt); }
 
+// ========== 補充：差距是真的還是運氣？ ==========
+{ const mk = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const NR = 200, rows = [], Q = (v, p) => [...v].sort((x, y) => x - y)[Math.floor(p * (v.length - 1))]; S.noise = {}; const RA = {};
+  for (const g of NAMES) { const an = [], a5 = [], a10 = [], md = []; for (let k = 0; k < NR; k++) { const m = metrics(sim(g, { rnd: mk(1000 + k), light: true })); an.push(m.ann); a5.push(m.ge5); a10.push(m.ge10); md.push(m.mdd); } RA[g] = an;
+    S.noise[g] = { a5: Q(an, .05), a50: Q(an, .5), a95: Q(an, .95), beat: an.filter(x => x >= MET[g].ann).length / NR, g5: [Q(a5, .05), Q(a5, .5), Q(a5, .95)], g10: [Q(a10, .05), Q(a10, .5), Q(a10, .95)], md: Q(md, .5) };
+    const n = S.noise[g]; rows.push([g, NR, pc(MET[g].ann), pc(n.a5), pc(n.a50), pc(n.a95), pc(n.beat), ...n.g5, ...n.g10, pc(n.md)]); }
+  csv('選股順序雜訊檢查.csv', ['代號', '次數', '照強度排序年化%', '隨機排序年化 5%分位%', '中位數%', '95%分位%', '隨機≥照強度的比例%', '≥5%月數 5%分位', '中位', '95%分位', '≥10%月數 5%分位', '中位', '95%分位', '最大回落中位數%'], rows);
+  const dr = []; S.diff = {};
+  for (const [a, b] of [['A250', 'A60'], ['H60', 'A60'], ['H250', 'A60'], ['H250', 'A250'], ['H250', 'H60'], ['H250+', 'H250'], ['H250+', 'A60']]) { const x = MM[a].filter(inM).map((q, i) => q.r - MM[b].filter(inM)[i].r), n = x.length, rnd = mk(20261222), v = [];
+    for (let k = 0; k < 10000; k++) { let s = 0, m = 0; while (m < n) { const j = Math.floor(rnd() * (n - 5)); for (let q = 0; q < 6 && m < n; q++, m++) s += x[j + q]; } v.push(s / n); }
+    S.diff[a + '-' + b] = [avg(x), Q(v, .025), Q(v, .975), RA[a].filter((q, i) => q > RA[b][i]).length / NR]; dr.push([a + ' 減 ' + b, pc(avg(x)), pc(Q(v, .025)), pc(Q(v, .975)), Q(v, .025) > 0 || Q(v, .975) < 0 ? '是' : '否', pc(S.diff[a + '-' + b][3])]); }
+  csv('兩組差距檢定.csv', ['比較', '每月平均差%', '95% 區間下限%', '95% 區間上限%', '區間不含 0', '隨機排序時前者較好的比例%'], dr);
+  // 同樣持股比例、只買大盤（含息、每日調回固定比例、不計成本）
+  const mx = []; S.mix = {};
+  for (const g of [...NAMES, '100%']) { const w = g === '100%' ? 1 : MET[g].expo; let e = 1; const c = [[A15 - DAY, 1]]; const dl = MAIN.A60.days.filter(x => ymd(x.d) <= '2026-11-30'); let p = trAt.get(D.cal[D.cal.indexOf(dl[0].d) - 1]); for (const x of dl) { const v = trAt.get(x.d); e *= 1 + w * (v / p - 1); p = v; c.push([x.d, e]); }
+    const q = dd(c), me = new Map(); c.slice(1).forEach(([d, v]) => me.set(ymd(d).slice(0, 7), v)); let pp = 1; const ms = [...me].map(([m, v]) => { const o = { m, r: v / pp - 1 }; pp = v; return o; }), st = monthsStat(ms); S.mix[g] = [w, st.ann, q.mdd, st.ge5, st.ge10, st.worst]; mx.push([g, pc(w), pc(st.ann), pc(q.mdd), st.ge5, st.ge10, pc(st.worst), g === '100%' ? '' : pc(MET[g].ann)]); }
+  csv('同持股比例只買大盤.csv', ['對照組', '固定持股比例%', '年化%', '每日最大回落%', '≥5%月數', '≥10%月數', '最差月%', '策略年化%'], mx);
+  // 持有期間遇到被剔除的 K 棒（單日 ±11% 以上）
+  const byC = new Map(D.XS.map(X => [X.code, X])); S.dropHit = Object.fromEntries(NAMES.map(g => [g, MAIN[g].trades.filter(t => byC.get(t.code).dropped.some(d => d >= t.t && d <= t.tx)).length])); }
+
 // ========== 驗收與資料版本 ==========
 const T = require('./test.js');
 csv('帳戶測試.csv', ['案例', '預期', '實際', '結果'], T.map(t => [t.name, t.expect, t.actual, t.pass ? '通過' : '失敗']));
 const lastCov = D.XS.filter(X => ymd(X.bars[X.bars.length - 1].t) === CUTOFF).length;
 // 大盤交易日與證交所報酬指數日期核對
 const trD = new Set(Object.keys(snap.tr).filter(d => d >= '2015-01-01' && d <= CUTOFF)), yD = new Set(D.cal.map(ymd).filter(d => d >= '2015-01-01'));
-S.data = { cutoff: CUTOFF, snapMade: snap.made, sha256: snap.sha256, uni: snap.uni.length, tse: snap.uni.filter(u => u.mkt === 'tse').length, otc: snap.uni.filter(u => u.mkt === 'otc').length, used: D.XS.length, fails: snap.fails, lastCov, droppedBars: D.stat.dropped, log: snap.log, dayRows: [snap.dayAll.tse.length, snap.dayAll.otc.length],
+S.data = { cutoff: CUTOFF, snapMade: snap.made, sha256: snap.sha256, uni: snap.uni.length, tse: snap.uni.filter(u => u.mkt === 'tse').length, otc: snap.uni.filter(u => u.mkt === 'otc').length, used: D.XS.length, fails: snap.fails, lastCov, droppedBars: D.stat.dropped, log: snap.log, dayRows: [snap.dayAll.tse.length, snap.dayAll.otc.length], stockRows: [snap.dayAll.tse.filter(x => /^[1-9]\d{3}$/.test(x.Code)).length, snap.dayAll.otc.filter(x => /^[1-9]\d{3}$/.test(x.SecuritiesCompanyCode)).length], srcDate: [snap.dayAll.tse[0] && snap.dayAll.tse[0].Date, snap.dayAll.otc[0] && snap.dayAll.otc[0].Date], patch: require('./data.js').patch(),
   calMissing: [...trD].filter(d => !yD.has(d)), calExtra: [...yD].filter(d => !trD.has(d)), firstYear: Object.fromEntries(['2005', '2010', '2015', '2020', '2026'].map(y => [y, D.XS.filter(X => ymd(X.bars[0].t).slice(0, 4) < y).length])), gitSha: process.env.GITHUB_SHA || '', node: process.version, outPool: SG.outPool };
 S.met = Object.fromEntries(NAMES.map(g => [g, MET[g]])); S.checks = Object.fromEntries(NAMES.map(g => [g, MAIN[g].checks])); S.tests = [T.filter(t => t.pass).length, T.length];
 S.smallFee = Object.fromEntries(NAMES.map(g => [g, MAIN[g].trades.filter(t => t.cost * 0.001425 < 20).length]));

@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path');
 const { load, ymd, CUTOFF, num } = require('./data.js'); const { build, signalMap } = require('./prep.js');
 const RULE = { version: 'r12-frozen-1', frozenAt: '2026-12-22', groups: ['A60', 'H250+'], entry: '日線TT多+RSI2<25+大盤日線多+60日強度>大盤(不含息)', pool: '20日均成交值前200∪核心73', fill: '次日開盤<=昨收+3%', exit: '次日可成交開盤', risk: 0.005, maxPos: 8, cap: 0.15, initAtr: 2.5, trailAtr: 3, capital: 600000 };
-const s = load(), D = build(s), t = D.cal.filter(d => ymd(d) <= CUTOFF).pop(), day = ymd(t), j = D.mI.get(t);
+const s = load(), D = build(s, true), t = D.cal.filter(d => ymd(d) <= CUTOFF).pop(), day = ymd(t), j = D.mI.get(t);
 const mRs = x => D.M[D.mI.get(x)].c / D.M[D.mI.get(x) - 60].c - 1, L = signalMap(D, mRs).sigs.get(t) || [];
 const ind = new Map(); for (const r of s.ind.tse || []) ind.set(r['公司代號'], r['產業別']); for (const r of s.ind.otc || []) ind.set(r.SecuritiesCompanyCode, r.SecuritiesIndustryCode);
 const today = D.XS.filter(X => X.idx.has(t)).map(X => { const k = X.idx.get(t), b = X.bars; return { X, k, val: b[k].val, ch: b[k].c / b[k - 1].c - 1, rs: b[k].c / b[k - 60].c - 1 }; });

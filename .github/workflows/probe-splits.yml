@@ -1,0 +1,8 @@
+name: probe
+on: { push: { branches: ['claude/round12-research'], paths: ['.github/workflows/probe.yml'] } }
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for c in 2412.TW 3045.TW 6176.TW 6949.TW 2327.TW 6108.TW 6141.TW 3714.TW; do echo "== $c"; curl -s -A 'Mozilla/5.0' "https://query1.finance.yahoo.com/v8/finance/chart/$c?interval=1d&period1=1104537600&period2=1797900000&events=div,split" | jq -c '.chart.result[0].events.splits // "none" | if type=="object" then [.[]|[(.date+28800|todate),.numerator,.denominator]] else . end'; done

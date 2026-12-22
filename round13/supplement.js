@@ -11,7 +11,7 @@ const rd = f => { const t = fs.readFileSync(path.join(R12, f), 'utf8').replace(/
 // ---- 1 五組：逐日帳戶、持倉、逐筆、委託 ----
 const MAIN = {}, MET = {}, chk = [], perf = [];
 const PH = ['ann', 'avg', 'med', 'worst', 'best', 'mdd', 'longest', 'longCal', 'openDays', 'openDD', 'ge5', 'ge10', 'lt5', 'n', 'missRun', 'lossRun', 'expo', 'pos', 'trades', 'open', 'win', 'pf', 'fees', 'tax', 'slip', 'cost', 'costPct', 'end'];
-const PN = ['年化', '月平均', '月中位數', '最差月', '最佳月', '每日最大回落', '最長回本(交易日)', '最長回本(日曆日)', '期末未回本(交易日)', '期末距高點', '≥5%月數', '≥10%月數', '<−5%月數', '完整月數', '最長連續未達5%(月)', '最長連虧(月)', '平均持股比例', '平均檔數', '已平倉筆數', '期末未平倉', '勝率', '獲利因子', '已平倉手續費(元)', '已平倉證交稅(元)', '已平倉滑價(元)', '期間內全部交易成本(元)', '年平均成本占淨值', '期末淨值(2026-12-21)'];
+const PN = ['年化', '月平均', '月中位數', '最差月', '最佳月', '每日最大回落', '最長回本(交易日)', '最長回本(日曆日)', '期末未回本(交易日)', '期末距高點', '≥5%月數', '≥10%月數', '<−5%月數', '完整月數', '最長連續未達5%(月)', '最長連虧(月)', '平均持股比例', '平均檔數', '已平倉筆數', '期末未平倉', '勝率', '獲利因子', '已平倉手續費(元)', '已平倉證交稅(元)', '已平倉滑價(元)', '全部交易成本(元，至2026-11-30)', '年平均成本占淨值', '期末淨值(2026-11-30)'];
 for (const g of NAMES) {
   const hold = [], R = sim(g, { onClose: (d, p, k) => hold.push([ymd(d), p.id, p.X.code, p.X.name, p.sh, p.rawP, p.P, p.X.bars[k].c, p.X.bars[k].raw, p.lastV, ymd(p.X.bars[k].t) === ymd(d) ? '' : '沿用 ' + ymd(p.X.bars[k].t), p.pend ? p.pend.why : '']) });
   MAIN[g] = R; const m = MET[g] = L.metrics(R, P, mon); perf.push([g, ...PH.map(k => m[k])]);

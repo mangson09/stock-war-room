@@ -1,5 +1,5 @@
 """小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
-用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine]
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine|mkt]
 count：只數訊號，不看損益。wide：第二輪，停損設寬。"""
 import sys, os, json, pickle, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -184,6 +184,45 @@ def mine():
         z['之前有訊號的段數'] = len(m); z['賺的段數'] = (m > 0).sum(); print(z.round(4).to_string())
 
 
+def mkt():
+    """第四輪：大盤也轉強才買。環境變數 MINE＝使用者股票代號（逗號分隔），不寫在程式裡。"""
+    R = []
+    for c, x in X.items():
+        di = x['di']; p = np.r_[np.nan, x['C'][:-1]]; k = x['D']['elig'][di] & (p > 0)
+        R.append(pd.DataFrame(dict(d=x['day'][di][k], s=x['slot'][k], o=(x['O'] / p)[k], c=(x['C'] / p)[k], up=(x['C'] > x['pc'][di])[k])))
+    I = pd.concat(R).groupby(['d', 's']).agg(o=('o', 'mean'), c=('c', 'mean'), up=('up', 'mean'), n=('up', 'size')).reset_index()
+    lv = I.c.cumprod().values; o = np.r_[1, lv[:-1]] * I.o.values; h, l = np.maximum(o, lv), np.minimum(o, lv); I['t15'] = tt(h, l, lv)[0]
+    hk = (I.d * 10 + I.s // 4).values; hs = np.flatnonzero(np.r_[True, hk[1:] != hk[:-1]]); he = np.r_[hs[1:], len(hk)] - 1; t60 = tt(np.maximum.reduceat(h, hs), np.minimum.reduceat(l, hs), lv[he])[0]
+    k = np.searchsorted(he, np.arange(len(hk)), 'right') - 1; I['t60'] = np.where(k >= 0, t60[k], 0)
+    import datetime as dt
+    I['d'] = [dt.date.fromordinal(int(v) + 719163).isoformat() for v in I.d]; I.to_csv(OUT + '/index15.csv', index=False); M = I.set_index(['d', 's'])
+    ma20 = T.c.rolling(20).mean().shift(1); D = [d for d in sorted(set(I.d)) if d >= START]; win = {d: (len(D) - 1 - i) // 20 for i, d in enumerate(D)}
+    P5 = lambda o, r: o * .05; ex = {'原版當日': dict(sl=2.5, hold=0), '5%抱3天': dict(sl=P5, hold=3), '5%抱5天': dict(sl=P5, hold=5)}; me = set(os.environ['MINE'].split(',')); S = {}
+    for n in ('mine', 'top200'):
+        Q = {}
+        for e, kw in ex.items():
+            z = [one(c, turn='T1', rsi=False, room=-1, top=1e9 if n == 'mine' else 200, **kw) for c in X if n == 'top200' or c in me]; Q[e] = pd.concat([v for v in z if v is not None], ignore_index=True)
+        q = Q['原版當日'][['code', 'i', 'd', 'es', 'ep']].copy()
+        for e in ex: q[e] = Q[e].r.values
+        up = []
+        for r in q.itertuples():
+            x = X[r.code]; j = r.i + 1; d = x['di'][j]; a = x['F'][x['di']] / x['F'][d]; L = x['last']; e = lambda n: L[min(d + n, len(L) - 1)]
+            up.append((*[x['rC'][e(n)] * a[e(n)] * (1 - FEE - TAX_N) / (r.ep * (1 + FEE)) - 1 for n in (3, 5)], flip(x, j, r.ep, a)[0]))
+        q[['抱3天', '抱5天', '抱到翻空']] = up; m = M.reindex(pd.MultiIndex.from_arrays([q.d, q.es - 1])).reset_index(drop=True)
+        q['M1'] = m.t15 == 1; q['M2'] = m.t60 == 1; q['M3'] = q.M1 & q.M2; q['M4'] = m.up >= .6; q['M5'] = q.d.map(PT.tt) == 1; q['M6'] = q.d.map(PT.c) > q.d.map(ma20); q['M7'] = q.d.map(lab).isin(['green', 'yellow']); q['win'] = q.d.map(win); S[n] = q; q.to_csv(f'{OUT}/mkt_{n}.csv', index=False)
+    E = [*ex, '抱3天', '抱5天', '抱到翻空']; out = []
+    for n, q in S.items():
+        for c in ('全部', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', '非M7'):
+            z = q if c == '全部' else q[~q.M7 & q.d.map(lab).notna()] if c == '非M7' else q[q[c]]
+            for pn, g in (('最近20天', z[z.win == 0]), ('更早', z[z.win > 0])):
+                w = g.groupby('win')[E].mean()
+                for e in E: out.append(dict(樣本=n, 條件=c, 期間=pn, 賣法=e, n=len(g), 勝率=(g[e] > 0).mean(), 平均=g[e].mean(), 前半=g[e][g.d < HALF].mean(), 後半=g[e][g.d >= HALF].mean(), 賺段=(w[e] > 0).sum(), 段=len(w)))
+    o = pd.DataFrame(out); o.to_csv(OUT + '/mkt.csv', index=False)
+    for (n, p), g in o.groupby(['樣本', '期間'], sort=False): print('\n', n, p); print(g.pivot(index='條件', columns='賣法', values='平均')[E].reindex(g.條件.unique()).assign(n=g.groupby('條件').n.first(), **{'賺段(5%抱3天)': g[g.賣法 == '5%抱3天'].set_index('條件').賺段, '賺段(翻空)': g[g.賣法 == '抱到翻空'].set_index('條件').賺段}).round(4).to_string())
+    print(o[(o.期間 == '更早') & (o.平均 > 0)].round(4).to_string())
+    r = S['mine']; r = r[r.win == 0]; print(r.groupby('d')[['M1', 'M2', 'M4', 'M5', 'M6', 'M7', '抱到翻空', '5%抱3天']].mean().round(3).assign(n=r.groupby('d').size()).to_string())
+
+
 def wide():
     """第二輪：停損設寬。"""
     SL = {'2.5元': 2.5, '5元': 5., '7.5元': 7.5, '10元': 10., '15元': 15., '1%': lambda o, r: o * .01, '2%': lambda o, r: o * .02, '3%': lambda o, r: o * .03, '5%': lambda o, r: o * .05,
@@ -204,6 +243,7 @@ def wide():
 
 
 if __name__ == '__main__':
+    if A_[4:] == ['mkt']: mkt(); sys.exit()
     if A_[4:] == ['wide']: wide(); sys.exit()
     if A_[4:] == ['mine']: pd.set_option('display.width', 300, 'display.max_columns', 40); mine(); sys.exit()
     pd.set_option('display.width', 260, 'display.max_columns', 40)

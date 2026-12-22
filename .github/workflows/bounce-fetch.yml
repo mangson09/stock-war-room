@@ -1,0 +1,36 @@
+# 抓「支撐起漲、壓力賣出」回測要用的富果 15 分 K，存成草稿版本附件（不公開）。不推播、不改正式版。
+name: 抓 15 分 K（研究用）
+on:
+  push:
+    branches: ['claude/project-thread-yp89ef']
+    paths: ['backtest-bounce/fetch15.js', '.github/workflows/bounce-fetch.yml']
+permissions: {contents: write}
+concurrency: bounce-fetch
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: claude/round12-research, path: research}
+      - uses: actions/cache@v4
+        with: {path: out15, key: 'bounce-15m-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: bounce-15m-}
+      - name: 取回日線、選出股票
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          get() { id=$(gh api "repos/$GITHUB_REPOSITORY/releases/492389039" -q ".assets[]|select(.name==\"$1\")|.id"); mkdir -p "$2"; gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' | zstd -d | tar -C "$2" -xf -; }
+          get daily-snapshot-20261221.tar.zst.00 research/round12/data
+          get daily-delisted-official-20261221.tar.zst.00 research/round14/data
+          node --max-old-space-size=12000 backtest-bounce/universe.js "$PWD/research" /tmp/codes.json
+      - name: 抓富果 15 分 K
+        env: {FUGLE_KEY: '${{ secrets.FUGLE_KEY }}'}
+        run: node backtest-bounce/fetch15.js /tmp/codes.json out15
+      - name: 打包成草稿版本
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          mkdir -p out; n=fugle-15m
+          (cd out15 && sha256sum *.json) > out/$n.list.txt
+          tar -C out15 -cf - . | zstd -10 -T0 > out/$n.tar.zst.00
+          (cd out && sha256sum * > $n.SHA256SUMS.txt); ls -l out
+          gh release create "data-$n-${{ github.run_id }}" --draft --title "富果 15 分 K（不公開，只能個人使用）" --notes "2023-05 起，曾進成交金額前 200 名的股票，原始價" --target "$GITHUB_REF_NAME" out/*

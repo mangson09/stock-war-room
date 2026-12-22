@@ -1,5 +1,5 @@
 """小時 RSI<30＋15 分轉強當沖回測（規則見 規則凍結.md）。
-用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine|mkt|sells]
+用法：python3 run.py <prep.pkl> <twii.json> <radar/output/backtest.json> <輸出資料夾> [count|wide|mine|mkt|sells|div]
 count：只數訊號，不看損益。wide：第二輪，停損設寬。"""
 import sys, os, json, pickle, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -227,7 +227,7 @@ def mkt():
 @njit(cache=True)
 def trail(o, h, l, c, di, last, rpc, F, ei, ep, stop, back, hold):
     """停損 stop、從最高點回落 back 就賣（最高點只看前面收完的 K 棒）、最多抱 hold 天。價格換算回買進當天的基準。"""
-    n = len(ei); xp = np.zeros(n)
+    n = len(ei); xp = np.zeros(n); xd = np.zeros(n, np.int64)
     for q in range(n):
         i = ei[q]; b = o[i]; top = b; j = i
         while True:
@@ -235,7 +235,8 @@ def trail(o, h, l, c, di, last, rpc, F, ei, ep, stop, back, hold):
             if l[j] <= s and not lock: xp[q] = min(o[j], s) * .9985 * a; break
             if j == len(c) - 1 or (j == last[di[j]] and di[j] - di[i] >= hold and not lock): xp[q] = c[j] * a; break
             top = max(top, h[j] * a); j += 1
-    return xp
+        xd[q] = di[j] - di[i]
+    return xp, xd
 
 
 def sells():
@@ -249,12 +250,70 @@ def sells():
             for k in Q: q[k] = Q[k].r.values
             q['半+3%半+10%'] = (q['+3%'] + q['+10%']) / 2; q['半+5%半+10%'] = (q['+5%'] + q['+10%']) / 2; q['半壓力半到期'] = (q['壓力價'] + q['到期']) / 2; q['回落3%'] = 0.
             for c, g in q.groupby('code'):
-                x = X[c]; xp = trail(x['rO'], x['rH'], x['rL'], x['rC'], x['di'], x['last'], x['rpc'], x['F'], g.i.values + 1, g.ep.values, .05, .03, hd); q.loc[g.index, '回落3%'] = xp * (1 - FEE - TAX_N) / (g.ep.values * (1 + FEE)) - 1
+                x = X[c]; xp, xd = trail(x['rO'], x['rH'], x['rL'], x['rC'], x['di'], x['last'], x['rpc'], x['F'], g.i.values + 1, g.ep.values, .05, .03, hd); q.loc[g.index, '回落3%'] = xp * (1 - FEE - np.where(xd > 0, TAX_N, TAX_D)) / (g.ep.values * (1 + FEE)) - 1
             q['win'] = q.d.map(win); q.to_csv(f'{OUT}/sells_{n}_{hd}.csv', index=False)
             for e in ('壓力價', '+3%', '+5%', '+8%', '+10%', '半+3%半+10%', '半+5%半+10%', '半壓力半到期', '回落3%', '到期'):
                 a, b = q[q.win == 0], q[q.win > 0]; w = b.groupby('win')[e].mean(); g1, g2 = b[e][b.d < HALF], b[e][b.d >= HALF]
                 out.append(dict(樣本=n, 抱=hd, 賣法=e, 近n=len(a), 近勝=(a[e] > 0).mean(), 近平均=a[e].mean(), 近無1216=a[e][a.d != '2026-12-16'].mean(), n=len(b), 勝=(b[e] > 0).mean(), 平均=b[e].mean(), 賺時=b[e][b[e] > 0].mean(), 賠時=b[e][b[e] <= 0].mean(), 前半=g1.mean(), 後半=g2.mean(), 賺段=(w > 0).sum(), 段=len(w), 每日=b.groupby('d')[e].mean().mean()))
     o = pd.DataFrame(out); o.to_csv(OUT + '/sells.csv', index=False); print(o.round(4).to_string())
+
+
+@njit(cache=True)
+def divsig(h, ind, w, gap):
+    """頂背離：左右各 w 根的轉折高點，比前一個轉折高點（gap 根內）更高、指標更低。訊號放在確認的那根（高點後第 w 根）。"""
+    o = np.zeros(len(h), np.bool_); p = -1
+    for j in range(2 * w, len(h)):
+        k = j - w; m = h[k]; ok = True
+        for z in range(k - w, k):
+            if h[z] > m: ok = False
+        for z in range(k + 1, j + 1):
+            if h[z] >= m: ok = False
+        if not ok: continue
+        if p >= 0 and k - p <= gap and m > h[p] and ind[k] < ind[p]: o[j] = True
+        p = k
+    return o
+
+
+@njit(cache=True)
+def sigexit(o, h, l, c, di, last, rpc, F, tk, ei, sig, w, stop, hold):
+    """停損 stop；訊號確認後下一根開盤賣（高點要在買進之後）；最多抱 hold 天。why：1 訊號 2 停損 3 到期"""
+    n = len(ei); xp = np.zeros(n); xd = np.zeros(n, np.int64); why = np.zeros(n, np.int8)
+    for q in range(n):
+        i = ei[q]; b = o[i]; j = i; pend = False
+        while True:
+            a = F[di[j]] / F[di[i]]; s = b * (1 - stop) / a; lock = h[j] == l[j] and c[j] <= rpc[j] * .905
+            if pend and not lock: xp[q] = (o[j] - tk[j]) * a; why[q] = 1; break
+            if l[j] <= s and not lock: xp[q] = (min(o[j], s) - tk[j]) * a; why[q] = 2; break
+            if j == len(c) - 1 or (j == last[di[j]] and di[j] - di[i] >= hold and not lock): xp[q] = c[j] * a; why[q] = 3; break
+            if sig[j] and j - w >= i: pend = True
+            j += 1
+        xd[q] = di[j] - di[i]
+    return xp, xd, why
+
+
+def div():
+    """第六輪：15 分 K 頂背離就賣。環境變數 MINE 同 mkt。"""
+    me = set(os.environ['MINE'].split(',')); P5 = lambda o, r: o * .05; out = []
+    D = sorted({d for x in X.values() for d in x['iso'] if d >= START}); win = {d: (len(D) - 1 - i) // 20 for i, d in enumerate(D)}; SG = {}
+    for c, x in X.items():
+        C = x['C']; dif = ema(C, 12) - ema(C, 26); I = {'RSI': np.nan_to_num(rma_rsi(C, 14), nan=50.), 'DIF': dif, '柱': dif - ema(dif, 9)}
+        SG[c] = {(k, w): divsig(x['H'], v, w, 60) for k, v in I.items() for w in (2, 3, 5)}
+        for w in (2, 3, 5): SG[c]['RSI或DIF', w] = SG[c]['RSI', w] | SG[c]['DIF', w]
+    for n in ('mine', 'top200'):
+        for hd in (3, 5, 10):
+            def run(tp, p=False): return pd.concat([v for v in (one(c, turn='T1', rsi=False, room=-1, top=1e9 if n == 'mine' else 200, sl=P5, tp=tp, hold=hd) for c in X if n == 'top200' or c in me) if v is not None], ignore_index=True)
+            a = run(1e5); q = a[['code', 'i', 'd', 'es', 'ep']].copy(); q['到期'] = a.r.values; q['+10%'] = run(lambda o, r: o * .1).r.values; ks = list(SG[a.code[0]]); W = {}
+            new = {k: np.zeros(len(q)) for k in ks}; wh = {k: np.zeros(len(q)) for k in ks}; dy = {k: np.zeros(len(q)) for k in ks}; q['回落3%'] = 0.
+            for c, g in q.groupby('code'):
+                x = X[c]; A = (x['rO'], x['rH'], x['rL'], x['rC'], x['di'], x['last'], x['rpc'], x['F']); e = g.i.values + 1; N = lambda xp, xd: xp * (1 - FEE - np.where(xd > 0, TAX_N, TAX_D)) / (g.ep.values * (1 + FEE)) - 1
+                q.loc[g.index, '回落3%'] = N(*trail(*A, e, g.ep.values, .05, .03, hd))
+                for k in ks: xp, xd, y = sigexit(*A, x['tk'], e, SG[c][k], k[1], .05, hd); new[k][g.index] = N(xp, xd); wh[k][g.index] = y; dy[k][g.index] = xd
+            for k in ks: q[f'{k[0]}背離{k[1]}'] = new[k]; q[f'why_{k[0]}背離{k[1]}'] = wh[k]; q[f'day_{k[0]}背離{k[1]}'] = dy[k]
+            q['win'] = q.d.map(win); q.to_csv(f'{OUT}/div_{n}_{hd}.csv', index=False)
+            for e in ['到期', '+10%', '回落3%'] + [f'{k[0]}背離{k[1]}' for k in ks]:
+                a, b = q[q.win == 0], q[q.win > 0]; w = b.groupby('win')[e].mean(); s = b.get('why_' + e, pd.Series(np.nan, b.index)); hit = b[e][s == 1]
+                out.append(dict(樣本=n, 抱=hd, 賣法=e, 近勝=(a[e] > 0).mean(), 近平均=a[e].mean(), 近無1216=a[e][a.d != '2026-12-16'].mean(), n=len(b), 勝=(b[e] > 0).mean(), 平均=b[e].mean(), 賺時=b[e][b[e] > 0].mean(), 賠時=b[e][b[e] <= 0].mean(), 前半=b[e][b.d < HALF].mean(), 後半=b[e][b.d >= HALF].mean(), 賺段=(w > 0).sum(), 背離賣比例=(s == 1).mean(), 停損比例=(s == 2).mean(), 背離賣平均=hit.mean(), 那些抱到到期=b['到期'][s == 1].mean()))
+    o = pd.DataFrame(out); o.to_csv(OUT + '/div.csv', index=False); print(o.sort_values(['樣本', '抱'], kind='stable').round(4).to_string())
 
 
 def wide():
@@ -277,6 +336,7 @@ def wide():
 
 
 if __name__ == '__main__':
+    if A_[4:] == ['div']: div(); sys.exit()
     if A_[4:] == ['sells']: sells(); sys.exit()
     if A_[4:] == ['mkt']: mkt(); sys.exit()
     if A_[4:] == ['wide']: wide(); sys.exit()

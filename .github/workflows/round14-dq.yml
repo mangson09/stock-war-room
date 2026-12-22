@@ -19,6 +19,5 @@ jobs:
       - uses: actions/cache/restore@v4
         with: {path: round14/data, key: round14-raw-x, restore-keys: round14-raw-}
       - run: node --max-old-space-size=14000 round14/dq.js
-      - uses: actions/upload-artifact@v4
-        with: {name: r14raw, path: "round14/data\nround12/data", retention-days: 1}
+
 

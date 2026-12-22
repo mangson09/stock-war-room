@@ -6,3 +6,5 @@ for (const k of new Set(A.log.map(x => x[2]))) { const l = A.log.filter(x => x[2
 const c = V.coverage(A.U.U3); c.rows.forEach(r => console.log(r.map(x => typeof x === 'number' && !Number.isInteger(x) ? x.toFixed(3) : x).join(' '))); console.log('缺少', c.miss.length, c.miss.sort((a, b) => b[2] - a[2]).slice(0, 80).map(x => x.join(':')).join(' '));
 console.log('終止', A.dead.filter(X => X.term).length, '低於5元', A.dead.filter(X => X.term && !X.term.rec).length, '無終止但在名單', A.dead.filter(X => !X.term).map(X => X.code + X.name).join(' '));
 const gap = A.dead.filter(X => X.term && X.term.official && Math.abs(Date.parse(X.term.official) - X.term.last) > 60 * 864e5).map(X => [X.code, X.name, ymd(X.term.last), X.term.official].join(':')); console.log('最後交易日與公告差 60 天以上', gap.length, gap.join(' '));
+
+const nk = {}; A.note.forEach(x => { nk[x[1]] = (nk[x[1]] || 0) + 1; }); console.log('裁切', A.note.length, JSON.stringify(nk)); A.note.slice(0, 60).forEach(x => console.log(x.join(' ')));

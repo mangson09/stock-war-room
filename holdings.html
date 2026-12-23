@@ -765,7 +765,7 @@ async function loadOrders() {
   try {
     const o = await ordersCall();
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '還沒存過掛單表';
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '還沒存過掛單表';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
 }
 async function saveOrders() {

@@ -200,7 +200,14 @@ body.canbuy .nobuy { display: none; }
 <script>
 // 可不可以開新倉：Worker 明確說可以才算，讀不到就當作不行
 let CAN_BUY = false;
-WAR.api('state').then(s => { CAN_BUY = WAR.canBuy(s); document.body.classList.toggle('canbuy', CAN_BUY); if (CAN_BUY) { render(); renderTop(); renderMarketNight(); } }).catch(() => {});
+// 每 5 分鐘重讀一次：改成限制、或讀不到，就把進場價和股數撤掉
+async function readAllow() {
+  let now = false;
+  try { now = WAR.canBuy(await WAR.api('state')); } catch (e) { /* 讀不到 = 不行 */ }
+  if (now === CAN_BUY) return;
+  CAN_BUY = now; document.body.classList.toggle('canbuy', CAN_BUY); render(); renderTop(); renderMarketNight();
+}
+readAllow(); setInterval(readAllow, 5 * 60000);
 // 觀察模式：把「可做多、進場」這類字句換成只描述現象
 function verdictText(r) {
   if (CAN_BUY) return r.verdictText;

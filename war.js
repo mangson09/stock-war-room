@@ -40,7 +40,7 @@
     const r = await fetch(worker() + path, {
       method: body ? 'POST' : 'GET', cache: 'no-store',
       headers: { 'X-Key': k, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),     // 等太久就當作失敗，不要讓舊畫面一直留著
     });
     let j = null;
     try { j = await r.json(); } catch (e) { /* 舊版 Worker 會回文字 */ }
@@ -119,8 +119,9 @@
     for (const m of j.msgArray || []) {
       let z = parseFloat(m.z);
       const traded = z > 0 || parseFloat(m.v) > 0;
+      const bid = !(z > 0);
       if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
+      if (z > 0) out[m.c] = { z, bid, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
     }
     return out;
   }

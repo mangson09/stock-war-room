@@ -205,7 +205,7 @@ async function pool(items, n, fn) {
 function updatePos(p, bars, mDays) {
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
-  if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
+  if (k0 < 0) return { id: p.id, code: p.code, chk: 'data', err: '還沒有買進日之後的日線' };
   // 減資／分割還在停牌（還沒有復牌後的成交）：Yahoo 換算到一半，這時不算，復牌那天再算
   const splits = bars.splits || [], traded = bars.filter(b => !b.idle), lt = traded.length ? traded[traded.length - 1].t : 0;
   if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, chk: 'split', err: '減資或分割停牌中，復牌後再重算停損線' };
@@ -243,19 +243,28 @@ function updatePos(p, bars, mDays) {
   };
 }
 
+// 公開的檔案（GitHub 任何人都看得到）只放這幾個欄位：不放名單、買進標記、限價、股數、是否持有、處理帳
+function publicOut(o) {
+  return { v: o.v, date: o.date, made: o.made, market: { date: o.market.date, close: o.market.close, trend: o.market.trend }, universe: o.universe, count: { cands: o.cands.length, nearMiss: o.nearMiss.length }, secs: o.secs };
+}
+
 async function main() {
   const t0 = Date.now();
   const today = ymd(Date.now());
   // 1) 目前的波段持倉（要有密碼；沒有就只算名單）
-  let positions = [], lastScan = null;
+  let positions = [], lastScan = null, posRead = false;
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
-      lastScan = j.scan && j.scan.date;
+      lastScan = j.scan && j.scan.date; posRead = true;
+      if (j.locked) { console.log('Worker 的資料還原還沒完成，這次不掃描'); process.exitCode = 1; return; }
       // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
       // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
-      if (process.env.SCHEDULED === '1' && (j.pushed === today || (j.ver && lastScan === today))) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
+      if (process.env.SCHEDULED === '1' && (j.pushed === today || (j.ver && lastScan === today))) {
+        const st = j.pushed === today ? '推播平台已接受' : j.push && j.push.id === today ? { failed: '推播失敗，Worker 會補送到上限', unknown: '不確定推播有沒有送到', sending: '推播送出中或紀錄沒寫完' }[j.push.status] || j.push.status : '還沒有推播紀錄';
+        console.log(`今天的名單已經存在 Worker（${st}），這次排程不重新計算`); return;
+      }
     } catch (e) { console.log('拿不到持倉：', e.message); }
   } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
 
@@ -338,7 +347,8 @@ async function main() {
   const mDays = M.map(b => b.t);
   const posUpd = positions.map(p => {
     const d = by.get(p.code);
-    return d ? updatePos(p, d.bars, mDays) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' };
+    // pv = Worker 給的持倉版本，原樣送回：算的途中持倉改過或還原過，Worker 就不會用這次的結果
+    return { ...(d ? updatePos(p, d.bars, mDays) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' }), ...(p.pv ? { pv: p.pv } : {}) };
   });
 
   // 7) 處理帳：日線 Target Trend 狀態（停損、減碼價由面板和 Worker 的 1 小時判斷另外處理）
@@ -352,23 +362,23 @@ async function main() {
   const out = {
     v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
     universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size },
-    cands, nearMiss, positions: posUpd, hold, secs: Math.round((Date.now() - t0) / 1000),
+    cands, nearMiss, positions: posUpd, posRead, hold, secs: Math.round((Date.now() - t0) / 1000),
   };
   console.log(`完成：符合 ${cands.length} 檔（大盤日線${out.buyOk ? '多' : '空'}），${out.secs} 秒`);
   // 執行紀錄是公開的：不印持倉檔數、限價和停損
 
   if (process.env.OUT) {
-    const pub = { ...out, positions: [], hold: [] };    // 存成檔案時不放持倉和處理帳（GitHub 是公開的）
+    const pub = publicOut(out);
     fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true });
     fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1));
   }
   if (KEY) {
     const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
     const a = await r.json().catch(() => ({}));
-    console.log('送到 Worker：HTTP', r.status, a.stale ? '日期比較舊，沒有存' : a.saved && !a.sent ? '已存好，推播沒成功，Worker 會補送' : a.ok ? '已存好' : '沒有存');
+    console.log('送到 Worker：HTTP', r.status, a.stale ? '這份比較舊，沒有存' : a.locked ? '還原還沒完成，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { parseDaily, updatePos, ymd, yahooDaily, viaProxy, pool, num };
+module.exports = { main, publicOut, parseDaily, updatePos, ymd, yahooDaily, viaProxy, pool, num };

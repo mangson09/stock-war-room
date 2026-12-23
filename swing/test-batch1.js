@@ -91,9 +91,9 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   E = mk({ swing: { positions: [P()] } });
   const tick = async (hm, d) => go(E, at(hm, d), () => W.swingIntraday(E.env, at(hm, d)));
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
-  ok('跌破提醒送失敗：留著等', !!(E.kv.swingFired && E.kv.swingFired.pend) && E.sent.length === 0, E.kv.swingFired);
+  ok('跌破提醒送失敗：留著等', E.kv.swingFired && E.kv.swingFired.tr.k['a:close'].status === 'failed' && E.sent.length === 0, E.kv.swingFired);
   E.tg = 'ok'; E.rows = Q(85, 60); await tick('13:22');
-  ok('下一分鐘參考價對不上：只送「先核對」，舊的叫賣作廢並留原因', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777|賣出「全部」/.test(E.sent[0]) && E.kv.swingFired.void.list.length === 1 && !E.kv.swingFired.pend, [E.sent, E.kv.swingFired]);
+  ok('下一分鐘參考價對不上：只送「先核對」，舊的叫賣作廢並留原因', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777|賣出「全部」/.test(E.sent[0]) && E.kv.swingFired.void.list.length === 1 , [E.sent, E.kv.swingFired]);
   E = mk({ swing: { positions: [P()] } });
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   E.tg = 'ok'; E.rows = Q(95); await tick('13:22');
@@ -101,7 +101,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   E = mk({ swing: { positions: [P()] } });
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   E.down = true; E.tg = 'ok'; await tick('13:22');
-  ok('下一分鐘行情抓不到：先不送舊的叫賣，也不丟掉', !E.sent.some(x => /跌破停損/.test(x)) && !!E.kv.swingFired.pend, [E.sent, E.kv.swingFired]);
+  ok('下一分鐘行情抓不到：先不送舊的叫賣，也不丟掉', !E.sent.some(x => /跌破停損/.test(x)) && !E.kv.swingFired.tr.k['a:close'].void, [E.sent, E.kv.swingFired]);
   E.down = false; E.rows = Q(84); E.sent = []; await tick('13:24');
   ok('行情恢復、還在線下：用最新價格送出', E.sent.length === 1 && /現價 84/.test(E.sent[0]) && /跌破停損/.test(E.sent[0]), E.sent);
   E = mk({ swing: { positions: [P()] } });
@@ -115,10 +115,11 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   log('── 三、處理帳的補送');
   const orders = { date: PREV, set: 's1', rows: [{ code: '9999', name: '測試', b1: 110, b2: null, keep: null, stop: 90, stopBy: '1h' }] };
   const ow = async (hm, d) => go(E, at(hm, d), () => W.ordersWatch(E.env, at(hm, d)));
-  E = mk({ orders }); E.tg = 'fail'; E.rows = Q(89, 100, { h: '95', l: '91' }); await ow('10:02');
+  const K = () => { const e = mk({ orders }, { FUGLE_KEY: 'f' }); e.up = async () => new Response(JSON.stringify({ data: [{ date: '2026-12-22T09:00:00.000+08:00', open: 95, high: 95, low: 88, close: 88 }] })); return e; };
+  E = K(); E.tg = 'fail'; E.rows = Q(89, 100, { h: '95', l: '88' }); await ow('10:02');
   E.tg = 'ok'; await ow('10:07');
   ok('1 小時收盤跌破：過了 3 分鐘照樣補送，並寫明是幾點的提醒', E.sent.some(x => /補送/.test(x) && /10:00 收完/.test(x)), E.sent);
-  E = mk({ orders }); E.tg = 'fail'; await (E.rows = Q(89, 100, { h: '95', l: '91' }), ow('10:02'));
+  E = K(); E.tg = 'fail'; await (E.rows = Q(89, 100, { h: '95', l: '88' }), ow('10:02'));
   E.kv.orders = { ...orders, set: 's2', rows: [{ ...orders.rows[0], stop: 80 }] }; E.tg = 'ok'; await ow('10:07');
   ok('掛單表換過：舊價位的提醒作廢', E.sent.length === 0, E.sent);
   E = mk({ orders }); E.tg = 'fail'; E.rows = Q(95, 100, { h: '96', l: '91' }); await ow('13:34');
@@ -128,12 +129,12 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const slotDone = { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1' }, codes = ['TAIEX', 'TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'];
   const st0 = o => ({ fired: {}, sym: Object.fromEntries(codes.map(c => [c, { ...slotDone, ma60: 1, dTrend: 1, hTrend: 1, dSig: 1, hSig: 5, ...(c === '2344' ? o : {}) }])) });
   const rc = async hm => go(E, at(hm), () => W.runCheck(E.env, at(hm)));
-  E = mk({ state: { ...st0({ hSig: 9, hTrend: 1 }), pend: [{ m: '舊的翻空減碼', at: at('10:20'), kind: 'h', code: '2344', sig: 7, dir: -1 }] } });
+  E = mk({ state: { ...st0({ hSig: 9, hTrend: 1 }), pend: [{ id: 'x', at: at('10:20'), kind: 'h', code: '2344', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
   await rc('10:40');
   ok('翻空提醒沒送成功、之後又翻多：作廢', E.sent.length === 0 && !E.kv.state.pend && E.kv.state.void.length === 1, [E.sent, E.kv.state.void]);
-  E = mk({ state: { ...st0({ hSig: 7, hTrend: -1 }), pend: [{ m: '翻空減碼', at: at('10:26'), kind: 'h', code: '2344', sig: 7, dir: -1 }] } });
+  E = mk({ state: { ...st0({ hSig: 7, hTrend: -1 }), tr: { x: { status: 'failed', tries: 1, first: at('10:26'), at: at('10:26') } }, pend: [{ id: 'x', at: at('10:26'), kind: 'h', code: '2344', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
   await rc('10:40');
-  ok('訊號還有效：補送並寫明時間', E.sent.length === 1 && /補送 12\/22 10:26/.test(E.sent[0]), E.sent);
+  ok('訊號還有效：補送並寫明時間', E.sent.length === 1 && /補送：12\/22 10:26/.test(E.sent[0]), E.sent);
   E = mk({ state: { ...st0({}), pend: [{ m: '舊格式', at: at('10:30') }] } });
   await rc('10:40');
   ok('舊格式沒有代號：作廢', E.sent.length === 0, E.sent);
@@ -151,7 +152,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   await go(E, at('15:20'), () => W.swingKick(E.env, at('15:20')));
   ok('15:20 檢查：不重新掃描', !E.urls.some(u => /api\.github\.com/.test(u)), E.urls);
   E.tg = 'ok'; await retry('15:22'); await retry('15:27'); await retry('15:32');
-  ok('自動補送一次，不重複', E.sent.length === 1 && /^（補送）/.test(E.sent[0]) && /明天要賣/.test(E.sent[0]), E.sent);
+  ok('自動補送一次，不重複', E.sent.length === 1 && /^（補送/.test(E.sent[0]) && /明天要賣/.test(E.sent[0]), E.sent);
   r = await req(E, '/swing/state');
   ok('補送後，網頁和掃描程式看到「已送出」', r.j.pushed === D, r.j.pushed);
   E = mk({ swing: { positions: [P()] } }); E.tg = 'fail';
@@ -162,7 +163,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   ok('Telegram 沒回應：記成「不知道有沒有送到」，不馬上重送', E.kv.swingPush.status === 'unknown' && E.sent.length === 1, [E.kv.swingPush, E.sent.length]);
   for (const t of ['15:22', '15:27', '15:32', '15:37']) await retry(t);
-  ok('最多只再送一次，並寫明可能重複', E.sent.length === 2 && /可能跟前一則重複/.test(E.sent[1]), E.sent);
+  ok('最多只再送一次，並寫明可能重複', E.sent.length === 2 && /可能重複/.test(E.sent[1]), E.sent);
   E = mk({ swing: { positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   for (let m = 2; m < 60; m += 5) await retry('16:' + String(m).padStart(2, '0'));
   ok('一直失敗：最多試 6 次就停', E.kv.swingPush.tries === 6, E.kv.swingPush);
@@ -233,7 +234,8 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   ok('還原不送任何通知、不改收盤名單、清掉舊提醒', E.sent.length === 0 && E.kv.swing.scan.date === D && E.kv.swing.pushed === PREV && !E.kv.swingFired.pend, E.kv.swingFired);
   E.rows = Q(85); await go(E, at('13:21', '2026-12-23'), () => W.swingIntraday(E.env, at('13:21', '2026-12-23')));
   ok('還原後的停損線：只叫你核對，不叫賣', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);
-  await req(E, '/swing/ingest', { body: scan('2026-12-23', [{ ...P(), last: 95, lastDate: '2026-12-23', days: 11 }]) }, at('15:00', '2026-12-23'));
+  const pv = (await req(E, '/swing/state')).j.positions[0].pv;
+  await req(E, '/swing/ingest', { body: scan('2026-12-23', [{ ...P(), pv, last: 95, lastDate: '2026-12-23', days: 11 }]) }, at('15:00', '2026-12-23'));
   ok('下一次收盤掃描後恢復正常', E.kv.swing.positions[0].chk === undefined, E.kv.swing.positions[0]);
   const broken = [['改過數字', b => { b.data.positions[0].price = 1; }], ['不是備份檔', b => { b.app = 'x'; }], ['編號夾帶程式碼', b => { b.data.positions[0].id = "a')<script>"; }], ['同一筆兩次', b => { b.data.positions.push(b.data.positions[0]); }], ['數字變文字', b => { b.data.positions[0].stop = '90'; }]];
   for (const [name, f] of broken) { const b = JSON.parse(JSON.stringify(bk)); f(b); r = await req(E, '/backup/restore', { body: { backup: b } }); ok('壞掉的備份拒絕：' + name, r.status === 400, r.t); }
@@ -241,7 +243,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   log('── 七、每分鐘排程整體跑一次');
   E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}) }); E.rows = Q(100, 100, { h: '101', l: '99' });
   const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); await Promise.all(jobs); });
-  ok('九個檢查都能一起跑，沒事就不推播', jobs.length === 9 && E.sent.length === 0, [jobs.length, E.sent]);
+  ok('十個檢查都能一起跑，沒事就不推播', jobs.length === 10 && E.sent.length === 0, [jobs.length, E.sent]);
 
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`);
   process.exit(bad ? 1 : 0);

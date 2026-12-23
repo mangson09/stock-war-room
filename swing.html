@@ -34,6 +34,7 @@
     <div style="margin-top:12px"><b>推播測試</b>　<button class="btn" onclick="testPush()">送一則測試訊息</button> <span id="t-msg" class="muted"></span></div>
     <div style="margin-top:12px"><b>備份</b>（持倉、交易紀錄、掛單表）　<button class="btn" onclick="bkDown()">下載備份到這台電腦</button> <label class="btn">選備份檔來檢查<input type="file" accept=".json" style="display:none" onchange="bkCheck(this)"></label></div>
     <div class="muted" style="margin-top:4px">備份檔裡有你的持股和成本，請存在自己的電腦，不要放到公開或共用的資料夾。</div>
+    <div id="bk-undo" style="display:none;margin-top:8px"><button class="btn bad" onclick="bkUndo()">恢復到還原前</button> <span class="muted">上一次還原沒有完成，按這裡回到還原前的資料</span></div>
     <div id="bk-msg" class="muted" style="margin-top:4px"></div>
   </div>
 
@@ -90,12 +91,25 @@ function saveSet() {
   load();
 }
 
-async function load() {
+// 讀取中、讀取失敗：把舊的買賣指示、名單和按鈕全部撤下
+function clearPage(why) {
+  S = null; LIVE = {};
+  $('regime').innerHTML = `<div class="regime stop"><div class="big">🚫 ${W.NO_BUY}</div><div class="meta">${why}</div></div>`;
+  for (const id of ['stats', 'pos-list', 'pos-sub', 'log', 'log-sub', 'cands', 'cand-sub']) $(id).innerHTML = '';
+  $('cand-h').firstChild.textContent = '👀 觀察名單 ';
+}
+async function load(quiet) {
+  if (!quiet) clearPage('讀取中…');
   try {
-    S = await W.api('state');
-    $('status').innerHTML = '';
+    const n = await W.api('state');
+    if (quiet && S && n.rev === S.rev && W.canBuy(n) === W.canBuy(S) && n.locked === S.locked) return;     // 沒有變就不重畫，免得打斷你填表單
+    S = n;
+    const pu = S.push, sc = S.scan;
+    $('status').innerHTML = S.safe ? '<div class="notice err">⚠ 戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，資料只能看和下載備份。請自己用券商 App 核對價格和停損。</div>' : S.locked ? '<div class="notice err">⚠ 上一次還原沒有完成，資料先鎖住，今天不會有停損提醒。請按右上角「⚙ 設定」→「恢復到還原前」。</div>'
+      : pu && sc && pu.id === sc.date && pu.status !== 'sent' ? `<div class="notice err">⚠ ${W.md(sc.date)} 的收盤整理${pu.status === 'failed' ? '沒有推播成功' : '不確定有沒有送到 Telegram'}，請直接看這一頁。</div>` : '';
+    $('bk-undo').style.display = S.locked ? '' : 'none';
   } catch (e) {
-    S = null;
+    clearPage('資料沒有更新，先不要照之前看到的內容操作');
     const why = e.code === 'nokey' ? '還沒輸入戰情室密碼。按右上角「⚙ 設定」輸入密碼（就是 Cloudflare Worker 的 WAR_KEY）。'
       : e.code === 'badkey' ? '密碼不對，請到「⚙ 設定」重新輸入。'
       : e.code === 'nosetup' ? 'Worker 還沒設定好：' + W.esc(e.message) : '讀不到資料：' + W.esc(e.message);
@@ -141,6 +155,7 @@ function renderCands() {
   if (!sc) { $('cands').innerHTML = ''; return; }
   const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
   if (!W.canBuy(S)) {      // 只留唯讀觀察：沒有限價、股數、停損，也沒有「已買」按鈕
+    $('cand-h').firstChild.textContent = '👀 觀察名單 ';
     $('cand-sub').textContent = `${W.md(sc.date)} 收盤，符合條件 ${list.length} 檔`;
     $('cands').innerHTML = `<details><summary class="muted" style="cursor:pointer">點開看（只觀察，不是買進建議）</summary>${list.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>RSI2</th><th>60 日漲幅</th></tr>${list.map(c => `<tr><td>${W.esc(c.name)} ${W.esc(c.code)}</td><td>${W.px(c.close)}</td><td>${c.rsi2.toFixed(1)}</td><td>${W.pct(c.rs60)}</td></tr>`).join('')}</table></div>` : '<div class="muted">沒有</div>'}</details>`;
     return;
@@ -212,6 +227,7 @@ function renderPos() {
     if (chk) { cls = 'warnc'; badge = `<span class="tag yellow">先核對，不要直接賣</span>`; }
     else if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
     else if (day >= 60 || p.expire) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
+    else if (lv && lv.bid && now < stop) { cls = 'warnc'; badge = `<span class="tag yellow">沒有成交價，買價在停損線下，先核對</span>`; }
     else if (lv && now < stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
     else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
     else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個交易日滿 60 天</span>`; }
@@ -294,6 +310,18 @@ async function bkDown() {
     $('bk-msg').textContent = `✅ 已下載：持倉 ${b.data.positions.length} 筆、交易紀錄 ${b.data.closed.length} 筆、掛單表 ${b.data.orders ? b.data.orders.rows.length : 0} 檔`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
+// 逐筆列出還原會新增、拿掉、改掉什麼
+function bkDiff(r) {
+  if (!r.diff) return '';
+  const v = x => (x == null ? '沒有' : W.esc(x)), one = (t, d) => [
+    ...d.added.map(x => `＋ ${t} ${W.esc(x)}`), ...d.gone.map(x => `－ ${t} ${W.esc(x)}（還原後不見）`),
+    ...d.changed.map(c => `改 ${t} ${W.esc(c.name)}：${c.f.map(([k, a, b]) => `${W.esc(k)} ${v(a)} 變成 ${v(b)}`).join('、')}`)];
+  const L = [...one('持倉', r.diff.positions), ...one('交易紀錄', r.diff.closed), ...one('掛單表', r.diff.orders)];
+  return L.length ? `<b>逐筆差異：</b><br>${L.join('<br>')}<br>` : '跟現在的資料完全一樣。<br>';
+}
+async function bkUndo() {
+  try { await W.call('/backup/recover', { confirm: true }); $('bk-msg').textContent = '✅ 已恢復到還原前的資料。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
+}
 let BK = null;
 async function bkCheck(inp) {
   const f = inp.files[0]; inp.value = ''; BK = null;
@@ -303,16 +331,17 @@ async function bkCheck(inp) {
     const r = await W.call('/backup/restore', { backup });
     BK = { backup, rev: r.rev };
     const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
-    $('bk-msg').innerHTML = `備份檔沒問題（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉。<br>` : ''}還原前會自動存一份現在的資料。<br><button class="btn bad" onclick="bkRestore()">確定還原</button>`;
+    $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉：${r.diff ? r.diff.unsold.map(W.esc).join('、') : ''}<br>` : ''}${bkDiff(r)}還原前會自動存一份現在的資料。<br><button class="btn bad" onclick="bkRestore()">確定還原</button>`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
 async function bkRestore() {
   if (!BK) return;
   const x = BK; BK = null;
-  try { await W.call('/backup/restore', { ...x, confirm: true }); $('bk-msg').textContent = '✅ 已還原。持倉會先標「先核對」，下一次收盤掃描後恢復正常。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
+  try { await W.call('/backup/restore', { ...x, confirm: true }); $('bk-msg').textContent = '✅ 已還原。持倉先標「先核對」，下一次收盤掃描算好後恢復。掛單表也先停用，請到處理帳頁看過再按「存到 Worker」。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; load(); }
 }
 
 load();
+setInterval(() => load(true), 5 * 60000);     // 限制改了、資料換了或讀不到，5 分鐘內反映
 setInterval(async () => { if (S && W.marketOpen() && !document.querySelector('form[id].show')) { await refreshLive(); renderPos(); } }, 30000);
 </script>
 </body>

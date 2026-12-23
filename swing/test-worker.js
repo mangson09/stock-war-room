@@ -16,7 +16,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
 (async () => {
   const src = fs.readFileSync(FILE, 'utf8') + '\nexport { swingIntraday, swingApi, swingReport, swingMorning };';
   const W = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
-  const log = console.log;
+  const log = console.log, realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);     // 程式裡「等 1 秒再寫」不用真的等
   let n = 0, bad = 0;
   const env0 = (swing, kv = { swing }) => ({ kv, BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', KV: { get: async (k, t) => (kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(kv[k])) : kv[k]), put: async (k, v) => { try { kv[k] = JSON.parse(v); } catch (e) { kv[k] = v; } } } });
   // seq = [[日期, 時間, 行情（null = 這檔沒資料）, 其他設定]]，每個時間點連跑兩分鐘，檢查會不會重複
@@ -85,7 +86,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   await t('跌停真跌破', P({ last: 100, stop: 95 }), day(Q(90, 100)), NEAR + '＋' + SELL);
   await t('除息沒跌破', P({ last: 100, stop: 93 }), day(Q(94, 95)), '無');
   await t('除息後真的跌破', P({ last: 100, stop: 93 }), day(Q(87, 95)), NEAR + '＋' + SELL, { has: ['已從 93 換算'] });
-  await t('暫時沒成交用買價，今天有量', P({ last: 100, stop: 90 }), day(Q('-', 100, { b: '89_' })), NEAR + '＋' + SELL);
+  await t('13:21 剛好沒成交、只有買價：先等，不叫賣', P({ last: 100, stop: 90 }), day(Q('-', 100, { b: '89_' })), NEAR);
+  await t('13:26 還是只有買價：請先核對，不叫賣', P({ last: 100, stop: 90 }), [[D, '13:26', Q('-', 100, { b: '89_' })]], CHK, { has: ['別人掛的買價'] });
   await t('跌破＋滿 60 天：合成一則', P({ last: 100, stop: 90, days: 59 }), [[D, '13:21', Q(89, 100)]], SELL, { has: ['也滿 60 天'] });
   await t('新買進還沒掃描，跌破', P({ last: 100, stop: 95, adj: undefined, err: '還沒有買進日之後的日線' }), day(Q(93, 100)), NEAR + '＋' + SELL);
   await t('核對通過後，隔天真的跌破照常叫賣', P({ last: 100, stop: 90, sf: 4 }), day(Q(89, 100)), NEAR + '＋' + SELL, { has: ['股數請看券商 App'], not: ['777'] });
@@ -100,6 +102,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   globalThis.fetch = async (u, opt) => { if (String(u).includes('telegram')) { cap.push(JSON.parse(opt.body).text); return new Response('{}'); } throw new Error('不連網路'); };
   const up = o => ({ id: 'a', code: '9999', A: 4, adj: 1, sf: 1, hiClose: 100, stop: 90, initStop: 90, last: 100, lastDate: D, days: 11, skip: 0, expire: false, expireTomorrow: false, pnlPct: 0, ...o });
 
+  const RealNow = Date.now; Date.now = () => Date.parse(D + 'T15:00:00+08:00');     // 報告過期就不送，所以用掃描當天的時間
   let env = env0({ positions: [P({ last: 89, stop: 90, broke: true })] });
   await post(env, 'ingest', scan([{ id: 'a', chk: 'split', err: H }]));
   ok('昨天跌破、今天變成停牌：移到先核對，不在要賣名單，跌破紀錄留著', /先核對/.test(cap[0]) && !/明天要賣/.test(cap[0]) && /12\/21 收 89 曾跌破/.test(cap[0]) && !/777/.test(cap[0]), cap[0]);
@@ -114,7 +117,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   ok('新 Worker 收舊版掃描：照常', env.kv.swing.positions[0].days === 12 && !env.kv.swing.positions[0].chk, env.kv.swing);
   env = env0({ scan: scan([], PREV), positions: [P({ last: 89, stop: 90, broke: true, chk: 'jump', err: '股價突然少了三成' })] });
   cap.length = 0; console.log = () => {};
-  await W.swingMorning(env, Date.parse(D + 'T08:36:00+08:00')); console.log = log;
+  Date.now = () => Date.parse(D + 'T08:36:00+08:00'); await W.swingMorning(env, Date.now()); Date.now = RealNow; console.log = log;
   ok('早上推播：先核對的不叫賣', cap.length === 1 && /先核對/.test(cap[0]) && !/🔴 賣出/.test(cap[0]) && !/777/.test(cap[0]), cap);
   env = env0({ positions: [P({ last: 400, price: 400, stop: 360, chk: 'jump', err: 'x' })] });
   await post(env, 'edit', { id: 'a', splitS: '4', splitD: D });

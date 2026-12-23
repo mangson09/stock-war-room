@@ -1,0 +1,57 @@
+/*
+ * 測試共用的假環境：假的 KV、Telegram、證交所和富果行情，不連網路。
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const D = '2026-12-22', PREV = '2026-12-21', NEXT = '2026-12-23', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
+
+async function load(names, file = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js')) {
+  const src = fs.readFileSync(file, 'utf8') + `\nexport { ${names.join(', ')} };`;
+  return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+}
+// 假 KV：putFail(key, 第幾次寫這個 key, 內容) 回傳 true 就當作寫入失敗
+function mk(kv = {}, more = {}) {
+  const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null };
+  const text = v => (typeof v === 'string' ? v : JSON.stringify(v));
+  E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', ...more, KV: {
+    get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(text(E.kv[k])) : text(E.kv[k])),
+    put: async (k, v, o = {}) => { E.n[k] = (E.n[k] || 0) + 1; if (E.putFail && E.putFail(k, E.n[k], v)) throw new Error('KV PUT failed: 429'); E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },
+    delete: async k => { if (E.putFail && E.putFail(k, 0, null)) throw new Error('KV DELETE failed'); delete E.kv[k]; },
+    list: async ({ prefix }) => ({ keys: Object.keys(E.kv).filter(k => k.startsWith(prefix)).map(name => ({ name, metadata: E.meta[name] })) }) } };
+  return E;
+}
+const RealNow = Date.now, realTimeout = globalThis.setTimeout, log = console.log;
+// 在指定時間跑 fn。E.tg = ok／fail（明確失敗）／timeout（其實送到了，但沒收到回覆），也可以給陣列，每次呼叫用一個
+async function go(E, now, fn) {
+  Date.now = () => now;
+  globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);
+  globalThis.fetch = async (u, o = {}) => {
+    u = String(u); E.urls.push(u);
+    if (u.includes('api.telegram.org')) {
+      E.calls++;
+      const m = Array.isArray(E.tg) ? E.tg.shift() || 'ok' : E.tg;
+      if (m === 'fail') return new Response('{}', { status: 400 });
+      E.sent.push(JSON.parse(o.body).text);
+      if (m === 'timeout') { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; }
+      if (m === 'reset') throw new TypeError('connection reset');
+      return new Response('{}');
+    }
+    if (u.includes('mis.twse.com.tw')) { if (E.down) throw new Error('連不上'); return new Response(JSON.stringify({ msgArray: E.rows.map(r => ({ tlong: String(now), ...r })) })); }
+    if (u.includes('api.fugle.tw') && E.fugle) return new Response(JSON.stringify({ data: E.fugle(now) }));
+    if (E.up) return E.up(u, o);
+    throw new Error('不連網路 ' + u);
+  };
+  console.log = () => {};
+  try { return await fn(); } finally { console.log = log; Date.now = RealNow; globalThis.setTimeout = realTimeout; }
+}
+const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => {
+  const r = await W.default.fetch(new Request('https://w.example' + p, { method: o.body ? 'POST' : 'GET', ...o, headers: o.headers || { 'X-Key': 'k' }, body: o.body ? JSON.stringify(o.body) : undefined }), E.env, {});
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* 文字 */ }
+  return { status: r.status, j, t, h: r.headers };
+});
+const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
+const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
+// 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
+const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
+module.exports = { D, PREV, NEXT, at, load, mk, go, caller, P, Q, F60 };

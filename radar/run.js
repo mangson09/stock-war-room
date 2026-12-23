@@ -178,12 +178,14 @@ async function main() {
     tw: { close: D[i].twii, value: D[i].value, foreign: D[i].foreign, maint: D[i].maint, fOI: D[i].fOI, red: D[i].red, black: D[i].black, above20: D[i].above20 },
     hist: D.slice(-20).map((x, k) => { const e = R.evaluate(D, D.length - 20 + k, P, 'morn'); return { d: x.date, s: e.score, l: e.state.lvl }; }),
   };
-  console.log(JSON.stringify(out, null, 1));
-  if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(out, null, 1)); }
+  // 公開的紀錄和檔案只放市場狀態，不放操作建議（進場、照名單買、加減碼）
+  const { A, head, change, triggers, ...pub } = out;
+  console.log(JSON.stringify(pub, null, 1));
+  if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1)); }
   if (KEY) {
     const r = await fetch(WORKER + '/radar/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out), signal: AbortSignal.timeout(60000) });
     const a = await r.json().catch(() => ({}));
-    console.log('送到 Worker：HTTP', r.status, a.saved && !a.sent ? '已存好，推播沒成功，Worker 會補送' : a.ok ? '已存好' : '沒有存');
+    console.log('送到 Worker：HTTP', r.status, a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.ok ? `已存好${a.sent ? '，已推播' : '，沒有推播'}` : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }

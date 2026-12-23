@@ -6,6 +6,12 @@ on:
     - cron: '40 7 * * 1-5'      # 台北 15:40
     - cron: '30 10 * * 1-5'     # 台北 18:30（備援，選過的日子不會重選）
     - cron: '30 13 * * 1-5'     # 台北 21:30（備援）
+  # GitHub 的排程常常晚好幾個小時，所以波段掃描或總經雷達在 main 跑完時，也順便更新一次
+  # 重複跑沒關係：選過的日子不會重選，資料還不齊就等下一次
+  workflow_run:
+    workflows: [波段收盤掃描, 總經雷達]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
   push:
     branches: [main, 'claude/**']

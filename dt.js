@@ -9,8 +9,9 @@
  *   9:35~9:40  過三關才進場：量 > 昨量 40%、比大盤強、這根量縮
  *   進場後     停損設拉回低點、停利看 9:30 前高點
  *   10:00 後   守均價線（站穩抱、跌破出）；沒進場 → 今天別追
+ *   昨天漲停   一律「不要買」：回測一年，這種股票被標「可做多」後到收盤平均跌 0.92%
  * 隔日衝（初版規則，可再調整）：
- *   13:00 後挑「今天漲 3%~9.5%、收在當日高點 1% 內、站上均價線」的股票，尾盤買、隔天早上賣
+ *   13:00 後挑「今天漲 3%~9.5%、收在當日高點 1% 內、站上均價線、昨天沒漲停」的股票，尾盤買、隔天早上賣
  *
  * K 棒格式：{ t: K 棒開始時間(毫秒), o, h, l, c, v }，t 用台北時間換算成「當天第幾分鐘」
  */
@@ -55,10 +56,20 @@
    * o.prevVolLots 昨天成交量（張）
    * o.indexPct 大盤 9:40 的漲跌幅（%），沒有就用現在的
    * o.misVolLots 證交所即時累積量（張），用來判斷富果量的單位
+   * o.prevLimitUp 昨天有沒有漲停（有 → 一律不要買）
    * o.nowMin   現在是當天第幾分鐘（盤後或隔天看就傳 9999）
    * o.price    最新價
    */
   function analyze(bars5, o) {
+    const r = judge(bars5, o);
+    // 昨天漲停：不管走到哪一步都是「不要買」（已經破開盤低的維持「刪」）
+    if (o.prevLimitUp && (r.verdict === 'wait' || r.verdict === 'skip')) {
+      r.verdict = 'skip'; r.verdictText = '昨天漲停 → 不要買';
+      r.plan = { state: 'off', text: '昨天漲停，今天容易被隔日沖倒貨 → 不要買' };
+    }
+    return r;
+  }
+  function judge(bars5, o) {
     const at = m => bars5.find(b => minOfDay(b.t) === m);
     const between = (a, z) => bars5.filter(b => { const m = minOfDay(b.t); return m >= a && m < z; });
     const now = o.nowMin == null ? 9999 : o.nowMin;
@@ -80,14 +91,12 @@
     r.open = b0.o; r.openPct = pct(b0.o, y); r.openLow = b0.l;
     const gapUp = r.openPct >= 3;
     if (gapUp) r.flags.push('開高 3%');
-    // 昨天漲停、今天又開高 3% 以上：隔日沖的人最愛在這裡倒貨 → 高風險，做多要多一個條件「站回開盤價」
-    r.risky = !!(o.prevLimitUp && gapUp);
-    if (o.prevLimitUp) r.flags.push(r.risky ? '昨漲停又開高：高風險' : '昨漲停');
+    if (o.prevLimitUp) r.flags.push('昨漲停：不要買');
     r.steps.push({
       key: 'open', time: '9:00~9:05', title: '只看第一盤，不動手',
       state: done(T.w1) ? 'done' : 'now',
       text: `開盤 ${fmt(b0.o)}（${sign(r.openPct)}）${gapUp ? '🚩 開高 3% 以上，先標記' : ''}；開盤低點 ${fmt(b0.l)}` +
-        (r.risky ? '　⚠ 昨天漲停又開高，小心隔日沖倒貨：要站回開盤價才可以做多' : ''),
+        (o.prevLimitUp ? '　⚠ 昨天漲停，小心隔日沖倒貨：今天不要買' : ''),
     });
     r.plan = { state: 'wait', text: `還不能進場。先記住：跌破開盤低點 ${fmt(b0.l)} 就刪` };
     if (!done(T.w1)) { r.verdictText = '9:05 前不動手'; return r; }
@@ -144,7 +153,7 @@
       state: !done(T.k935) ? 'now' : call === 'skip' ? 'bad' : 'good',
       text: !k ? '等 9:30 這根 K 棒'
         : `${shape === 'red' ? '長紅' : shape === 'black' ? '長黑' : '小紅小黑'}，量是前面平均的 ${volX ? volX.toFixed(1) : '—'} 倍` +
-          (done(T.k935) ? ` → ${call === 'long' ? '做多訊號' : call === 'short' ? '長黑破低，做空訊號' : '沒訊號，跳過'}` : '（還沒收完）'),
+          (done(T.k935) ? ` → ${call === 'long' ? (o.prevLimitUp ? '有做多訊號，但昨天漲停，不要買' : '做多訊號') : call === 'short' ? '長黑破低，做空訊號' : '沒訊號，跳過'}` : '（還沒收完）'),
     });
     if (!done(T.k935)) { r.verdictText = brokeAt ? '破開盤低 → 刪' : '等 9:30 K 棒收完'; r.verdict = brokeAt ? 'drop' : 'wait'; return r; }
     if (!brokeAt && call !== 'skip') {
@@ -174,9 +183,7 @@
 
     const allPass = g.vol && g.strong && g.shrink;
     if (brokeAt && minOfDay(brokeAt.t) < T.gate) { r.verdict = 'drop'; r.verdictText = '破開盤低 → 刪'; }
-    else if (call === 'long' && allPass && shrink && r.risky && !(k2 && k2.c >= r.open)) {
-      r.verdict = 'skip'; r.verdictText = `昨漲停又開高，沒站回開盤價 ${fmt(r.open)} → 不做多`;
-    } else if (call === 'long' && allPass && shrink) {
+    else if (call === 'long' && allPass && shrink && !o.prevLimitUp) {
       r.verdict = 'long'; r.verdictText = '可做多';
       r.stop = pullLow; r.target = k.h;
       r.plan = { state: 'go', ...makePlan('long', k, pullLow, r.high930, price, r.vwap, now) };
@@ -242,16 +249,15 @@
    *      進場區 = 突破的那個高點 ~ 這根收盤，停損 = 這根 K 棒低點
    *   C. 回測均價線站穩：前 3 根內碰到均價線（0.3% 內），這根紅 K 收在均價線上、量 ≥ 平均
    *      進場區 = 均價線 ~ 這根收盤，停損 = 回測那幾根的最低點
-   *   一律不做：已經跌破開盤低點（SOP：破了就刪）、昨天漲停今天又開高而且還沒站回開盤價、接近漲停（+9.5%）
+   *   一律不做：已經跌破開盤低點（SOP：破了就刪）、昨天漲停、接近漲停（+9.5%）
    *   停利 1 = 1 倍風險（先賣一半），停利 2 = 2 倍風險；訊號只算最近 3 根（15 分鐘）內的；跌破停損就失效；超過進場區 1% 不追
    */
   function anytime(bars5, o) {
     const now = o.nowMin == null ? 9999 : o.nowMin;
     const closed = bars5.filter(b => minOfDay(b.t) + 5 <= now);
-    if (closed.length < 4 || !o.prevClose) return null;
+    if (closed.length < 4 || !o.prevClose || o.prevLimitUp) return null;   // 昨天漲停：不給買進訊號
     const vws = closed.map((_, i) => vwap(closed.slice(0, i + 1)));
     const b0 = closed[0], openLow = b0.l;
-    const risky = !!(o.prevLimitUp && pct(b0.o, o.prevClose) >= 3);
     const w1 = closed.filter(x => { const m = minOfDay(x.t); return m >= T.w1 && m < T.pull; });
     const w1Vol = avg(w1.map(x => x.v));
     let sig = null;
@@ -264,7 +270,6 @@
       const dayHi = Math.max(...before.map(x => x.h));
       const vw = vws[i];
       if (!(b.c > b.o) || b.c < vw || b.c >= o.prevClose * 1.095) continue;
-      if (risky && b.c < b0.o) continue;
       const back = closed.slice(Math.max(1, i - 3), i);
       const backLow = Math.min(...back.map(x => x.l));
       if (b.c > dayHi && b.v >= avgV * 1.5) {
@@ -287,7 +292,6 @@
       entryLo: sig.lo, entryHi: sig.hi, stop: sig.stop, risk, riskPct: risk / entry * 100,
       t1: entry + risk, t2: entry + 2 * risk, notes: [],
     };
-    if (risky) p.notes.push('昨天漲停又開高，部位要小');
     if (p.riskPct > 3) p.notes.push(`停損距離 ${p.riskPct.toFixed(1)}%，太遠：部位減半或放棄`);
     if (price < p.stop) { p.state = 'exit'; p.exitWhy = '已跌破停損，訊號失效'; }
     else if (now >= T.group) { p.state = 'off'; p.text = `${p.at} 出過訊號；10:00 後不開新單，已進場的守停損和均價線`; }
@@ -310,8 +314,9 @@
       gain: g >= 3 && g < 9.5,
       nearHigh: price >= hi * 0.99,
       aboveVwap: vw != null && price >= vw,
+      notPrevLimit: !o.prevLimitUp,
     };
-    const ok = checks.gain && checks.nearHigh && checks.aboveVwap;
+    const ok = checks.gain && checks.nearHigh && checks.aboveVwap && checks.notPrevLimit;
     return {
       price, pct: g, dayHigh: hi, vwap: vw, checks, ok,
       stop: vw, target: price * 1.03,

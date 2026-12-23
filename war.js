@@ -101,8 +101,9 @@
     const out = {};
     for (const m of j.msgArray || []) {
       let z = parseFloat(m.z);
+      const traded = z > 0 || parseFloat(m.v) > 0;
       if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
+      if (z > 0) out[m.c] = { z, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
     }
     return out;
   }
@@ -117,6 +118,26 @@
     if (lv.y && lv.y < p.last) r = lv.y / p.last;
     if (lv.u && lv.w) { const m = (lv.u + lv.w) / 2 / p.last; if (m < 0.985) r = Math.min(r, m); }
     return r < 0.997 && r > 0.5 ? r : 1;
+  }
+  // 這檔要不要先人工核對？要的話回傳原因（跟 worker.js 的 swingDoubt 同一套 hard 規則，改這裡要一起改）
+  function needCheck(p, lv) {
+    if (p.chk || /減資|分割/.test(p.err || '')) return p.err || '收盤掃描標記這檔要先核對';
+    const today = todayYmd();
+    const live = lv && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
+    if (live && p.adj && p.last && p.lastDate && p.lastDate < today) {
+      let t = Date.parse(today + 'T00:00:00Z') - 86400000;
+      while ([0, 6].includes(new Date(t).getUTCDay())) t -= 86400000;
+      const prev = p.lastDate === new Date(t).toISOString().slice(0, 10);
+      const ref = lv.y > 0 ? lv.y : lv.u && lv.w ? (lv.u + lv.w) / 2 : null, q = ref ? ref / p.last : null;
+      if (q && (q <= 0.89 || q >= 1.11 || (prev && q > 1.015))) return `今天參考價 ${px(ref)} 跟上次收盤 ${px(p.last)} 差太多，可能是減資、分割或換股`;
+    }
+    if (!p.stop && p.lastDate && p.lastDate < today) return '還沒有停損線';
+    return '';
+  }
+  // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）
+  function heldDays(p, lv) {
+    const today = todayYmd(), live = lv && lv.traded && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
+    return (p.days || 1) + (live && p.lastDate && p.lastDate < today ? 1 : 0);
   }
   // 現在該看的停損線（盤中遇到除權息先換算，14:45 收盤掃描後會正式更新）
   function liveStop(p, lv) {
@@ -140,6 +161,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, marketOpen, stats };
+  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

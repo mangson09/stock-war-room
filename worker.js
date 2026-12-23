@@ -644,10 +644,14 @@ async function swingApi(request, url, env, cors) {
     if (s.scan && scan.date && s.scan.date && scan.date < s.scan.date) return res({ ok: false, stale: true, error: `掃描日期 ${scan.date} 比現有的 ${s.scan.date} 舊，沒有存` }, 409);
     s.scan = scan;
     const exr = ((await env.KV.get('swingFired', 'json')) || {}).exr;
+    for (const p of s.positions) {      // 這次掃描沒有回報的持倉：標出來，不要讓舊的停損線看起來像今天的
+      if (!(upd || []).some(u => u.id === p.id) && p.lastDate && p.lastDate < scan.date) { p.err = `${scan.date} 的收盤掃描沒有更新到這檔`; p.chk = 'stale'; }
+    }
     for (const u of upd || []) {
       const p = s.positions.find(x => x.id === u.id);
-      if (!p || u.err) { if (p) p.err = u.err; continue; }
-      delete p.err;
+      if (!p) continue;
+      if (u.err) { p.err = u.err; if (u.chk) p.chk = u.chk; else delete p.chk; continue; }   // 舊的跌破、到期紀錄留著，畫面和推播以「先核對」優先
+      delete p.err; delete p.chk;
       // 盤中證交所已看到今天除權息，但 Yahoo 的還原價還沒更新（比例跟上次一樣）→ 這裡先換算，免得誤判跌破停損
       const x = exr && exr.day === scan.date && exr.ids[u.id];
       if (x && u.adj && p.adj && Math.abs(u.adj / p.adj - 1) < 0.001 && p.lastDate < u.lastDate)
@@ -655,7 +659,7 @@ async function swingApi(request, url, env, cors) {
       // 停損線「只升不降」由掃描程式負責（除權息時會跟著換算變低，所以這裡不能再跟舊的比大小）
       const stop = u.adj ? u.stop : Math.max(p.stop || 0, u.stop);
       Object.assign(p, { A: p.A || u.A, adj: u.adj || 1, hiClose: u.hiClose, stop, initStop: u.initStop, trailOn: u.trailOn,
-        last: u.last, lastDate: u.lastDate, days: u.days, broke: u.last < stop, expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
+        last: u.last, lastDate: u.lastDate, days: u.days, skip: u.skip || 0, sf: u.sf || 1, broke: u.last < stop, expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
     }
     let sent = false;
     if ((s.pushed !== scan.date || url.searchParams.get('force') === '1') && env.BOT_TOKEN && env.CHAT_ID) {
@@ -679,9 +683,10 @@ async function swingApi(request, url, env, cors) {
     const i = s.positions.findIndex(p => p.id === b.id), price = parseFloat(b.price);
     if (i < 0 || !(price > 0)) return res({ error: '找不到這筆持倉，或價格沒填' }, 400);
     const p = s.positions.splice(i, 1)[0];
-    const ret = (price / p.price - 1 - COST) * 100;
+    const f = p.sf || 1;             // 減資、分割過：1 股變成 f 股（股數和買進價都還是原本的）
+    const ret = (price * f / p.price - 1 - COST) * 100;
     s.closed.unshift({ ...p, sellDate: b.date || todayYmd(Date.now()), sellPrice: price, why: String(b.why || '').slice(0, 20), retPct: Math.round(ret * 100) / 100,
-      R: p.A ? Math.round((price - p.price) / (SW.initAtr * p.A) * 100) / 100 : null, pnl: Math.round((price * (1 - 0.004425) - p.price * 1.001425) * p.shares) });
+      R: p.A ? Math.round((price * f - p.price) / (SW.initAtr * p.A) * 100) / 100 : null, pnl: Math.round((price * f * (1 - 0.004425) - p.price * 1.001425) * p.shares) });
     s.closed = s.closed.slice(0, 300);
     await swingSave(env, s);
     return out();
@@ -693,6 +698,9 @@ async function swingApi(request, url, env, cors) {
     if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
     if (/^\d{4}-\d\d-\d\d$/.test(b.date || '')) p.date = b.date;
     if (parseFloat(b.A) > 0) p.A = parseFloat(b.A);
+    // 手動補登減資／分割：下一次收盤掃描會用它換算停損線，算出來才解除「先核對」
+    const sp = parseFloat(b.splitS);
+    if (sp > 0.01 && sp < 1000 && sp !== 1 && /^\d{4}-\d\d-\d\d$/.test(b.splitD || '')) p.split = { d: b.splitD, s: sp };
     if (p.A) { p.initStop = ceilTick((p.price - SW.initAtr * p.A) * (p.adj || 1)); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
     await swingSave(env, s);
     return out();
@@ -706,6 +714,22 @@ async function swingApi(request, url, env, cors) {
   return res({ error: '不支援' }, 404);
 }
 
+// 收盤掃描說「不能確定」的持倉：以先核對優先，不列進要賣的名單；以前真的跌破過的日期照樣寫出來
+function swingChk(p) { return p.chk || (/減資|分割/.test(p.err || '') ? 'split' : null); }
+function swingChkLines(P) {
+  const C = P.filter(swingChk);
+  if (!C.length) return [];
+  const L = ['', '🟡 先核對，不要直接照舊的停損線賣：'];
+  for (const p of C) {
+    L.push(`・${p.name} ${p.code}：${p.err}`);
+    const d = (p.lastDate || '').slice(5).replace('-', '/');
+    if (p.broke) L.push(`　${d} 收 ${px(p.last)} 曾跌破當時的停損線 ${px(p.stop)}，這個提醒還沒處理`);
+    else if (p.expire) L.push(`　${d} 已經持有滿 ${SW.maxDays} 天，這個提醒還沒處理`);
+  }
+  L.push('請到券商 App 看參考價、股數和公司公告。');
+  return L;
+}
+
 // 收盤後推播：明天的買進名單＋持倉的新停損線＋要賣的
 function swingReport(env, s) {
   const sc = s.scan, m = sc.market, P = s.positions;
@@ -714,12 +738,13 @@ function swingReport(env, s) {
   const L = [`📋【波段帳・收盤名單】${sc.date.slice(5).replace('-', '/')}`];
   L.push(sc.buyOk ? `大盤 加權 ${px(m.close, true)}：日線多 ✅ 可以買` : `大盤 加權 ${px(m.close, true)}：日線空 ⛔ 今天不買（只處理持股）\n日線收盤站上 ${px(m.upper, true)} 才轉多`);
   // 要賣的先講
-  const sell = P.filter(p => p.broke || p.expire), soon = P.filter(p => !p.broke && !p.expire && p.expireTomorrow);
+  const sell = P.filter(p => !swingChk(p) && (p.broke || p.expire)), soon = P.filter(p => !swingChk(p) && !p.broke && !p.expire && p.expireTomorrow);
   if (sell.length) {
     L.push('', '🔴 明天要賣・全部賣（09:00 前掛零股限價，參考今天收盤）：');
-    for (const p of sell) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}｜${sharesTxt(p.shares)}`);
+    for (const p of sell) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}｜${swingShares(p)}`);
   }
-  if (soon.length) { L.push('', '⏰ 明天滿 60 天（明天 13:20 前賣出）：'); for (const p of soon) L.push(`・${p.name} ${p.code}`); }
+  L.push(...swingChkLines(P));
+  if (soon.length) { L.push('', '⏰ 下一個有成交的交易日滿 60 天（當天 13:20 前賣出）：'); for (const p of soon) L.push(`・${p.name} ${p.code}`); }
   // 買進名單
   const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
   if (sc.buyOk) {
@@ -740,8 +765,9 @@ function swingReport(env, s) {
   if (P.length) {
     L.push('', `📌 持倉 ${P.length}/${SW.slots}（停損線已自動上調）：`);
     for (const p of P) {
+      if (swingChk(p)) continue;      // 上面「先核對」已經列過
       if (p.err) { L.push(`・${p.name} ${p.code}：${p.err}`); continue; }
-      L.push(`・${p.name} ${p.code} 收 ${px(p.last)}（${pct(p.pnlPct || 0)}）停損 ${px(p.stop)}${p.trailOn ? '（移動停利）' : ''}・第 ${p.days} 天`);
+      L.push(`・${p.name} ${p.code} 收 ${px(p.last)}（${pct(p.pnlPct || 0)}）停損 ${px(p.stop)}${p.trailOn ? '（移動停利）' : ''}・第 ${p.days} 天${p.skip ? `（另有 ${p.skip} 天沒成交或沒資料，不算）` : ''}`);
     }
   }
   L.push('', '規則：只看收盤。收盤跌破停損線就賣；不分批、不設停利；日線翻空不賣。', `每筆風險 ${swingRisk(env)}%`, DISCLAIMER);
@@ -761,21 +787,23 @@ async function swingMorning(env, now) {
   // 名單必須是「上一個交易日」收盤的；比較舊就代表昨天的收盤掃描沒成功 → 不列買單，只提醒
   const prevDay = await prevTradeDay(now);
   if (s.scan.date < prevDay) {
-    const old = (s.positions || []).filter(x => x.broke || x.expire);
+    const old = (s.positions || []).filter(x => !swingChk(x) && (x.broke || x.expire));
     const L = [`⚠️【波段帳・名單過期】最新名單是 ${s.scan.date.slice(5).replace('-', '/')}，不是上一個交易日 ${prevDay.slice(5).replace('-', '/')} 的。`,
       '🚫 今天先不要照舊名單買。'];
-    if (old.length) L.push('', `🔴 依 ${s.scan.date.slice(5).replace('-', '/')} 收盤本來就該賣的（賣之前先看最新價格）：`, ...old.map(x => `・${x.name} ${x.code} ${sharesTxt(x.shares)}｜停損線 ${px(x.stop)}`));
+    if (old.length) L.push('', `🔴 依 ${s.scan.date.slice(5).replace('-', '/')} 收盤本來就該賣的（賣之前先看最新價格）：`, ...old.map(x => `・${x.name} ${x.code} ${swingShares(x)}｜停損線 ${px(x.stop)}`));
+    L.push(...swingChkLines(s.positions || []));
     if ((s.positions || []).length) L.push('', '持倉的停損線也還沒更新，13:20 的提醒會先用舊的停損線。');
     L.push('', `要補跑：打開 https://github.com/${SWING_WORKFLOW} → Run workflow，約 15 分鐘後收到新名單。`, DISCLAIMER);
     return done(L);
   }
   const P = s.positions || [], sc = s.scan;
-  const sell = P.filter(x => x.broke || x.expire);
+  const sell = P.filter(x => !swingChk(x) && (x.broke || x.expire)), chk = swingChkLines(P);
   const free = Math.max(0, SW.slots - P.length);
   const list = sc.buyOk ? (sc.cands || []).filter(c => !P.some(x => x.code === c.code)).slice(0, free) : [];
-  if (!sell.length && !list.length) return;
+  if (!sell.length && !list.length && !chk.length) return;
   const L = ['⏰【波段帳・開盤前掛單】09:00 第一次撮合（零股限價）'];
-  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${sharesTxt(x.shares)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); }
+  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${swingShares(x)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); }
+  L.push(...chk);
   if (list.length) {
     L.push('', '🟢 買進（照昨天收盤名單）：');
     let cash = swingCash(env, P);
@@ -970,41 +998,106 @@ async function ordersWatch(env, now) {
   await deliver(env, 'ordersFired', fired, msgs, today);
 }
 
+// 盤中檢查分兩種結果：
+//   ① 停損線可以直接比 → 照規則提醒（接近、預估跌破、滿 60 天），同時成立就合成一則
+//   ② 不能確定（減資、分割、缺資料、沒成交…）→ 只發一則「先核對」，列出全部原因，不附股數、不叫你賣
 async function swingIntraday(env, now) {
   if (!env.KV || !isMarketOpen(now)) return;
   const s = (await env.KV.get('swing', 'json')) || {};
-  const P = (s.positions || []).filter(p => p.stop);
+  const P = s.positions || [];
   if (!P.length) return;
-  const min = twParts(now).min;
-  const ex = P.map(p => `${p.mkt === 'otc' ? 'otc' : 'tse'}_${p.code}.tw`).join('|');
-  const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
-  const j = await r.json();
-  const today = todayYmd(now);
+  const min = twParts(now).min, today = todayYmd(now), late = min >= 800;
+  // 多問一個加權指數（t00），用來分辨「休市」「整批行情抓不到」「只有這檔沒行情」
+  const ex = ['tse_t00.tw', ...P.map(p => `${p.mkt === 'otc' ? 'otc' : 'tse'}_${p.code}.tw`)].join('|');
+  let rows = [];
+  try {
+    const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
+    rows = (await r.json()).msgArray || [];
+  } catch (e) { console.log('波段盤中行情抓不到', e.message); }
   const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+  const isToday = m => !m.tlong || dayStart(parseInt(m.tlong, 10)) === dayStart(now);
+  const idx = rows.find(m => m.c === 't00');
+  if (idx && !isToday(idx)) return;      // 大盤今天沒有行情 = 休市（或 09:00 剛開盤還沒更新），不吵你
   const live = {};
-  for (const m of j.msgArray || []) {
-    if (m.tlong && dayStart(parseInt(m.tlong, 10)) !== dayStart(now)) continue;
-    // 剛好沒成交時 z 是 "-"：改用最佳買價（跟處理帳一樣）
-    live[m.c] = { z: num(m.z) || num(String(m.b || '').split('_')[0]), y: num(m.y), u: num(m.u), w: num(m.w) };
+  for (const m of rows) {
+    if (m.c === 't00' || !isToday(m)) continue;
+    // 剛好沒成交時 z 是 "-"：改用最佳買價（跟處理帳一樣）。traded = 今天真的有成交過
+    live[m.c] = { z: num(m.z) || num(String(m.b || '').split('_')[0]), traded: num(m.z) != null || num(m.v) != null, y: num(m.y), u: num(m.u), w: num(m.w) };
   }
   const fired = firedToday(await env.KV.get('swingFired', 'json'), today), before = JSON.stringify(fired);
-  const msgs = [];
+  const msgs = [], pend = (fired.pend && fired.pend.msgs) || {};
+  const known = k => fired[k] === today || k in pend;
   const fire = (k, text) => { if (fired[k] !== today) msgs.push([k, text]); };
+  // 同一個原因一天只在風險變高時再提醒：0 只是待核 → 1 低於舊停損線 → 2 13:20 還在線下。風險下降不重發；換了原因算新事件
+  const check = (key, lv, text) => {
+    for (let k = lv + 1; k <= 2; k++) if (known(`${key}:${k}`)) return;
+    for (let k = 0; k < lv; k++) delete pend[`${key}:${k}`];
+    fire(`${key}:${lv}`, text);
+  };
+  if (!Object.keys(live).length && !idx) {
+    if (late) fire('batch', `⚪【波段・行情抓不到】到 13:20 整批行情都抓不到，今天無法檢查 ${P.length} 檔持倉的停損。請到券商 App 自己看一下。\n${DISCLAIMER}`);
+    return deliver(env, 'swingFired', fired, msgs, today, 10, before);
+  }
   for (const p0 of P) {
-    const lv = live[p0.code] || {}, z = lv.z;
-    const ex = exRatio(p0, lv, today);
-    const p = ex === 1 ? p0 : { ...p0, stop: ceilTick(p0.stop * ex) };
-    if (ex !== 1) fired.exr = { day: today, ids: { ...((fired.exr && fired.exr.ids) || {}), [p0.id]: Math.round(ex * 1e4) / 1e4 } };   // 收盤掃描時核對用
-    const day = (p.days || 1) + (p.lastDate && p.lastDate < today ? 1 : 0);
-    const head = `${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}${ex === 1 ? '' : `（今天除權息，已從 ${px(p0.stop)} 換算）`}｜${sharesTxt(p.shares)}`;
-    if (day >= SW.maxDays && min >= 795) fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：13:25 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`);
+    const lv = live[p0.code] || {}, z = lv.z, C = swingDoubt(p0, lv, today);
+    const exr = C.hard.length ? 1 : exRatio(p0, lv, today);
+    const p = exr === 1 || !p0.stop ? p0 : { ...p0, stop: ceilTick(p0.stop * exr) };
+    if (exr !== 1) fired.exr = { day: today, ids: { ...((fired.exr && fired.exr.ids) || {}), [p0.id]: Math.round(exr * 1e4) / 1e4 } };   // 收盤掃描時核對用
+    // 今天有成交才算多持有一天（停牌、整天沒成交不算進 60 天）
+    const isNew = p.lastDate && p.lastDate < today, day = (p.days || 1) + (isNew && lv.traded ? 1 : 0);
+    const due = day >= SW.maxDays && min >= 795;
+    const maybeDue = !due && min >= 795 && isNew && !lv.traded && day + 1 >= SW.maxDays;
+    const under = z != null && p.stop && z < p.stop, near = z != null && p.stop && z < p.stop * 1.02;
+    const noQuote = z == null && late;
+    const danger = under ? (late ? 2 : 1) : 0;
+    if (C.hard.length || (C.soft.length && (near || due)) || noQuote) {
+      const why = C.hard.map(x => x[1]).concat(C.soft);
+      if (noQuote) why.push('到 13:20 都沒有成交價，可能停牌或資料中斷。');
+      const L = [`${under ? '🟠' : '🟡'}【波段・請先核對，再決定】${p.name} ${p.code} 現價 ${z == null ? '沒有' : px(z)}`, ...why.map(x => '・' + x)];
+      if (p.stop) L.push(`上次的停損線 ${px(p.stop)}${C.hard.length ? '（可能還沒換算，不能直接比）' : ''}`);
+      if (under) L.push('現價低於這條線：可能是真的跌破，也可能只是價格換算的問題，請馬上核對。');
+      if (due) L.push(C.hard.length ? '持有天數可能已滿 60 天，也請一起核對。' : `持有天數已滿 ${SW.maxDays} 天。`);
+      if (maybeDue) L.push('今天還沒看到成交，先不算一天；如果有成交，今天就是第 60 天。');
+      L.push('請到券商 App 核對今天的參考價、股數和公司公告，再決定要不要賣。', DISCLAIMER);
+      const sig = C.hard.length ? C.hard.map(x => x[0]).sort().join('+') : noQuote ? 'noq' : 'soft';
+      check(`${p.id}:chk:${sig}`, danger, L.join('\n'));
+      continue;
+    }
     if (z == null) continue;
-    if (min >= 800 && z < p.stop)
-      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`);
-    else if (min < 800 && z < p.stop * 1.02)
-      fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${z < p.stop ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`);
+    const head = `${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}${exr === 1 ? '' : `（今天除權息，已從 ${px(p0.stop)} 換算）`}｜${swingShares(p)}`;
+    if (late && under)
+      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n${due ? `今天也滿 ${SW.maxDays} 天。\n` : ''}動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`);
+    else if (due && !known(p.id + ':close'))
+      fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：13:25 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`);
+    else if (!late && near)
+      fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${under ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`);
   }
   await deliver(env, 'swingFired', fired, msgs, today, 10, before);
+}
+// 減資、分割過的持倉，記的還是舊股數：不顯示，免得照錯的數字掛單
+function swingShares(p) { return p.sf && Math.abs(p.sf - 1) > 1e-6 ? '股數請看券商 App（曾減資或分割）' : sharesTxt(p.shares); }
+// 今天的價格能不能跟上次的停損線比？hard = 一定要先核對；soft = 平常不吵你，碰到停損或到期時才一起提醒
+//   ※ war.js 的 needCheck 用同一套 hard 規則，改這裡要一起改
+function swingDoubt(p, lv, today) {
+  const hard = [], soft = [], md = d => d.slice(5).replace('-', '/');
+  // chk 是收盤掃描給的代號；舊版掃描沒有 chk，就看文字；看不懂的代號一律當成要核對
+  const chk = p.chk || (/減資|分割/.test(p.err || '') ? 'split' : null);
+  if (chk && !['stale', 'data'].includes(chk)) hard.push([chk, p.err || '收盤掃描標記這檔要先核對。']);
+  else if (chk) soft.push(p.err || '上次收盤掃描沒有更新這檔。');
+  const scanned = p.adj && p.last && p.lastDate && p.lastDate < today;    // 沒有 adj = 買進後還沒掃描過，p.last 是買進價，不能比
+  if (scanned) {
+    let t = Date.parse(today + 'T00:00:00Z') - 86400000;
+    while ([0, 6].includes(new Date(t).getUTCDay())) t -= 86400000;
+    const prev = p.lastDate === new Date(t).toISOString().slice(0, 10);   // 上次掃描就是前一個平日
+    const ref = lv.y || (lv.u && lv.w ? (lv.u + lv.w) / 2 : null), q = ref ? ref / p.last : null;
+    // 每天漲跌最多 10%：參考價跟上次收盤差 11% 以上，一定有別的原因。只隔一天的話，參考價變高也不正常（除息只會變低）
+    if (q && (q <= 0.89 || q >= 1.11 || (prev && q > 1.015))) hard.push(['ref', `今天參考價 ${px(ref)} 跟 ${md(p.lastDate)} 收盤 ${px(p.last)} 差太多，可能是減資、分割或換股，也可能前幾天沒掃描到。`]);
+    else if (!q && lv.z != null) soft.push('今天查不到參考價，沒辦法確認有沒有除權息或減資。');
+    else if (q && !prev && Math.abs(q - 1) > 0.003) soft.push(`停損線是 ${md(p.lastDate)} 算的，之後可能有除權息還沒換算。`);
+  }
+  if (!p.stop && (p.lastDate || '') < today) hard.push(['nostop', '這檔沒有停損線，系統沒辦法幫你看停損。']);
+  if (lv.z != null && !lv.traded) soft.push('現價是別人掛的買價，今天還沒看到成交。');
+  return { hard, soft };
 }
 // 今天是不是除權息日？是的話回傳「參考價 ÷ 昨天收盤」，停損線要乘這個比例（收盤掃描 14:45 才會更新，盤中先在這裡換算）
 //   p.last／p.lastDate = 上次掃描的收盤；lv.y = 證交所的昨收或參考價；lv.u／lv.w = 今天漲停／跌停價（用參考價算的）
@@ -1084,7 +1177,7 @@ async function radarReport(env, b, prev) {
   L.push(`・處理帳：${b.A.hold}`);
   try { const H = await radarHoldLines(env); if (H.length) L.push(...H, '（分批停利價請看處理帳頁或另外算好的掛單表）'); } catch (e) {}
   const sw = (await env.KV.get('swing', 'json')) || {};
-  for (const p of sw.positions || []) if (p.stop) L.push(`・${p.name}（波段帳）收 ${px(p.last)}｜停損：收盤 < ${px(p.stop)}`);
+  for (const p of sw.positions || []) if (swingChk(p)) L.push(`・${p.name}（波段帳）：先核對，停損線還不能用`); else if (p.stop) L.push(`・${p.name}（波段帳）收 ${px(p.last)}｜停損：收盤 < ${px(p.stop)}`);
   if (b.levels) {
     L.push('', `▶ 加權指數 ${Math.round(b.levels.close).toLocaleString('en-US')} 的關鍵價`);
     if (b.levels.up.length) L.push('上方：' + b.levels.up.map(x => `${x.p.toLocaleString('en-US')}（${x.why}）`).join('、'));

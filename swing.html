@@ -192,23 +192,25 @@ function renderPos() {
     const lv = LIVE[p.code], now = lv ? lv.z : p.last;
     const stop = W.liveStop(p, lv), exd = stop !== p.stop, An = p.A * (p.adj || 1);   // 除權息後，ATR 也換算成現在的價格
     const dist = stop ? (now / stop - 1) * 100 : null;
-    const pnl = (now / p.price - 1) * 100;
+    const pnl = (now * (p.sf || 1) / p.price - 1) * 100, chk = W.needCheck(p, lv), split = p.sf && Math.abs(p.sf - 1) > 1e-6;
     const today = W.todayYmd();
-    const day = (p.days || 1) + (p.lastDate && p.lastDate < today && W.marketOpen() ? 1 : 0);
+    const day = W.heldDays(p, lv);
     let cls = '', badge = '';
-    if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
+    if (chk) { cls = 'warnc'; badge = `<span class="tag yellow">先核對，不要直接賣</span>`; }
+    else if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
     else if (day >= 60 || p.expire) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
     else if (lv && now < stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
     else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
-    else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">明天滿 60 天</span>`; }
+    else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個交易日滿 60 天</span>`; }
     return `<div class="card ${cls}">
       <div class="card-top"><div><span class="name">${W.esc(p.name)}</span><span class="code">${p.code}</span>${badge}</div>
         <div class="price ${pnl >= 0 ? 'up' : 'down'}">${W.px(now)}<span style="font-size:12px"> ${W.pct(pnl)}</span></div></div>
       <div class="rows">
-        <span class="k">買進</span><span>${W.md(p.date)} @ <b>${W.px(p.price)}</b>・${W.sharesTxt(p.shares)}（${W.money(p.price * p.shares)}）</span>
-        <span class="k">停損線</span><span>${p.stop ? `收盤 &lt; <b>${W.px(stop)}</b>（距離 ${W.pct(dist)}）${exd ? `<span class="tag yellow">今天除權息，已從 ${W.px(p.stop)} 換算</span>` : ''}${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
-        <span class="k">持有</span><span>第 <b>${day}</b> / 60 天<div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
-        <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜移動停利線 = ${W.px(p.hiClose)} − ${W.px(3 * An)} = ${W.px(p.hiClose - 3 * An)}${p.trailOn ? '' : `（還低於起始停損，先用起始停損；收盤 > ${W.px(p.price * (p.adj || 1) + 0.5 * An)} 才開始上調）`}` : ''}${p.err ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
+        <span class="k">買進</span><span>${W.md(p.date)} @ <b>${W.px(p.price)}</b>・${split || chk ? '' : W.sharesTxt(p.shares)}（${W.money(p.price * p.shares)}）${split || chk ? '<span class="muted">股數請看券商 App</span>' : ''}</span>
+        ${chk ? `<span class="k">先核對</span><span><b>${W.esc(chk)}</b>。請到券商 App 看參考價、股數和公司公告。${p.broke ? `${W.md(p.lastDate)} 收盤曾跌破當時的停損線 ${W.px(p.stop)}。` : ''}</span>` : ''}
+        <span class="k">停損線</span><span>${chk && p.stop ? `上次是 ${W.px(p.stop)}<span class="muted">（可能還沒換算，不能直接比）</span>` : p.stop ? `收盤 &lt; <b>${W.px(stop)}</b>（距離 ${W.pct(dist)}）${exd ? `<span class="tag yellow">今天除權息，已從 ${W.px(p.stop)} 換算</span>` : ''}${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
+        <span class="k">持有</span><span>第 <b>${day}</b> / 60 天${p.skip ? `<span class="muted">（另有 ${p.skip} 天沒成交或沒資料，不算）</span>` : ''}<div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
+        <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜移動停利線 = ${W.px(p.hiClose)} − ${W.px(3 * An)} = ${W.px(p.hiClose - 3 * An)}${p.trailOn ? '' : `（還低於起始停損，先用起始停損；收盤 > ${W.px(p.price * (p.adj || 1) + 0.5 * An)} 才開始上調）`}` : ''}${p.err && !chk ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
       </div>
       <div class="actions">
         <button class="btn" onclick="toggle('edit-${p.id}')">修改</button>
@@ -222,8 +224,10 @@ function renderPos() {
       <form class="inline" id="edit-${p.id}" onsubmit="doEdit(event,'${p.id}')"><div class="f">
         <label class="fld">買進日<input name="date" value="${p.date}"></label>
         <label class="fld">成交價<input name="price" inputmode="decimal" value="${p.price}"></label>
-        <label class="fld">股數<input name="shares" inputmode="numeric" value="${p.shares}"></label>
-      </div><div class="actions"><button class="btn bad" type="button" onclick="doDel('${p.id}')">刪除（輸入錯誤）</button><button class="btn primary">儲存</button></div></form>
+        <label class="fld">股數<input name="shares" inputmode="numeric" value="${p.shares}"></label>${chk || p.split ? `
+        <label class="fld">減資／分割：1 股變幾股<input name="splitS" inputmode="decimal" placeholder="例：1 股拆 4 股填 4" value="${p.split ? p.split.s : ''}"></label>
+        <label class="fld">恢復交易日<input name="splitD" placeholder="${today}" value="${p.split ? p.split.d : ''}"></label>` : ''}
+      </div>${chk || p.split ? '<div class="muted" style="margin-top:6px">確定是減資或分割才填。成交價和股數維持當初買進的數字，不用改；下一次收盤掃描會換算停損線。</div>' : ''}<div class="actions"><button class="btn bad" type="button" onclick="doDel('${p.id}')">刪除（輸入錯誤）</button><button class="btn primary">儲存</button></div></form>
     </div>`;
   }).join('')}</div>${manual}`;
 }
@@ -236,7 +240,7 @@ async function doSell(ev, id) {
 async function doEdit(ev, id) {
   ev.preventDefault();
   const f = ev.target;
-  try { S = await W.api('edit', { id, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10) }); render(); } catch (e) { alertBox(e.message); }
+  try { S = await W.api('edit', { id, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10), ...(f.splitS ? { splitS: f.splitS.value.trim(), splitD: f.splitD.value.trim() } : {}) }); render(); } catch (e) { alertBox(e.message); }
 }
 async function doDel(id) {
   if (!confirm('確定要刪除這筆嗎？（不會留在交易紀錄裡）')) return;

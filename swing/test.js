@@ -69,4 +69,61 @@ ok('真的跌破停損時照樣會通知', () => {
   assert(hit);
 });
 
+// 以下用假資料：60 天平盤後停牌三天，復牌價格變成原來的 ratio 倍
+const DAY = 86400, T0 = TS('2026-01-05');
+function fake(ratio, { after = 3, halt = 3, splits = [] } = {}) {
+  const c = [], v = [], t = [];
+  const add = (px, vol) => { t.push(T0 + t.length * DAY); c.push(px); v.push(vol); };
+  for (let i = 0; i < 60; i++) add(100 + (i % 2), 1000);
+  for (let i = 0; i < halt; i++) add(101, 0);
+  for (let i = 0; i < after; i++) add(101 * ratio * (1 + 0.005 * i), 1000);
+  const wide = x => c.map((p, i) => (v[i] ? p * x : p)), ev = {};
+  for (const [i, s] of splits) ev[i] = { date: T0 + i * DAY, numerator: s, denominator: 1 };
+  return { timestamp: t, events: { splits: ev }, indicators: { quote: [{ open: c.slice(), high: wide(1.01), low: wide(0.99), close: c, volume: v }], adjclose: [{ adjclose: c.slice() }] } };
+}
+const q0 = { id: 'g', code: '9999', date: ymd((T0 + 50 * DAY) * 1000), price: 101, A: 2, stop: 96, adj: 1 };
+const dAt = i => ymd((T0 + i * DAY) * 1000);
+
+ok('沒有分割紀錄的 2 拆 3、減資：復牌當天和之後每天都先核對', () => {
+  for (const r of [2 / 3, 0.25, 1.33]) for (const after of [1, 2, 3, 8]) {
+    const u = updatePos(q0, parseDaily(fake(r, { after })));
+    assert(u.chk === 'jump' && !u.broke, `${r} 第 ${after} 天 ${JSON.stringify(u)}`);
+  }
+});
+
+ok('停牌三天不算進持有天數，重跑結果一樣', () => {
+  const b = parseDaily(fake(1)), u = updatePos(q0, b, b.map(x => x.t));
+  assert(u.days === 13 && u.skip === 3, JSON.stringify(u));
+  assert(updatePos({ ...q0, stop: u.stop, adj: u.adj }, b, b.map(x => x.t)).days === 13);
+  const on = updatePos(q0, parseDaily(fake(1, { after: 0 })));
+  assert(on.days === 10 && !on.chk, '停牌中天數不動 ' + JSON.stringify(on));
+});
+
+ok('滿 60 天：第 59 天停牌不會提早到期，復牌有成交才算第 60 天', () => {
+  const p = { ...q0, date: dAt(1), stop: 90 };       // 停牌前剛好 59 天
+  const x = updatePos(p, parseDaily(fake(1, { after: 0 }))), y = updatePos(p, parseDaily(fake(1, { after: 1 })));
+  assert(x.days === 59 && !x.expire && x.expireTomorrow && y.days === 60 && y.expire, JSON.stringify([x, y]));
+});
+
+ok('手動補登分割後換算成功；Yahoo 後來也有紀錄時不會重複換算', () => {
+  const man = [{ d: dAt(63), s: 1.5 }];
+  const u = updatePos(q0, parseDaily(fake(2 / 3), man)), v = updatePos(q0, parseDaily(fake(2 / 3, { splits: [[60, 1.5]] }), man));
+  assert(!u.chk && !u.broke && Math.abs(u.adj - 2 / 3) < 0.001 && u.sf === 1.5, JSON.stringify(u));
+  assert(Math.abs(v.adj - u.adj) < 1e-6 && v.sf === 1.5 && v.stop === u.stop, JSON.stringify(v));
+  const w = updatePos({ ...q0, stop: u.stop, adj: u.adj }, parseDaily(fake(2 / 3), man));
+  assert(w.stop === u.stop, '重跑不能再換算一次 ' + JSON.stringify(w));
+});
+
+ok('這檔的日線比大盤舊：先核對，不沿用', () => {
+  const b = parseDaily(fake(1)), m = b.map(x => x.t);
+  assert(updatePos(q0, b, [...m, m[m.length - 1] + DAY * 1000]).chk === 'stale');
+});
+
+ok('單獨一天的壞資料、隔天恢復正常：不當成分割', () => {
+  const r = fake(1, { halt: 0, after: 8 }), q = r.indicators.quote[0];
+  for (const k of ['open', 'high', 'low', 'close']) q[k][62] = 150;
+  r.indicators.adjclose[0].adjclose[62] = 150;
+  assert(!updatePos(q0, parseDaily(r)).chk);
+});
+
 console.log(`${n} 項全部通過`);

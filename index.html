@@ -115,8 +115,10 @@ function render() {
   const sell = [];
   for (const p of P) {
     const lv = LIVE[p.code], now = lv ? lv.z : p.last, stop = W.liveStop(p, lv);
-    if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> 收盤跌破停損線 ${W.px(p.stop)} → 開盤前掛零股賣出`);
-    else if (p.expire || p.expireTomorrow) sell.push(`⏰ <b>${W.esc(p.name)}</b> ${p.expire ? '已' : '明天'}滿 60 天 → 13:20 前賣出`);
+    const chk = W.needCheck(p, lv);
+    if (chk) sell.push(`🟡 <b>${W.esc(p.name)}</b> 先核對，不要直接照舊的停損線賣：${W.esc(chk)}${p.broke ? `（${W.md(p.lastDate)} 收盤曾跌破當時的停損線）` : ''}`);
+    else if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> 收盤跌破停損線 ${W.px(p.stop)} → 開盤前掛零股賣出`);
+    else if (p.expire || W.heldDays(p, lv) >= 60 || p.expireTomorrow) sell.push(`⏰ <b>${W.esc(p.name)}</b> ${p.expire || W.heldDays(p, lv) >= 60 ? '已' : '下一個有成交的交易日'}滿 60 天 → 當天 13:20 前賣出`);
     else if (lv && now < stop) sell.push(`🔴 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 13:20 還在下面就賣`);
     else if (stop && now / stop < 1.02) sell.push(`🟠 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)}，離停損線 ${W.px(stop)} 不到 2%`);
   }

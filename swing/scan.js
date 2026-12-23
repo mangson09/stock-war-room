@@ -6,7 +6,7 @@
  *         ④ 個股 60 日漲幅 > 加權指數 60 日漲幅 → 隔天開盤買；同一天多檔時先買 60 日漲幅最強的
  *   選股池：當時 20 日平均成交值前 200 名 ＋ 回測用的 73 檔核心名單
  *   出場：停損線 = max(進場價 − 2.5×A, 進場後最高收盤 − 3×A)，A = 訊號日 ATR(14)，只往上不往下
- *         收盤 < 停損線就賣；持有滿 60 個交易日賣；日線翻空「不」賣；不分批、不設固定停利
+ *         收盤 < 停損線就賣；持有滿 60 個交易日賣（停牌、整天沒成交的日子不算）；日線翻空「不」賣；不分批、不設固定停利
  *
  * 這支程式只負責「算」：
  *   1. 向你的 Worker 拿目前的波段持倉（要有 WAR_KEY 密碼）
@@ -76,14 +76,15 @@ async function universe() {
 }
 
 // Yahoo 日線（近 5 年）。指標用「還原權值」的價格算（除權息不會變成假跌），掛單價用原始價格
-async function yahooDaily(yf) {
+// manual：波段帳頁手動補登的減資／分割（[{ d: 恢復交易日, s: 1 股變幾股 }]），Yahoo 沒有紀錄時才用
+async function yahooDaily(yf, manual) {
   const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yf)}?interval=1d&range=5y&includePrePost=false&events=div,split`;
   const j = await viaProxy(u);
   const r = j.chart.result && j.chart.result[0];
   if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
-  return parseDaily(r);
+  return parseDaily(r, manual);
 }
-function parseDaily(r) {
+function parseDaily(r, manual = []) {
   const q = r.indicators.quote[0];
   const adj = (r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose) || null;
   const bars = [];
@@ -105,12 +106,27 @@ function parseDaily(r) {
   if (m.regularMarketPrice > 0 && m.regularMarketTime && dayOf(m.regularMarketTime * 1000) === tLast && (!pb || pb.t < tLast) && pb) {
     const c = m.regularMarketPrice, h = Math.max(m.regularMarketDayHigh || c, c), l = Math.min(m.regularMarketDayLow || c, c);
     const o = Math.min(Math.max(pb.raw, l), h);   // meta 沒有開盤價：用昨收夾在今天高低之間（指標只用高低收）
-    bars.push({ t: tLast, o, h, l, c, raw: c, val: c * (m.regularMarketVolume || 0), fromMeta: true });
+    bars.push({ t: tLast, o, h, l, c, raw: c, val: c * (m.regularMarketVolume || 0), fromMeta: true, idle: m.regularMarketVolume === 0 && h === l });
   }
   // 單日漲跌超過 ±11% 的 K 棒當壞資料（跟回測一樣）
-  const splits = splitsOf(r), B = fixHalts(bars, splits);
+  const splits = splitsOf(r);
+  for (const x of manual) {      // Yahoo 後來也有同一次事件（日期相近）就用 Yahoo 的，不重複換算
+    const t = Date.parse(x.d + 'T00:00:00+08:00');
+    if (x.s > 0 && x.s !== 1 && t && !splits.some(y => Math.abs(y.t - t) <= 45 * 86400e3)) splits.push({ t, s: x.s });
+  }
+  splits.sort((a, b) => a.t - b.t);
+  const B = fixHalts(bars, splits);
   const out = B.filter((b, i) => i === 0 || Math.abs(b.c / B[i - 1].c - 1) < 0.11);
   out.splits = splits;
+  // 被剔除的 K 棒前後價格接不起來（差 11% 以上，或剔除的就是最後一天）→ 記下來，持倉那邊要請人工核對，不能當沒發生
+  out.jumps = [];
+  B.forEach((b, i) => {
+    if (i === 0 || Math.abs(b.c / B[i - 1].c - 1) < 0.11) return;
+    let k = out.length - 1;
+    while (k >= 0 && out[k].t > b.t) k--;
+    const a = out[k], z = out[k + 1];
+    if (a && (!z || Math.abs(z.c / a.c - 1) >= 0.11)) out.jumps.push({ t: b.t, from: a.raw, to: b.raw });
+  });
   return out;
 }
 
@@ -182,16 +198,23 @@ async function pool(items, n, fn) {
 // 除權息：買進價、ATR、舊停損線都是「當時」的價格，除息後股價會自然變低，所以要一起換算成「現在」的價格
 // （跟回測用還原權值算是同一回事）。換算比例 = 那天的還原比例 ÷ 最新一天的還原比例，沒除權息就是 1。
 // 減資／分割：Yahoo 會把舊的收盤價直接改掉，還原比例看不出來，所以另外除以 splits 的比例。
-function updatePos(p, bars) {
+//
+// 算不出來或不能確定時回傳 { err: 白話原因, chk: 代號 }，Worker 和網頁看到 chk 就只顯示「先核對」，不給賣出指示：
+//   split = 減資／分割停牌中　jump = 價格突然接不起來、原因不明　stale = 今天沒有這檔的日線　data = 抓不到或算不出來
+//   mDays = 大盤每個交易日的時間（用來發現這檔少了哪幾天）
+function updatePos(p, bars, mDays) {
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
   if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
   // 減資／分割還在停牌（還沒有復牌後的成交）：Yahoo 換算到一半，這時不算，復牌那天再算
   const splits = bars.splits || [], traded = bars.filter(b => !b.idle), lt = traded.length ? traded[traded.length - 1].t : 0;
-  if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, err: '減資或分割停牌中，復牌後再重算停損線' };
+  if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, chk: 'split', err: '減資或分割停牌中，復牌後再重算停損線' };
+  const bad = (bars.jumps || []).filter(x => x.t > bars[k0].t).pop();
+  if (bad) return { id: p.id, code: p.code, chk: 'jump', err: `${ymd(bad.t)} 股價從 ${r2(bad.from)} 變成 ${r2(bad.to)}，超過一天的漲跌限制，可能是減資或分割，停損線先不更新，請人工確認` };
+  if (mDays && bars[bars.length - 1].t < mDays[mDays.length - 1]) return { id: p.id, code: p.code, chk: 'stale', err: `日線只到 ${ymd(bars[bars.length - 1].t)}，可能停牌或資料還沒更新，停損線先不更新` };
   // 買進後股價一天少掉 35% 以上，真的跌不可能這麼多 = 分割還沒換算好：不硬算停損，請人工看（門檻放寬，免得擋掉真的大跌）
   for (let k = k0 + 1; k < bars.length; k++)
-    if (bars[k].c / bars[k - 1].c < 0.65) return { id: p.id, code: p.code, err: `${ymd(bars[k].t)} 股價突然少了三成以上，可能是減資或分割，今天的停損線先不更新，請人工確認` };
+    if (bars[k].c / bars[k - 1].c < 0.65) return { id: p.id, code: p.code, chk: 'jump', err: `${ymd(bars[k].t)} 股價突然少了三成以上，可能是減資或分割，今天的停損線先不更新，請人工確認` };
   const g = bars[bars.length - 1].raw / bars[bars.length - 1].c;    // 還原價 → 目前的原始價
   const splitAfter = t => splits.reduce((f, x) => (x.t > t ? f * x.s : f), 1);   // t 那天之後累計 1 股變幾股
   const adjAt = k => { const f = bars[k].c / bars[k].raw * g / splitAfter(bars[k].t); return Math.abs(f - 1) < 1e-4 ? 1 : f; };   // 第 k 天的價格 → 現在的價格
@@ -201,7 +224,7 @@ function updatePos(p, bars) {
     const atr = TT.atr(bars, 14), a = atr[Math.max(0, k0 - 1)];
     A = a ? r2(a * g / adj) : null;
   }
-  if (!(A > 0)) return { id: p.id, code: p.code, err: 'ATR 算不出來' };
+  if (!(A > 0)) return { id: p.id, code: p.code, chk: 'data', err: 'ATR 算不出來' };
   const entry = p.price * adj, An = A * adj;     // 換算成現在的價格
   let hi = entry;
   for (let k = k0; k < bars.length; k++) hi = Math.max(hi, bars[k].c * g);
@@ -210,10 +233,12 @@ function updatePos(p, bars) {
   const prevStop = (p.stop || 0) * adj / (p.adj || 1);
   const stop = ceilTick(Math.max(init, trail, prevStop));   // 除權息以外只往上、不往下；往上取到跳動單位（偏保守）
   const last = bars[bars.length - 1];
-  const days = bars.length - k0;
+  // 持有天數只算真的有成交的日子（2026-12-23 決定：停牌不算進 60 天）。每次都從買進日重數，重跑或補資料不會多加
+  const held = bars.slice(k0).filter(b => !b.idle), days = Math.max(1, held.length);
+  const skip = mDays ? mDays.filter(t => t >= bars[k0].t).length - days : 0;
   return {
     id: p.id, code: p.code, A, adj: Math.round(adj * 1e6) / 1e6, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
-    last: r2(last.raw), lastDate: ymd(last.t), days, broke: last.raw < stop, expire: days >= RULE.maxDays, expireTomorrow: days === RULE.maxDays - 1,
+    last: r2(last.raw), lastDate: ymd(last.t), days, skip: Math.max(0, skip), sf: splitAfter(bars[k0].t), broke: last.raw < stop, expire: days >= RULE.maxDays, expireTomorrow: days === RULE.maxDays - 1,
     pnlPct: r2((last.raw * splitAfter(bars[k0].t) / p.price - 1) * 100),
   };
 }
@@ -257,6 +282,7 @@ async function main() {
   for (const c of CORE) if (!meta.has(c)) meta.set(c, { code: c, name: c, mkt: 'tse' });
   for (const [c, n, m] of HOLD) if (!meta.has(c)) meta.set(c, { code: c, name: n, mkt: m }); else meta.get(c).name = n;
   for (const p of positions) if (!meta.has(p.code)) meta.set(p.code, { code: p.code, name: p.name || p.code, mkt: p.mkt || 'tse' });
+  const manual = new Map(positions.filter(p => p.split && p.split.s > 0).map(p => [p.code, [p.split]]));
   const all = [...meta.values()];
   console.log(`清單 ${uni.size} 檔（今天有量）→ 合計 ${all.length} 檔，開始抓日線`);
 
@@ -264,8 +290,8 @@ async function main() {
   const data = await pool(all, 8, async s => {
     try {
       let bars;
-      try { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TWO' : '.TW')); }
-      catch (e) { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TW' : '.TWO')); s.mkt = s.mkt === 'otc' ? 'tse' : 'otc'; }
+      try { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TWO' : '.TW'), manual.get(s.code)); }
+      catch (e) { bars = await yahooDaily(s.code + (s.mkt === 'otc' ? '.TW' : '.TWO'), manual.get(s.code)); s.mkt = s.mkt === 'otc' ? 'tse' : 'otc'; }
       return { s, bars };
     } catch (e) { fail++; return { s, bars: null }; }
   });
@@ -308,9 +334,10 @@ async function main() {
   nearMiss = nearMiss.sort((a, b) => a.rsi2 - b.rsi2).slice(0, 10);
 
   // 6) 持倉更新
+  const mDays = M.map(b => b.t);
   const posUpd = positions.map(p => {
     const d = by.get(p.code);
-    return d ? updatePos(p, d.bars) : { id: p.id, code: p.code, err: '抓不到日線' };
+    return d ? updatePos(p, d.bars, mDays) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' };
   });
 
   // 7) 處理帳：日線 Target Trend 狀態（停損、減碼價由面板和 Worker 的 1 小時判斷另外處理）

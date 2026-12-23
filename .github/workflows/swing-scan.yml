@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['swing/scan.js', 'swing/test.js', '.github/workflows/swing-scan.yml']
+    paths: ['swing/scan.js', 'swing/test.js', 'swing/test-worker.js', '.github/workflows/swing-scan.yml']
 permissions:
   contents: write
 concurrency: swing-scan-${{ github.ref }}
@@ -24,7 +24,7 @@ jobs:
           node-version: 20
       - name: 測試減資與分割的換算
         if: github.event_name == 'push'
-        run: node swing/test.js
+        run: node swing/test.js && node swing/test-worker.js
       - name: 掃描
         env:
           WAR_KEY: ${{ github.event_name != 'push' && secrets.WAR_KEY || '' }}

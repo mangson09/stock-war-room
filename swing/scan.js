@@ -58,7 +58,7 @@ async function getJson(url, opt = {}, tries = 3) {
   throw last;
 }
 async function viaProxy(url) {
-  try { return await getJson(url); } catch (e) { return await getJson(WORKER + '/?url=' + encodeURIComponent(url)); }
+  try { return await getJson(url); } catch (e) { return await getJson(WORKER + '/?url=' + encodeURIComponent(url), KEY ? { headers: { 'X-Key': KEY } } : {}); }
 }
 
 // 今天成交量 ≥ 300 張、股價 ≥ 10 元的上市櫃普通股
@@ -253,8 +253,9 @@ async function main() {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
       lastScan = j.scan && j.scan.date;
-      // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑
-      if (process.env.SCHEDULED === '1' && j.pushed === today) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
+      // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
+      // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
+      if (process.env.SCHEDULED === '1' && (j.pushed === today || (j.ver && lastScan === today))) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
     } catch (e) { console.log('拿不到持倉：', e.message); }
   } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
 
@@ -353,17 +354,18 @@ async function main() {
     universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size },
     cands, nearMiss, positions: posUpd, hold, secs: Math.round((Date.now() - t0) / 1000),
   };
-  console.log(`完成：符合 ${cands.length} 檔（大盤${out.buyOk ? '多，可買' : '空，今天不買'}），持倉 ${posUpd.length} 檔，${out.secs} 秒`);
-  for (const c of cands.slice(0, 12)) console.log(`  ${c.code} ${c.name} 收 ${c.close} RSI2 ${c.rsi2} 60日 ${c.rs60}% 上限 ${c.limit} 停損 ${c.stop}`);
+  console.log(`完成：符合 ${cands.length} 檔（大盤日線${out.buyOk ? '多' : '空'}），${out.secs} 秒`);
+  // 執行紀錄是公開的：不印持倉檔數、限價和停損
 
   if (process.env.OUT) {
-    const pub = { ...out, positions: [] };    // 存成檔案時不放持倉（GitHub 是公開的）
+    const pub = { ...out, positions: [], hold: [] };    // 存成檔案時不放持倉和處理帳（GitHub 是公開的）
     fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true });
     fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1));
   }
   if (KEY) {
     const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
-    console.log('送到 Worker：HTTP', r.status, (await r.text()).slice(0, 200));
+    const a = await r.json().catch(() => ({}));
+    console.log('送到 Worker：HTTP', r.status, a.stale ? '日期比較舊，沒有存' : a.saved && !a.sent ? '已存好，推播沒成功，Worker 會補送' : a.ok ? '已存好' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }

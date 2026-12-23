@@ -13,10 +13,10 @@ const SYMS = {
   XLK: 'XLK', XLU: 'XLU', XLP: 'XLP', HYG: 'HYG', IEF: 'IEF', OIL: 'BZ=F', TWII: '^TWII',
 };
 
-async function getJson(url) {
+async function getJson(url, more = {}) {
   let last;
   for (let k = 0; k < 3; k++) {
-    try { const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    try { const r = await fetch(url, { headers: { ...UA, ...more }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     catch (e) { last = e; await sleep(1500 * (k + 1)); }
   }
   throw last;
@@ -26,7 +26,7 @@ async function getJson(url) {
 async function daily(sym, range = '5y') {
   const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=${range}`;
   let j;
-  try { j = await getJson(u); } catch (e) { j = await getJson(WORKER + '/?url=' + encodeURIComponent(u)); }
+  try { j = await getJson(u); } catch (e) { j = await getJson(WORKER + '/?url=' + encodeURIComponent(u), process.env.WAR_KEY ? { 'X-Key': process.env.WAR_KEY } : {}); }
   const r = j.chart.result[0];
   const off = (r.meta && r.meta.gmtoffset) || 0;
   const q = r.indicators.quote[0];

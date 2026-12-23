@@ -44,6 +44,7 @@ jobs:
           fi
       - name: 選股與追蹤
         env:
+          WAR_KEY: ${{ github.ref == 'refs/heads/main' && secrets.WAR_KEY || '' }}   # 證交所、櫃買直接連不上時，改走自己的 Worker 要用
           DATA: ${{ github.ref == 'refs/heads/main' && '/tmp/data' || '/tmp/demo' }}
           DEMO_DAYS: ${{ github.ref == 'refs/heads/main' && '0' || '25' }}
         run: node picks/run.js

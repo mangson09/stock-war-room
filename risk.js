@@ -23,11 +23,11 @@
   //   🟡 黃燈：兩個條件只符合一個 → 新倉風險減半（倍數 0.5）
   //   🔴 紅燈：日線空＋跌破季線 → 不開新倉，只處理持股（倍數 0）
   function regime(trend, close, ma60) {
-    if (!trend || close == null || ma60 == null) return { color: 'na', icon: '⚪', label: '資料不足', mult: 0.5, text: '盤勢資料不足，先保守處理：新倉風險減半' };
+    if (!trend || close == null || ma60 == null) return { color: 'na', icon: '⚪', label: '資料不足', mult: 0.5, text: '盤勢資料不足' };
     const above = close >= ma60;
-    if (trend === 1 && above) return { color: 'green', icon: '🟢', label: '綠燈', mult: 1, text: '大盤日線多、站上季線：新倉正常風險' };
-    if (trend === -1 && !above) return { color: 'red', icon: '🔴', label: '紅燈', mult: 0, text: '大盤日線空、跌破季線：不開新倉，只處理持股' };
-    return { color: 'yellow', icon: '🟡', label: '黃燈', mult: 0.5, text: `大盤${trend === 1 ? '日線多但跌破季線' : '日線空但還在季線上'}：新倉風險減半` };
+    if (trend === 1 && above) return { color: 'green', icon: '🟢', label: '綠燈', mult: 1, text: '大盤日線多、站上季線' };
+    if (trend === -1 && !above) return { color: 'red', icon: '🔴', label: '紅燈', mult: 0, text: '大盤日線空、跌破季線' };
+    return { color: 'yellow', icon: '🟡', label: '黃燈', mult: 0.5, text: `大盤${trend === 1 ? '日線多但跌破季線' : '日線空但還在季線上'}` };
   }
   function ma(bars, n) {
     if (!bars || bars.length < n) return null;

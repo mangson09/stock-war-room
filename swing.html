@@ -30,15 +30,16 @@
       <label class="fld">Worker 網址<input id="s-worker" style="width:300px" placeholder="https://stock-proxy.你的帳號.workers.dev"></label>
     </div>
     <div style="margin-top:8px"><button class="btn primary" onclick="saveSet()">儲存</button> <span id="s-msg" class="muted"></span></div>
-    <div class="muted" style="margin-top:6px">每筆風險：碰到停損時，大約賠總資金的幾 %。建議先用 0.5%，實際累積 30 筆之後再考慮調回 1%。</div>
+    <div class="muted" style="margin-top:6px">每筆風險：碰到停損時，大約賠總資金的幾 %。目前不開新倉，這個數字只用來看風險。</div>
+    <div style="margin-top:12px"><b>推播測試</b>　<button class="btn" onclick="testPush()">送一則測試訊息</button> <span id="t-msg" class="muted"></span></div>
+    <div style="margin-top:12px"><b>備份</b>（持倉、交易紀錄、掛單表）　<button class="btn" onclick="bkDown()">下載備份到這台電腦</button> <label class="btn">選備份檔來檢查<input type="file" accept=".json" style="display:none" onchange="bkCheck(this)"></label></div>
+    <div class="muted" style="margin-top:4px">備份檔裡有你的持股和成本，請存在自己的電腦，不要放到公開或共用的資料夾。</div>
+    <div id="bk-msg" class="muted" style="margin-top:4px"></div>
   </div>
 
   <div id="status"></div>
   <div id="regime"></div>
   <div class="stats" id="stats"></div>
-
-  <h2>🟢 明天買進名單 <span class="sub" id="cand-sub"></span></h2>
-  <div id="cands"></div>
 
   <h2 id="pos">📌 我的持倉 <span class="sub" id="pos-sub"></span></h2>
   <div id="pos-list"></div>
@@ -46,8 +47,12 @@
   <h2>📒 交易紀錄 <span class="sub" id="log-sub"></span></h2>
   <div id="log"></div>
 
+  <h2 id="cand-h">👀 觀察名單 <span class="sub" id="cand-sub"></span></h2>
+  <div id="cands"></div>
+
   <h2>📖 規則</h2>
   <div class="notice" style="margin-top:0">
+    <b>🚫 目前不開新倉、不加碼，下面的進場、買法和部位都暫停使用</b>，只留作紀錄；出場規則照常。<br>
     <b>進場（每天收盤後判斷，隔天開盤買）：</b>① 個股日線 Target Trend 多 ② RSI(2) 收盤 &lt; 25（強勢股短暫回檔）③ 加權指數日線 Target Trend 多 ④ 個股 60 日漲幅比大盤強。
     選股池是成交值前 200 大＋73 檔核心股。同一天好幾檔時，先買 60 日最強的。<br>
     <b>買法：</b>08:30～09:00 掛零股限價（昨收 +3% 以內），09:00 第一次撮合。09:05 還沒成交就刪單，不追。<br>
@@ -112,7 +117,9 @@ function render() {
     $('regime').innerHTML = '<div class="notice">還沒有收盤掃描資料。GitHub 每個交易日 14:45 左右會自動掃描一次。</div>';
   } else {
     const m = sc.market;
-    $('regime').innerHTML = sc.buyOk
+    $('regime').innerHTML = !W.canBuy(S)
+      ? `<div class="regime stop"><div class="big">🚫 ${W.NO_BUY}</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線${m.trend === 1 ? '多' : '空'}，只當觀察。已買的照停損線處理</div></div>`
+      : sc.buyOk
       ? `<div class="regime go"><div class="big">✅ 可以買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>多方</b>，${m.flip ? W.md(m.flip) + ' 翻多' : ''}<br>日線收盤跌破 <b>${W.idx(m.lower)}</b> 就暫停買進（已買的照停損線處理）</div></div>`
       : `<div class="regime stop"><div class="big">⛔ 今天不買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>空方</b>${m.flip ? '，' + W.md(m.flip) + ' 翻空' : ''}<br>日線收盤站上 <b>${W.idx(m.upper)}</b> 才恢復買進；已買的照停損線處理，不因大盤翻空就賣</div></div>`;
   }
@@ -120,10 +127,10 @@ function render() {
   const cash = W.cashLeft(P);
   const inv = P.reduce((a, p) => a + p.price * p.shares, 0);
   $('stats').innerHTML = [
-    ['持倉', `${P.length} / 8`, `空位 ${Math.max(0, 8 - P.length)} 格`],
+    ['持倉', `${P.length} / 8`, W.canBuy(S) ? `空位 ${Math.max(0, 8 - P.length)} 格` : W.NO_BUY],
     ['每筆風險', cfg.risk + '%', cfg.capital ? `碰到停損約賠 ${W.money(cfg.capital * cfg.risk / 100)}` : '到 ⚙ 設定填總資金'],
     ['已投入', cfg.capital ? `${(inv / cfg.capital * 100).toFixed(0)}%` : '-', cfg.capital ? `剩現金 ${W.money(cash)}` : ''],
-    ['已實現筆數', st ? `${st.n} 筆` : '0 筆', `滿 30 筆再檢討風險 %`],
+    ['已實現筆數', st ? `${st.n} 筆` : '0 筆', '扣成本後'],
     ['勝率', st ? st.win.toFixed(0) + '%' : '-', '回測約 42～45%'],
   ].map(([k, v, s]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   renderCands(); renderPos(); renderLog();
@@ -133,6 +140,12 @@ function renderCands() {
   const sc = S.scan, P = S.positions;
   if (!sc) { $('cands').innerHTML = ''; return; }
   const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
+  if (!W.canBuy(S)) {      // 只留唯讀觀察：沒有限價、股數、停損，也沒有「已買」按鈕
+    $('cand-sub').textContent = `${W.md(sc.date)} 收盤，符合條件 ${list.length} 檔`;
+    $('cands').innerHTML = `<details><summary class="muted" style="cursor:pointer">點開看（只觀察，不是買進建議）</summary>${list.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>RSI2</th><th>60 日漲幅</th></tr>${list.map(c => `<tr><td>${W.esc(c.name)} ${W.esc(c.code)}</td><td>${W.px(c.close)}</td><td>${c.rsi2.toFixed(1)}</td><td>${W.pct(c.rs60)}</td></tr>`).join('')}</table></div>` : '<div class="muted">沒有</div>'}</details>`;
+    return;
+  }
+  $('cand-h').firstChild.textContent = '🟢 明天買進名單 ';
   const free = Math.max(0, 8 - P.length);
   $('cand-sub').textContent = `${W.md(sc.date)} 收盤掃描 ${sc.universe.fresh} 檔 → 符合 ${list.length} 檔　依 60 日強度排序`;
   if (!list.length) {
@@ -179,7 +192,7 @@ function alertBox(msg) { $('status').innerHTML = `<div class="notice err">${W.es
 function renderPos() {
   const P = S.positions;
   $('pos-sub').textContent = P.length ? `${P.length} / 8 檔・停損線每天收盤後自動上調${W.marketOpen() ? '・現價每 30 秒更新' : ''}` : '';
-  const manual = `<details style="margin-top:10px;font-size:12.5px"><summary class="muted" style="cursor:pointer">＋ 手動新增（不在名單上的買進）</summary>
+  const manual = `<details style="margin-top:10px;font-size:12.5px"><summary class="muted" style="cursor:pointer">＋ 補登以前已經成交的持倉（只是記錄，不是下單）</summary>
     <form class="inline show" onsubmit="doManual(event)"><div class="f">
       <label class="fld">代號<input name="code" placeholder="2330"></label><label class="fld">名稱<input name="name"></label>
       <label class="fld">市場<select name="mkt"><option value="tse">上市</option><option value="otc">上櫃</option></select></label>
@@ -187,7 +200,7 @@ function renderPos() {
       <label class="fld">股數<input name="shares" inputmode="numeric"></label></div>
       <div class="muted" style="margin-top:6px">ATR 和停損線會在下一次收盤掃描時自動算出來。</div>
       <div class="actions"><button class="btn primary">新增</button></div></form></details>`;
-  if (!P.length) { $('pos-list').innerHTML = `<div class="notice" style="margin-top:0">目前沒有波段持倉。在上面的名單按「✓ 已買」就會出現在這裡。</div>${manual}`; return; }
+  if (!P.length) { $('pos-list').innerHTML = `<div class="notice" style="margin-top:0">目前沒有波段持倉。</div>${manual}`; return; }
   $('pos-list').innerHTML = `<div class="grid">${P.map(p => {
     const lv = LIVE[p.code], now = lv ? lv.z : p.last;
     const stop = W.liveStop(p, lv), exd = stop !== p.stop, An = p.A * (p.adj || 1);   // 除權息後，ATR 也換算成現在的價格
@@ -261,12 +274,42 @@ function renderLog() {
   $('log-sub').textContent = `${st.n} 筆・勝率 ${st.win.toFixed(0)}%・賺的平均 ${W.pct(st.avgWin)}・賠的平均 ${W.pct(st.avgLoss)}・合計 ${W.money(st.pnl)}`;
   const prog = Math.min(100, st.n / 30 * 100);
   $('log').innerHTML = `<div class="notice" style="margin:0 0 10px">累積 <b>${st.n} / 30</b> 筆<div class="bar"><i style="width:${prog}%"></i></div>
-    ${st.n >= 30 ? (st.win >= 35 && st.avgWin > -st.avgLoss * 1.4 ? '✅ 已滿 30 筆，成績跟回測差不多，可以考慮把每筆風險調高到 0.75～1%。' : '⚠ 已滿 30 筆，但成績比回測差，先維持 0.5%，回頭檢查有沒有照規則執行。') : '滿 30 筆之前先維持小風險，重點是「每一筆都照規則」。'}
+    ${st.n >= 30 ? (st.win >= 35 && st.avgWin > -st.avgLoss * 1.4 ? '已滿 30 筆，成績跟回測差不多。' : '⚠ 已滿 30 筆，但成績比回測差，回頭檢查有沒有照規則執行。') : '重點是「每一筆都照規則」。'}
     　平均每筆 ${W.pct(st.avg)}${st.avgR != null ? `・平均 ${st.avgR.toFixed(2)}R（1R = 碰到初始停損賠的金額）` : ''}</div>
   <div class="table-wrap"><table><tr><th>股票</th><th>買進</th><th>賣出</th><th>天數</th><th>報酬（扣成本）</th><th>R</th><th>損益</th><th>原因</th></tr>
   ${C.map(t => `<tr><td>${W.esc(t.name)} ${t.code}</td><td>${W.md(t.date)} @${W.px(t.price)}</td><td>${W.md(t.sellDate)} @${W.px(t.sellPrice)}</td><td>${t.days || '-'}</td>
     <td class="${t.retPct >= 0 ? 'up' : 'down'}">${W.pct(t.retPct)}</td><td>${t.R != null ? t.R.toFixed(2) : '-'}</td><td>${W.money(t.pnl || 0)}</td><td>${W.esc(t.why)}</td></tr>`).join('')}
   </table></div>`;
+}
+
+async function testPush() {
+  $('t-msg').textContent = '送出中…';
+  try { const j = await W.call('/test', {}); $('t-msg').textContent = `✅ 已送出，請看 Telegram（程式版本 ${j.ver}）`; } catch (e) { $('t-msg').textContent = '⚠ ' + e.message; }
+}
+async function bkDown() {
+  try {
+    const b = await W.call('/backup/export'), a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: 'application/json' }));
+    a.download = `war-room-backup-${W.todayYmd()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $('bk-msg').textContent = `✅ 已下載：持倉 ${b.data.positions.length} 筆、交易紀錄 ${b.data.closed.length} 筆、掛單表 ${b.data.orders ? b.data.orders.rows.length : 0} 檔`;
+  } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
+}
+let BK = null;
+async function bkCheck(inp) {
+  const f = inp.files[0]; inp.value = ''; BK = null;
+  if (!f) return;
+  try {
+    let backup; try { backup = JSON.parse(await f.text()); } catch (e) { throw new Error('這不是備份檔'); }
+    const r = await W.call('/backup/restore', { backup });
+    BK = { backup, rev: r.rev };
+    const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
+    $('bk-msg').innerHTML = `備份檔沒問題（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉。<br>` : ''}還原前會自動存一份現在的資料。<br><button class="btn bad" onclick="bkRestore()">確定還原</button>`;
+  } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
+}
+async function bkRestore() {
+  if (!BK) return;
+  const x = BK; BK = null;
+  try { await W.call('/backup/restore', { ...x, confirm: true }); $('bk-msg').textContent = '✅ 已還原。持倉會先標「先核對」，下一次收盤掃描後恢復正常。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
 
 load();

@@ -24,14 +24,20 @@
       `<a class="btn${href === here ? ' on' : ''}" href="${href}" style="text-decoration:none">${label}</a>`).join(' ');
   }
 
-  function worker() { return ((typeof localStorage !== 'undefined' && localStorage.getItem('ttProxy')) || DEFAULT_WORKER).trim().replace(/\/+$/, ''); }
+  // 密碼只會送到自己帳號底下的 Worker。以前別人給的連結（?proxy=...）可以把這裡換成別的網站，密碼就會被送過去
+  const MY_WORKER = /^https:\/\/[a-z0-9-]+\.mangshin\.workers\.dev$/;
+  function worker() {
+    const w = ((typeof localStorage !== 'undefined' && localStorage.getItem('ttProxy')) || DEFAULT_WORKER).trim().replace(/\/+$/, '');
+    return MY_WORKER.test(w) ? w : DEFAULT_WORKER;
+  }
   function getKey() { return localStorage.getItem('warKey') || ''; }
   function setKey(k) { if (k) localStorage.setItem('warKey', k.trim()); else localStorage.removeItem('warKey'); }
 
-  async function api(path, body) {
+  const api = (path, body) => call('/swing/' + path, body);
+  async function call(path, body) {
     const k = getKey();
     if (!k) { const e = new Error('還沒輸入戰情室密碼'); e.code = 'nokey'; throw e; }
-    const r = await fetch(worker() + '/swing/' + path, {
+    const r = await fetch(worker() + path, {
       method: body ? 'POST' : 'GET', cache: 'no-store',
       headers: { 'X-Key': k, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -44,6 +50,17 @@
       throw e;
     }
     return j;
+  }
+
+  // 目前可不可以開新倉：一定要 Worker 明確說可以才算，讀不到、舊版 Worker 都當作不行（Manson 2026-12-23 裁示）
+  const NO_BUY = '目前不開新倉、不加碼';
+  function canBuy(state) { return !!(state && state.cfg && state.cfg.newBuys === true); }
+  // 不開新倉期間，雷達只留市場狀態。跟 worker.js 的 radarSafe 同一套，改這裡要一起改
+  function radarSafe(b, allow) {
+    if (!b || allow) return b;
+    const long = b.tt && b.tt.trend === 1, low = ['red', 'orange'].includes((b.state || {}).lvl);
+    return { ...b, head: low ? '防守，反彈減碼' : long ? '大盤偏多，只觀察' : '觀望',
+      A: { ...b.A, swingMult: 0, swing: `${NO_BUY}。大盤日線${long ? '多' : '空'}，只當觀察。` } };
   }
 
   // 台股升降單位
@@ -161,6 +178,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { renderNav, worker, getKey, setKey, api, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

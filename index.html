@@ -85,25 +85,34 @@ function renderRadar() {
   ${b.hist ? `<div class="muted" style="margin-top:6px">最近 20 天：${b.hist.map(h => `<span title="${h.d} 分數 ${h.s}">${({ green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' })[h.l]}</span>`).join('')}</div>` : ''}`;
 }
 
+let SEQ = 0;     // 只認最後一次發出的讀取：比較早發出、比較晚回來的舊回覆不用
 async function load() {
-  const radar = loadRadar();
-  try { S = await W.api('state'); $('status').innerHTML = ''; }
-  catch (e) {
-    S = null;
-    $('status').innerHTML = `<div class="notice err">${e.code === 'nokey' || e.code === 'badkey'
-      ? `${e.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
-      : '讀不到資料：' + W.esc(e.message)}</div>`;
+  const my = ++SEQ, radar = loadRadar();
+  const slow = setTimeout(() => { if (my === SEQ) { S = null; $('status').innerHTML = '<div class="notice err">⏳ 還在重新讀取，先不要照之前看到的內容操作</div>'; render(); renderRadar(); } }, 3000);
+  let n = null, err = null;
+  try { n = await W.api('state'); } catch (e) { err = e; }
+  clearTimeout(slow);
+  if (my !== SEQ) return;
+  S = n;
+  if (err) {
+    $('status').innerHTML = `<div class="notice err">${err.code === 'nokey' || err.code === 'badkey'
+      ? `${err.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
+      : '讀不到資料：' + W.esc(err.message)}</div>`;
   }
-  if (S && S.positions.length) { try { LIVE = await W.livePrices(S.positions); } catch (e) { LIVE = {}; } }
   render();
+  if (S && S.positions.length) {
+    let L = {};
+    try { L = await W.livePrices(S.positions); } catch (e) { /* 拿不到即時價就用收盤價 */ }
+    if (my !== SEQ) return;
+    LIVE = L; render();
+  }
   radar.then(renderRadar);     // 限制設定讀到之後再畫一次
 }
 
 function render() {
   renderTimeline();
   if (!S) { $('regime').innerHTML = `<div class="regime stop"><div class="big">🚫 ${W.NO_BUY}</div><div class="meta">資料沒有更新，先不要照之前看到的內容操作</div></div>`; $('todo').innerHTML = ''; $('hold').innerHTML = ''; $('todo-sub').textContent = ''; return; }
-  if (S.safe) $('status').innerHTML = '<div class="notice err">⚠ 戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，請自己用券商 App 核對價格和停損。</div>';
-  if (S.locked) $('status').innerHTML = '<div class="notice err">⚠ 上一次還原沒有完成，停損提醒都先停掉。請到波段帳頁「⚙ 設定」按「恢復到還原前」。</div>';
+  $('status').innerHTML = W.stopNote(S) + W.pushNote(S);
   const sc = S.scan, P = S.positions;
   if (sc) {
     const m = sc.market;
@@ -123,7 +132,8 @@ function render() {
     if (chk) sell.push(`🟡 <b>${W.esc(p.name)}</b> 先核對，不要直接照舊的停損線賣：${W.esc(chk)}${p.broke ? `（${W.md(p.lastDate)} 收盤曾跌破當時的停損線）` : ''}`);
     else if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> 收盤跌破停損線 ${W.px(p.stop)} → 開盤前掛零股賣出`);
     else if (p.expire || W.heldDays(p, lv) >= 60 || p.expireTomorrow) sell.push(`⏰ <b>${W.esc(p.name)}</b> ${p.expire || W.heldDays(p, lv) >= 60 ? '已' : '下一個有成交的交易日'}滿 60 天 → 當天 13:20 前賣出`);
-    else if (lv && lv.bid && now < stop) sell.push(`🟡 <b>${W.esc(p.name)}</b> 現在沒有成交價，買價 ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 先核對，等真的成交價`);
+    else if (lv && W.quoteDoubt(lv) && now < stop) sell.push(`🟡 <b>${W.esc(p.name)}</b> ${W.quoteDoubt(lv)}，${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 先核對，等真的成交價`);
+    else if (lv && now < stop && W.closedToday()) sell.push(`🟡 <b>${W.esc(p.name)}</b> 收盤 ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 今天已收盤，等收盤整理確認要不要處理`);
     else if (lv && now < stop) sell.push(`🔴 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 13:20 還在下面就賣`);
     else if (stop && now / stop < 1.02) sell.push(`🟠 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)}，離停損線 ${W.px(stop)} 不到 2%`);
   }

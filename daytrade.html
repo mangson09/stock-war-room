@@ -201,11 +201,17 @@ body.canbuy .nobuy { display: none; }
 // 可不可以開新倉：Worker 明確說可以才算，讀不到就當作不行
 let CAN_BUY = false;
 // 每 5 分鐘重讀一次：改成限制、或讀不到，就把進場價和股數撤掉
+let allowSeq = 0;     // 只認最後一次發出的讀取
+function setAllow(on) {
+  if (on === CAN_BUY) return;
+  CAN_BUY = on; document.body.classList.toggle('canbuy', CAN_BUY); render(); renderTop(); renderMarketNight();
+}
 async function readAllow() {
+  const my = ++allowSeq, slow = setTimeout(() => { if (my === allowSeq) setAllow(false); }, 3000);     // 3 秒沒回來先當作不行
   let now = false;
   try { now = WAR.canBuy(await WAR.api('state')); } catch (e) { /* 讀不到 = 不行 */ }
-  if (now === CAN_BUY) return;
-  CAN_BUY = now; document.body.classList.toggle('canbuy', CAN_BUY); render(); renderTop(); renderMarketNight();
+  clearTimeout(slow);
+  if (my === allowSeq) setAllow(now);
 }
 readAllow(); setInterval(readAllow, 5 * 60000);
 // 觀察模式：把「可做多、進場」這類字句換成只描述現象

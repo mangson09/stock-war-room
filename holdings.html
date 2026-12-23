@@ -310,10 +310,9 @@ async function loadLive() {
       const sym = proxyOf ? { code: proxyOf.code + ':proxy' } : ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
       if (!sym) return;
       const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
-      let z = num(m.z);
-      if (z == null && m.b) z = num(String(m.b).split('_')[0]);   // 剛好沒成交時，用最佳買價
-      if (z == null) return;
-      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) || Date.now() };
+      const z = num(m.z);
+      if (z == null || !parseInt(m.tlong, 10)) return;   // 只用真的成交價和成交時間，買價不能補進 K 棒算翻多翻空
+      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) };
     });
     liveOk = Object.keys(live).length > 0;
   } catch (e) { liveOk = false; }

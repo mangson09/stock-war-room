@@ -142,6 +142,13 @@ async function backtest(days, P) {
   console.log(out.join('\n'));
 }
 
+// 公開的檔案和執行紀錄只准放這幾個欄位（之後新增的欄位不會自動跟著公開）
+function publicOut(o) {
+  const pick = (x, K) => (x ? Object.fromEntries(K.filter(k => k in x).map(k => [k, x[k]])) : x);
+  return { ...pick(o, ['v', 'mode', 'date', 'made', 'score', 'bottom']), state: pick(o.state, ['icon', 'label', 'lvl']), tt: pick(o.tt, ['trend']),
+    lights: (o.lights || []).map(x => pick(x, ['id', 'key', 'name', 'group', 'v', 'w'])), tw: pick(o.tw, ['close', 'value']), hist: (o.hist || []).map(x => pick(x, ['d', 's', 'l'])) };
+}
+
 async function main() {
   const mode = process.argv[2] || 'eve';
   // 每日模式：資料快取不見時只補最近約 9 個月（燈號最多用到 60 天）；回測從 2024-10 開始
@@ -179,7 +186,7 @@ async function main() {
     hist: D.slice(-20).map((x, k) => { const e = R.evaluate(D, D.length - 20 + k, P, 'morn'); return { d: x.date, s: e.score, l: e.state.lvl }; }),
   };
   // 公開的紀錄和檔案只放市場狀態，不放操作建議（進場、照名單買、加減碼）
-  const { A, head, change, triggers, ...pub } = out;
+  const pub = publicOut(out);
   console.log(JSON.stringify(pub, null, 1));
   if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1)); }
   if (KEY) {
@@ -190,4 +197,5 @@ async function main() {
   }
 }
 
-main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+module.exports = { publicOut };

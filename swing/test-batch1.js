@@ -227,11 +227,11 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   r = await req(E, '/backup/restore', { body: { backup: bk, rev, confirm: true } });
   ok('檢查之後資料變了：拒絕還原', r.status === 409, r.t);
   r = await req(E, '/backup/restore', { body: { backup: bk } });
-  r = await req(E, '/backup/restore', { body: { backup: bk, rev: r.j && r.j.rev, confirm: true } });
+  E.env.MAINT = '維護中'; r = await req(E, '/backup/restore', { body: { backup: bk, rev: r.j && r.j.rev, confirm: true } }); delete E.env.MAINT;
   const rp = E.kv.swing.positions[0] || {};
   ok('還原：持倉、交易紀錄、掛單表都回來，數字一樣', r.j.restored && rp.id === 'a' && rp.price === 100 && rp.shares === 777 && rp.stop === 90 && E.kv.swing.closed[0].pnl === 1000 && E.kv.orders.rows[0].stop === 90, E.kv.swing);
   ok('還原前的資料另存一份', Object.keys(E.kv).some(k => k.startsWith('bk:pre-') && E.kv[k].data.positions.length === 2), Object.keys(E.kv));
-  ok('還原不送任何通知、不改收盤名單、清掉舊提醒', E.sent.length === 0 && E.kv.swing.scan.date === D && E.kv.swing.pushed === PREV && !E.kv.swingFired.pend, E.kv.swingFired);
+  ok('還原不送任何通知、不改收盤名單、不動送出紀錄', E.sent.length === 0 && E.kv.swing.scan.date === D && E.kv.swing.pushed === PREV && !!E.kv.swingFired, E.kv.swingFired);
   E.rows = Q(85); await go(E, at('13:21', '2026-12-23'), () => W.swingIntraday(E.env, at('13:21', '2026-12-23')));
   ok('還原後的停損線：只叫你核對，不叫賣', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);
   const pv = (await req(E, '/swing/state')).j.positions[0].pv;
@@ -242,8 +242,8 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
 
   log('── 七、每分鐘排程整體跑一次');
   E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}) }); E.rows = Q(100, 100, { h: '101', l: '99' });
-  const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); await Promise.all(jobs); });
-  ok('十個檢查都能一起跑，沒事就不推播', jobs.length === 10 && E.sent.length === 0, [jobs.length, E.sent]);
+  const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); for (const p of jobs) await p; });
+  ok('十個檢查都能一起跑，沒事就不推播', jobs.length === 11 && E.sent.length === 0, [jobs.length, E.sent]);
 
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`);
   process.exit(bad ? 1 : 0);

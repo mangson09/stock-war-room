@@ -2,11 +2,11 @@
  * 戰情室 Worker「安全退回版」：新版上線後出問題時，把這一份整個貼到 Cloudflare 就能先停在安全的狀態。
  * 不要貼回更早的版本：舊版會重新推播買進名單，也會把舊的停損文字補送出來。
  *
- * 這一版會做的：讀即時價（網頁要用）、讓你看持倉和下載備份、交易日 08:45 和 13:20 各發一則「自動提醒停用中」。
- * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動。
+ * 這一版會做的：讀即時價（網頁要用）、讓你看持倉和下載備份、平日 08:45 和 13:20 各發一則「自動提醒停用中」（只分平日和週末，國定假日也會發）。
+ * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24';
+const VERSION = 'safe-2026-12-24b';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -113,6 +113,8 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    // 留下記號：之後換回正常版時，停用之前和停用期間的事件不會補發
+    ctx.waitUntil((async () => { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now() })); })().catch(e => console.log('安全模式記號寫不進去，下一分鐘再試', e.message)));
     ctx.waitUntil(notice(env, event.scheduledTime || Date.now()).catch(e => console.log('安全模式提醒錯誤', e.message)));
   },
 };
@@ -134,7 +136,7 @@ async function swingState(env) {
   };
 }
 
-// 交易日 08:45 和 13:20 各提醒一次「今天沒有自動提醒」。不確定有沒有送到就不再送；明確失敗每分鐘再試，最多 5 次
+// 平日 08:45 和 13:20 各提醒一次「今天沒有自動提醒」。不確定有沒有送到就不再送；明確失敗每分鐘再試，最多 5 次
 async function notice(env, now) {
   if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID) return;
   const t = new Date(now + 8 * 3600e3), min = t.getUTCHours() * 60 + t.getUTCMinutes(), dow = t.getUTCDay();

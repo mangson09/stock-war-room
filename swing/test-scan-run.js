@@ -6,6 +6,9 @@
 process.env.WAR_KEY = 'k'; process.env.WORKER_URL = 'https://w.example'; process.env.NO_WAIT = '1'; delete process.env.OUT;
 const { load, mk, P } = require('./fake.js');
 const { main, ymd } = require('./scan.js');
+// 時鐘固定在 2026-12-22（二）15:00，不受執行時間影響
+const RealDate = Date, FIX = RealDate.parse('2026-12-22T15:00:00+08:00');
+globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIX); } static now() { return FIX; } };
 const DAY = 86400e3, day = d => ymd(Date.now() - d * DAY), log = console.log;
 const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [], volume: [] };
   for (let i = 500; i >= 0; i--) { const c = 100 + Math.sin(i) * 0.5; ts.push(Date.parse(day(i) + 'T09:00:00+08:00') / 1000); q.open.push(c); q.high.push(c + 1); q.low.push(c - 1); q.close.push(c); q.volume.push(5e6); }

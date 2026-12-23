@@ -108,6 +108,26 @@
     return c.capital - (positions || []).reduce((a, p) => a + p.price * p.shares, 0);
   }
 
+  // 成交時間、這個價格能不能拿來叫人動作：跟 worker.js 的 tradeAt、quoteDoubt 同一套，改這裡要一起改
+  function tradeAt(m) {
+    const a = parseInt(m.tlong, 10) || null, d = String(m.d || ''), t = String(m.t || '');
+    const b = /^\d{8}$/.test(d) && /^\d\d:\d\d:\d\d$/.test(t) ? Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T${t}+08:00`) || null : null;
+    return a && b ? Math.min(a, b) : a || b;
+  }
+  function quoteDoubt(lv) {
+    if (!lv) return '';
+    if (lv.bid) return '現在沒有成交價，只有買價';
+    const now = Date.now(), hm = t => new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+    if (!lv.t) return '沒有成交時間，不能確定是不是現在的價格';
+    if (lv.t > now + 120000) return '成交時間比現在還晚，資料有問題';
+    const d = new Date(now + 8 * 3600e3), day0 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 8 * 3600e3, w = d.getUTCDay();
+    // 盤中跟現在比，收盤後跟 13:30 比；開盤前和週末看到的本來就是上一個交易日的價格
+    if (w >= 1 && w <= 5 && now >= day0 + 555 * 60000 && Math.min(now, day0 + 810 * 60000) - lv.t > 15 * 60000) return `成交價停在 ${hm(lv.t)}，可能不是最新的`;
+    return '';
+  }
+  // 13:30 收盤了沒（收盤後不能再寫「13:20 還在下面就賣」）
+  function closedToday() { const d = new Date(Date.now() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810; }
+
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {
     if (!list.length) return {};
@@ -121,7 +141,7 @@
       const traded = z > 0 || parseFloat(m.v) > 0;
       const bid = !(z > 0);
       if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, bid, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: parseInt(m.tlong, 10) };
+      if (z > 0) out[m.c] = { z, bid, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
     }
     return out;
   }
@@ -152,6 +172,23 @@
     if (!p.stop && p.lastDate && p.lastDate < today) return '還沒有停損線';
     return '';
   }
+  // 推播狀態提示：哪一則沒送到、不確定、已停止補送
+  function pushNote(s) {
+    const L = [], pu = s && s.push, sc = s && s.scan, lost = (s && s.lost) || {};
+    if (pu && sc && pu.id === sc.date && pu.status !== 'sent')
+      L.push(`${md(sc.date)} 的收盤整理${pu.status === 'void' ? '因為安全模式沒有送出' : pu.unsure || pu.status !== 'failed' ? '可能已經送到，也可能沒有' + (pu.extra ? '，已停止補送' : '') : '沒有推播成功'}，請直接看波段帳頁。`);
+    if (lost.unsure) L.push(`今天有 ${lost.unsure} 則提醒不確定有沒有送到，請直接看持倉、掛單表和券商 App。`);
+    if (lost.failed) L.push(`今天有 ${lost.failed} 則提醒沒有送成功，請直接看持倉、掛單表和券商 App。`);
+    return L.length ? `<div class="notice err">⚠ ${L.join('<br>⚠ ')}</div>` : '';
+  }
+  // 停用中的提示：安全模式、維護模式、還原沒做完
+  function stopNote(s) {
+    const t = s.safe ? '戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，資料只能看和下載備份。請自己用券商 App 核對價格和停損。'
+      : s.undone ? `上一次還原沒有完成，資料先鎖住，不會有停損提醒。請到波段帳頁「⚙ 設定」按「恢復到還原前」。`
+      : s.maint ? '維護模式中：資料只能看，自動提醒全部停用。做完還原後，要到 Cloudflare 刪掉 MAINT 變數才會恢復。'
+      : s.locked ? '資料先鎖住，不會有停損提醒。' : '';
+    return t ? `<div class="notice err">⚠ ${t}</div>` : '';
+  }
   // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）
   function heldDays(p, lv) {
     const today = todayYmd(), live = lv && lv.traded && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
@@ -179,6 +216,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

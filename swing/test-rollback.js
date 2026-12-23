@@ -10,7 +10,7 @@ const { D, PREV, at, load, mk, go, caller, P, Q } = require('./fake.js');
   let n = 0, bad = 0;
   const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x).slice(0, 500)); };
   const S = await load([], path.join(__dirname, '..', 'worker-safe.js')), N = await load([]);
-  const day = async (W, E, list) => { for (const hm of list) { await go(E, at(hm), async () => { const w = []; await W.default.scheduled({ scheduledTime: at(hm) }, E.env, { waitUntil: p => w.push(p) }); await Promise.all(w); }); } };
+  const day = async (W, E, list) => { for (const hm of list) { await go(E, at(hm), async () => { const w = []; await W.default.scheduled({ scheduledTime: at(hm) }, E.env, { waitUntil: p => w.push(p) }); for (const p of w) await p; }); } };
   const cand = { code: '8888', name: '候選甲', mkt: 'tse', close: 50, limit: 51.5, stop: 46.5, A: 2, rsi2: 10, rs60: 30 };
   const base = () => ({
     swing: { scan: { v: 1, date: PREV, made: PREV + 'T07:00:00Z', buyOk: true, cands: [cand], nearMiss: [cand], hold: [], market: { date: PREV, close: 30000, trend: 1 }, universe: {} }, positions: [P({ broke: true })], closed: [], rev: 'r1', pushed: null },
@@ -23,7 +23,7 @@ const { D, PREV, at, load, mk, go, caller, P, Q } = require('./fake.js');
   const before = JSON.stringify(E.kv);
   await day(S, E, all);
   ok('安全版：整天只有兩則「自動提醒停用」', E.sent.length === 2 && E.sent.every(t => /安全模式/.test(t) && /不開新倉/.test(t)), E.sent);
-  ok('安全版：不連 GitHub、行情，不改原本的資料', !E.urls.some(u => !u.includes('telegram')) && (() => { const k = { ...E.kv }; delete k.safeNotice; return JSON.stringify(k) === before; })(), E.urls);
+  ok('安全版：不連 GitHub、行情，不改原本的資料', !E.urls.some(u => !u.includes('telegram')) && (() => { const k = { ...E.kv }; delete k.safeNotice; delete k.safeMode; return JSON.stringify(k) === before; })(), E.urls);
   E = mk(base()); E.tg = ['fail', 'fail', 'ok']; await day(S, E, ['08:45', '08:46', '08:47', '08:48', '08:49']);
   ok('安全版：明確失敗會再試，成功就停', E.sent.length === 1 && E.calls === 3, [E.calls, E.sent]);
   E = mk(base()); E.tg = 'timeout'; await day(S, E, ['08:45', '08:46', '08:47', '08:48']);

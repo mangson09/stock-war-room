@@ -34,6 +34,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
         return J(w.j || { error: w.t }, w.status);
       }
       const now = o.live ? o.live.st : st;
+      if (u.pathname === '/swing/state' && o.live && o.live.wait && o.live.wait.length) await new Promise(f => setTimeout(f, o.live.wait.shift()));
       if (u.pathname === '/swing/state') return now ? J(now) : J({ error: '壞了' }, 500);
       if (u.pathname === '/radar/state') return J({ radar });
       if (u.pathname === '/orders') return J({ rows: [] });
@@ -100,9 +101,36 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
   for (const page of ['index.html', 'swing.html']) {
     const st = state({ cfg: { newBuys: false } }); st.positions[0].broke = false;
     x = await open(page, st);
-    await x.p.evaluate(() => { LIVE = { 9999: { z: 80, bid: true, traded: true, y: 88, u: 96, w: 79 } }; render(); });
+    await x.p.evaluate(() => { LIVE = { 9999: { z: 80, bid: true, traded: true, t: Date.now(), y: 88, u: 96, w: 79 } }; render(); });
     t = await x.text();
     ok(`${page}：只有買價低於停損線時寫先核對`, /先核對/.test(t) && !/還在下面就賣/.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
+  }
+  // ── 28 號檔：回覆延遲、先後顛倒、只有推播狀態變、成交時間過期 ──
+  for (const page of ['swing.html', 'index.html', 'daytrade.html']) {
+    const live = { st: yes, wait: [] }; x = await open(page, null, { live });
+    const act = () => x.p.evaluate(pg => { const vis = e => e.checkVisibility({ visibilityProperty: true }); if (pg === 'daytrade.html') return CAN_BUY; return [...document.querySelectorAll(pg === 'swing.html' ? '#cands *, #regime *, .card .tag' : '#todo *, #regime .go')].some(e => vis(e) && /51.5|可以買|賣出|明天買進/.test(e.textContent)); }, page);
+    const go = pg => (pg === 'daytrade.html' ? readAllow() : load(true));
+    const had = await act(); if (page === 'swing.html') await x.p.evaluate(() => { document.querySelector('#pos-list input').value = '123'; });
+    live.wait = [4500]; await x.p.evaluate(`void (${go})('${page}')`); await x.p.waitForTimeout(3600);
+    ok(`${page}：重讀 3 秒還沒回來，舊的動作先蓋掉`, had && !(await act()), [had, await act()]);
+    if (page === 'swing.html') { await x.p.waitForTimeout(1500); ok('swing.html：回來之後資料沒變，填到一半的字還在', await x.p.evaluate(() => document.querySelector('#pos-list input').value) === '123' && await act(), x.errs.join()); } else await x.p.waitForTimeout(1500);
+    // 先發出的（允許）比較晚回來，後發出的（限制）先回來
+    live.wait = [1200, 0]; await x.p.evaluate(`void (${go})('${page}')`); await x.p.waitForTimeout(150); live.st = no; await x.p.evaluate(`void (${go})('${page}')`); await x.p.waitForTimeout(1800);
+    const buy = page === 'daytrade.html' ? await x.p.evaluate(() => CAN_BUY) : /51.5|可以買/.test(await x.text());
+    ok(`${page}：比較早發出、比較晚回來的「允許」不採用`, !buy && !x.errs.length, x.errs.join() || await x.text()); await x.ctx.close();
+  }
+  for (const page of ['swing.html', 'index.html']) {
+    const live = { st: { ...no, push: { id: day(1), status: 'sending', tries: 1 } } }; x = await open(page, null, { live }); const a = await x.p.innerText('#status');
+    live.st = { ...no, push: { id: day(1), status: 'failed', tries: 2, unsure: 1, extra: 1 }, lost: { unsure: 2, failed: 0 } }; await x.p.evaluate(() => load(true)); await x.p.waitForTimeout(300); const b2 = await x.p.innerText('#status');
+    live.st = { ...no, push: { id: day(1), status: 'sent' } }; await x.p.evaluate(() => load(true)); await x.p.waitForTimeout(300); const c = await x.p.innerText('#status');
+    ok(`9 ${page}：持倉沒變、只有推播狀態變，提示也會更新`, /可能/.test(a) && /已停止補送/.test(b2) && /2 則提醒不確定/.test(b2) && c === '', [a, b2, c]);
+    live.st = { ...no, safe: true, rev: 'safe-1', scan: null }; await x.p.evaluate(() => load(true)); await x.p.waitForTimeout(300); ok(`${page}：已經開著的分頁也認得出安全模式`, /安全模式/.test(await x.p.innerText('#status')) && !x.errs.length, x.errs.join()); await x.ctx.close();
+  }
+  for (const [name, hm, t0, want, ban] of [['13:21 最後成交停在 13:00', '13:21', '13:00', /先核對|可能不是最新/, /還在下面就賣|看 13:20/], ['13:21 缺成交時間', '13:21', null, /先核對|不能確定/, /還在下面就賣|看 13:20/], ['13:40 已收盤', '13:40', '13:30', /等收盤整理確認/, /還在下面就賣|看 13:20/], ['正例：13:10 時間是新的', '13:10', '13:10', /還在下面就賣|看 13:20/, /不可能出現/]]) for (const page of ['index.html', 'swing.html']) {
+    const st = state({ cfg: { newBuys: false } }); st.positions[0].broke = false; st.positions[0].lastDate = '2026-12-21'; st.scan.date = '2026-12-21';
+    x = await open(page, st); const ms = h => Date.parse(`2026-12-22T${h}:00+08:00`);
+    await x.p.evaluate(([now, t]) => { Date.now = () => now; const D0 = Date; window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }; LIVE = { 9999: { z: 80, bid: false, traded: true, y: 88, u: 96.8, w: 79.2, t } }; render(); }, [ms(hm), t0 && ms(t0)]);
+    t = await x.p.innerText(page === 'index.html' ? '#todo' : '#pos-list'); ok(`4 ${page} ${name}`, want.test(t) && !ban.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
   }
   // ── 網頁接真的候選 Worker：備份、差異、還原、還原後讀取失敗 ──
   try { const W = await F.load([]), call = F.caller(W), E = F.mk({ swing: { positions: [{ ...F.P({ date: day(30), lastDate: day(1), shares: 777 }) }], closed: [], rev: 'r1' }, orders: { date: day(0), set: new Date().toISOString(), rows: [{ code: '9998', name: '範例乙', b1: 20, b2: 21, keep: 22, stop: 18, stopBy: '1h' }] } });
@@ -113,12 +141,14 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     const [d2] = await Promise.all([x.p.waitForEvent('download'), x.p.click('text=下載備份到這台電腦')]), f = await d2.path();
     E.kv.swing.positions[0].shares = 500; E.kv.swing.positions[0].stop = 95; E.kv.orders.rows[0].b1 = 19;
     await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400);
+    ok('接真的 Worker：沒開維護模式只能看差異，沒有還原按鈕', /MAINT/.test(await x.p.innerText('#bk-msg')) && await x.p.locator('#bk-msg button').count() === 0, await x.p.innerText('#bk-msg'));
+    E.env.MAINT = '維護中'; await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400);
     t = await x.p.innerText('#bk-msg');
     ok('接真的 Worker：還原前逐欄列出差異', /股數 500 變成 777/.test(t) && /停損線 95 變成 90/.test(t) && /第一批 19 變成 20/.test(t), t);
     if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/diff.png` });
     await x.p.click('text=確定還原');
     await x.p.waitForFunction(() => /已還原/.test(document.getElementById('bk-msg').innerText) && /先核對/.test(document.getElementById('pos-list').innerText), null, { timeout: 8000 }).catch(() => {});
-    t = await x.text();
+    t = await x.text(); delete E.env.MAINT; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t += await x.text();
     ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && /掛單表也先停用/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', await x.p.innerText('#bk-msg') + await x.p.innerText('#pos-list'));
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
     ok('接真的 Worker：還原後讀取失敗，舊持倉不留在畫面', !/測試 9999|@ 100/.test(await x.p.innerText('#pos-list')) && await x.p.locator('#pos-list form').count() === 0, await x.p.innerText('#pos-list'));
@@ -128,8 +158,9 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     E.kv.restoreLock = { id: 'L', at: new Date().toISOString(), pre: 'bk:pre-1' }; E.kv['bk:pre-1'] = { raw: { swing: { positions: [], closed: [], rev: 'before' }, orders: null } };
     x = await open('swing.html', null, { api });
     ok('還原中斷：畫面說資料已鎖住', /還原沒有完成/.test(await x.p.innerText('#status')), await x.p.innerText('#status'));
+    E.env.MAINT = '維護中'; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
     await x.p.click('text=⚙ 設定'); await x.p.click('#bk-undo button'); await x.p.waitForTimeout(500);
-    ok('還原中斷：按「恢復到還原前」就回來', E.kv.restoreLock == null && E.kv.swing.positions.length === 0 && await x.p.innerText('#status') === '', JSON.stringify([E.kv.restoreLock, E.kv.swing])); await x.ctx.close();
+    ok('還原中斷：按「恢復到還原前」就回來', E.kv.restoreLock == null && E.kv.swing.positions.length === 0 && !/還原沒有完成/.test(await x.p.innerText('#status')), JSON.stringify([E.kv.restoreLock, E.kv.swing])); await x.ctx.close();
   } catch (e) { ok('接真的 Worker：流程中斷', false, e.message); }
   }
   // ── 安全退回版配新網頁（PAGES_DIR 換成舊網頁再跑一次，就是舊網頁配安全版） ──
@@ -147,8 +178,9 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     const o = publicOut ? publicOut({ v: 1, date: day(1), made: 'm', secs: 1, buyOk: true, market: { date: day(1), close: 3, trend: 1, secret: 9 }, universe: { fresh: 1 }, cands: [{ ...cand, held: true }], nearMiss: [cand], hold: [{ code: '9998' }], positions: [{ code: '9999', price: 100 }], posRead: true }) : {};
     ok('公開檔：只有日期、市場、統計數字', Object.keys(o).sort().join() === 'count,date,made,market,secs,universe,v' && !/8888|9998|9999|51.5|secret/.test(JSON.stringify(o)), JSON.stringify(o));
     for (const f of ['swing/output/latest.json', 'radar/output/latest.json']) { const s = fs.readFileSync(path.join(ROOT, f), 'utf8'), j = JSON.parse(s);
-      ok(`${f}：沒有名單、限價、持股或操作建議`, !['cands', 'nearMiss', 'hold', 'positions', 'buyOk', 'A', 'head', 'triggers'].some(k => k in j) && !/limit|shares|held|照名單/.test(s), Object.keys(j).join()); }
+      ok(`${f}：沒有名單、限價、持股或操作建議`, !['cands', 'nearMiss', 'hold', 'positions', 'buyOk', 'A', 'head', 'triggers', 'levels'].some(k => k in j) && !/limit|shares|held|照名單/.test(s), Object.keys(j).join()); }
   }
+  if (process.env.PART !== 'safe') { const { publicOut } = require('../radar/run.js'); const o = publicOut ? publicOut({ v: 1, date: 'd', state: { label: 'x', secret: 1 }, tt: { trend: 1 }, lights: [{ name: 'n', v: 1, w: 1, why: '賣' }], 之後新增的欄位: '持股 9999', A: { hold: '賣' } }) : { bad: 1 }; ok('雷達公開檔：之後新增的欄位不會自動公開', !/9999|secret|賣|bad/.test(JSON.stringify(o)), JSON.stringify(o)); }
   console.log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`);
   await b.close(); srv.close(); process.exit(bad ? 1 : 0);
 })();

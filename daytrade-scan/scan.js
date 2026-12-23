@@ -80,11 +80,12 @@ async function bars5(sym) {
     try {
       const q = await fugle(`intraday/quote/${s.code}`);
       const b = await bars5(s.code);
+      const yday = all.find(x => x.code === s.code), prevLimitUp = !!(yday && yday.pct >= 9.5);
       const prevClose = q.previousClose, price = q.lastPrice || q.closePrice;
       const totalVol = q.total && q.total.tradeVolume;
       const sumVol = b.reduce((t, x) => t + x.v, 0);
-      const r = DT.analyze(b, { prevClose, prevVolLots: s.vol ? s.vol / 1000 : null, indexPct, misVolLots: totalVol, nowMin, price });
-      const n = DT.overnight(b, { prevClose, price });
+      const r = DT.analyze(b, { prevClose, prevVolLots: s.vol ? s.vol / 1000 : null, indexPct, prevLimitUp, misVolLots: totalVol, nowMin, price });
+      const n = DT.overnight(b, { prevClose, price, prevLimitUp });
       rows.push({ code: s.code, name: s.name || q.name, mkt: s.mkt, from: s.from, yPct: s.pct, price, pct: r.pct, vwap: r.vwap, verdict: r.verdict, verdictText: r.verdictText,
         steps: r.steps.map(x => `${x.time} ${x.title}：${x.text}`), stop: r.stop, target: r.target, night: n, totalVol, sumVol, prevVol: s.vol });
     } catch (e) { rows.push({ code: s.code, name: s.name, err: e.message }); }

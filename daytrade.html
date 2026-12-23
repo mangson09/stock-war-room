@@ -607,7 +607,7 @@ async function refreshIntraday(force) {
 
 function analyzeOne(s) {
   const st = S[s.code] || {};
-  const bars = st.bars || [];
+  const bars = st.daily ? st.bars || [] : [];   // 日線還沒讀完，不知道昨天有沒有漲停，先不判讀
   const mis = MIS[s.code] || {};
   const now = Date.now();
   const barsDay = bars.length ? twDayStart(bars[0].t) : null;
@@ -632,7 +632,8 @@ function analyzeOne(s) {
     prevClose, prevVolLots, indexPct, prevLimitUp, misVolLots: isToday ? mis.v : null,
     nowMin: isToday ? nowMin() : 9999, price,
   });
-  r.night = DT.overnight(dayBars, { prevClose, price });
+  if (dayBars.length && !pp) r.flags.push('查不到昨天有沒有漲停，請自己確認');
+  r.night = DT.overnight(dayBars, { prevClose, price, prevLimitUp });
   r.any = DT.anytime(dayBars, { prevClose, price, prevLimitUp, nowMin: isToday ? nowMin() : 9999 });
   // 9:15~10:00 即時訊號成立時，卡片以它為主（SOP 9:40 沒過關的那段計畫就收起來）
   if (r.any && r.any.state === 'go' && r.verdict !== 'long' && r.verdict !== 'short') {
@@ -752,7 +753,7 @@ function render() {
         <td class="mono ${cls(n.pct)}">${ck(n.checks.gain)} ${DT.sign(n.pct)}</td>
         <td class="mono">${ck(n.checks.nearHigh)} ${((n.price / n.dayHigh - 1) * 100).toFixed(1)}%</td>
         <td class="mono">${ck(n.checks.aboveVwap)} ${DT.fmt(n.vwap)}</td>
-        <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : n.limitUp ? '<span class="pill warn">鎖漲停，買不到也不追</span>' : '<span class="pill none">不符合</span>'}</td>
+        <td>${n.ok ? '<span class="pill long">隔日衝候選</span>' : !n.checks.notPrevLimit ? '<span class="pill hot">昨天漲停，不要買</span>' : n.limitUp ? '<span class="pill warn">鎖漲停，買不到也不追</span>' : '<span class="pill none">不符合</span>'}</td>
         <td class="mono">${n.ok ? '≤ ' + DT.fmt(n.price * 1.005) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.stop) : '—'}</td><td class="mono">${n.ok ? DT.fmt(n.target) : '—'}</td></tr>`;
     }).join('') + '</table></div>';
 

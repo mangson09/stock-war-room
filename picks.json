@@ -56,22 +56,8 @@
      "targetFrom": "前波高點",
      "atr": 3.02,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-23",
-      "entry": 70.7,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-23",
-        "ret": -0.16,
-        "hi": 0.71,
-        "lo": -1.56,
-        "idx": -3.59
-       }
-      ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -92,22 +78,8 @@
      "targetFrom": "前波高點",
      "atr": 6.59,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-23",
-      "entry": 179,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-23",
-        "ret": -1.42,
-        "hi": 0.28,
-        "lo": -1.68,
-        "idx": -3.59
-       }
-      ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -128,22 +100,8 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 3.21,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-23",
-      "entry": 58.6,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-23",
-        "ret": -10.65,
-        "hi": 1.37,
-        "lo": -11.77,
-        "idx": -3.59
-       }
-      ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -187,22 +145,8 @@
      "targetFrom": "前波高點",
      "atr": 4.43,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-23",
-      "entry": 89.2,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-23",
-        "ret": -1.48,
-        "hi": 5.49,
-        "lo": -3.7,
-        "idx": -3.59
-       }
-      ],
-      "first": "target",
-      "firstDay": 1,
-      "plan": 4.91
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -223,22 +167,8 @@
      "targetFrom": "前波高點",
      "atr": 0.81,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-23",
-      "entry": 16.9,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-23",
-        "ret": 5.92,
-        "hi": 6.51,
-        "lo": 0,
-        "idx": -3.59
-       }
-      ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "status": "wait",
+      "days": []
      }
     }
    ]
@@ -347,6 +277,6 @@
    ]
   }
  ],
- "updated": "2026-12-23T15:16:39.531Z",
+ "updated": "2026-12-23T16:19:29.575Z",
  "lastDate": "2026-12-23"
 }

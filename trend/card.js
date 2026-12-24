@@ -363,8 +363,10 @@
   };
   // 每一筆寫收棒時間；比收棒晚才知道的，另外寫什麼時候確認
   function story(x, max) {
+    // 因補件而保留的舊警戒，在變化紀錄裡也不能寫成已經解除
+    const kept = i => x.held.some(h => h.checked && h.fate.bar && h.fate.bar.start === x.seq[i].start);
     const out = [], at = i => (x.seq[i] ? when(x.seq[i], x.tf, x.now) : '');
-    x.snaps.forEach((s, i) => (s.events || []).forEach(e => { if (EV[e.type]) out.push({ at: at(i), text: EV[e.type](e, at), late: confirmed(x.seq[i]) }); }));
+    x.snaps.forEach((s, i) => (s.events || []).forEach(e => { if (EV[e.type]) out.push({ at: at(i), text: ['repair', 'riskCleared', 'reversal'].includes(e.type) && kept(i) ? `${e.type === 'reversal' ? EV.reversal(e, at) : '補件重算後達到解除條件'}，但舊警戒仍保留` : EV[e.type](e, at), late: confirmed(x.seq[i]) }); }));
     return out.slice(-(max || 6));
   }
 

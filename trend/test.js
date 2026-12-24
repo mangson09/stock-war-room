@@ -595,6 +595,10 @@ G('十四、30n 必修項目的補充檢查');
     ok('核對後改值：重開待核，寫明要重新核對；11:18 再核一次才恢復；11:14 回看不變', (g => dg(g, '11:14').sn.code === 'est' && dg(g, '11:15').sn.pending === 'backfill' && dg(g, '11:17').held[0].marks[0].again && dg(g, '11:18').sn.code !== 'pending' && C.isRisk(dg(g, '11:18').sn))(f(rev, [N, at('11:18')])) && /跟先前核對的內容不同，要重新核對/.test(text(card(make(f(rev, N)), '11:20'))));
     ok('核對後補件被撤回：退回補件以前；換成矛盾：待核，警戒都亮', (x => x.sn.pending === 'gap' && C.isRisk(x.sn))(dg(o => { o.bars.set(o.b, Bk(o, '11:10', { gone: at('11:15') })); o.checked = { [o.b]: N }; }, '11:16')) && (x => x.sn.code === 'pending' && C.isRisk(x.sn))(dg(f(o => [Bk(o, '11:15', { c: 97.8 })], N), '11:16')));
   }
+  {
+    const { inp, now } = D.build(D.SCENES.find(s => s.id === 'h1check')), c = C.build(inp, now), s = c.more.storyH1.map(e => e.text);
+    ok('補件核對後：變化紀錄也寫舊警戒仍保留，不會另外寫成已解除', c.raw.h.held.length === 1 && s.some(v => /補件重算後達到解除條件，但舊警戒仍保留/.test(v)) && !s.some(v => /失守已解除/.test(v)), s.join('；'));
+  }
   { // 無成交時槽
     const go = (nt, trade) => { const o = feed('d1', [...LEAD(0.5), ...mk([99, 111, 112], 0.5)], y('13:30')), [, b, c] = [...o.bars.keys()].slice(18); o.bars.get(b).arr = at('11:05'); if (trade) o.bars.get(c).arr = at('11:04'), o.bars.get(c).src = null; else o.bars.delete(c); o.noTrade[c] = nt; return C.diagnose(o, at('11:06')); };
     ok('後一格的無成交確認比補件早到才算數；同時或更晚到、或收棒前就確認，都不算', go(y('13:30')).held.length === 1 && go(at('11:05')).held.length === 0 && go(at('11:06')).held.length === 0 && go(y('13:29')).held.length === 0);

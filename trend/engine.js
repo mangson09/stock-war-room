@@ -16,6 +16,9 @@
   const CLOCK = 40;                       // 失守後最多等 40 根
   const toU = x => Math.round(x * UNIT);
   const fromU = u => u / UNIT;
+  // 價格能不能安全換成整數單位：要是有限的正數、小數不超過 8 位、換算後還在可精確計算的範圍
+  const validPrice = x => typeof x === 'number' && Number.isFinite(x) && x > 0 && Number.isSafeInteger(toU(x) * 4) && toU(x) > 0 && Math.abs(x * UNIT - toU(x)) < 0.01;
+  const validBar = b => validPrice(b.h) && validPrice(b.l) && validPrice(b.c) && b.h >= b.l && b.c <= b.h && b.c >= b.l;
   // 波幅取到 20 個單位的整數倍，這樣 A/4、A/10、A/2 都還是整數
   const roundA = a => Math.round(a / 20) * 20;
   // 整數 × 分子 ÷ 分母，四捨五入（公司事件換算用）
@@ -123,7 +126,7 @@
     function step(bar) {
       const ev = [], log = (type, o) => ev.push({ type, ...o });
       // ── 1. 資料檢查：缺棒、因子不明就停在最後可信狀態 ──
-      const why = frozen || (bar.gap ? 'gap' : bar.adj && bar.adj.unknown ? 'factor' : null);
+      const why = frozen || (bar.gap ? 'gap' : bar.adj && bar.adj.unknown ? 'factor' : !validBar(bar) ? 'bad' : null);
       if (why) { frozen = why; return (last = { ...(last || {}), code: 'pending', pending: why, lastGood: last && last.code !== 'pending' ? last : last && last.lastGood, events: [], just: null }); }
       if (bar.adj) { rescale(bar.adj); log('rescale', { num: bar.adj.num, den: bar.adj.den }); }
 
@@ -132,7 +135,8 @@
       const A = fixedA || atr;             // 結構判斷用「前一根」的波幅
       const tr = prev ? Math.max(b.h - b.l, Math.abs(b.h - prev.c), Math.abs(b.l - prev.c)) : b.h - b.l;
       if (t < 20) { seed += tr; if (t === 19) atr = roundA(seed / 20); } else atr = roundA((atr * 19 + tr) / 20);
-      if (!A) return (last = { code: 'pending', pending: 'warmup', t, c: b.c, events: ev, just: null, risks: [], levels: [] });
+      // warm：缺口後的獨立參考段一定要先累積這麼多根，才開始判斷
+      if (!A || t < (opt.warm || 0)) return (last = { code: 'pending', pending: 'warmup', t, c: b.c, events: ev, just: null, risks: [], levels: [] });
 
       // ── 2. 更新已得知的轉折 ──
       updatePivots(t, A);
@@ -194,7 +198,7 @@
             }
           } else if (trend.phase === 'est') {
             // 保護上移：已知本段新高 → 已知更高低點 → 之後收盤越過那個新高；下一根生效
-            // 失守過又修復的，新高和低點都要在修復之後重新累積，不能拿受損前的來拼
+            // 失守過又修復的，新高可以從修復那根起算，但確認和上移一定在它之後；受損前的轉折不能拿來拼
             const hs = P.filter(q => q.k === hi(s) && q.i >= trend.segStart);
             const hm = hs.length && hs.reduce((a, q) => (s * q.p > s * a.p ? q : a));
             const fresh = hm && hm.i >= (trend.raiseFrom == null ? trend.segStart : trend.raiseFrom);
@@ -304,6 +308,6 @@
   // 從頭算到最後一根，回傳每一根當下的狀態
   function run(bars, opt) { const e = create(opt); return bars.map(b => e.step(b)); }
 
-  const api = { RULE, UNIT, toU, fromU, mulFrac, create, run };
+  const api = { RULE, UNIT, toU, fromU, mulFrac, validPrice, validBar, create, run };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TREND = api;
 })(typeof window !== 'undefined' ? window : this);

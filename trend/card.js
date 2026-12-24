@@ -12,19 +12,32 @@
   const TT = node ? require('../tt.js') : root.TT;
 
   const LABEL = { d1: '日線', h1: '60 分鐘', m15: '15 分鐘' };
-  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收互相矛盾', factor: '除權息或減資的換算比例還沒核實', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料' };
+  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收不合理', time: '資料的時間互相矛盾', trade: '一份資料說有成交，另一份說沒有成交', mismatch: '日線和 60 分鐘的除權息資料不一致', factor: '除權息或減資的換算比例還沒核實', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料' };
 
-  // 一個週期：排好的棒 → 引擎 → 目前狀態
-  function diagnose(o, now) {
-    const { seq, pend, tail, stale } = K.asOf(o, now);
-    const en = E.create(o.opt), snaps = seq.map(b => en.step(b));
+  // 一個週期：排好的棒 → 引擎 → 目前狀態。from 有值時，是缺口後的獨立參考段
+  function diagnose(o, now, from) {
+    const { seq, pend, tail, stale } = K.asOf(o, now, from);
+    const en = E.create(from ? { ...o.opt, warm: 20 } : o.opt), snaps = seq.map(b => en.step(b));
     let sn = snaps[snaps.length - 1] || { code: 'pending', pending: 'none' };
     // 今天的除權息已生效、但還沒有收完的棒：先把舊關卡換到今天的尺度，狀態和資料時間不變
     if (tail) sn = en.rebase(tail);
     if (pend && pend.why !== 'wait' && sn.pending === 'none') sn = { ...sn, pending: pend.why };
     if (pend && pend.why !== 'wait' && sn.code !== 'pending') sn = { ...sn, code: 'pending', pending: pend.why, lastGood: sn };
     const good = sn.code === 'pending' ? sn.lastGood : sn;
-    return { tf: o.tf, now, sn, snaps, seq, pend, tail, stale: sn.code === 'pending' && (stale || sn.pending === 'factor'), last: good ? seq[good.t] : null, bars: en.bars };
+    return { tf: o.tf, now, sn, snaps, seq, pend, tail, stale: sn.code === 'pending' && (stale || sn.pending === 'factor'), last: good ? seq[good.t] : null, bars: en.bars, ref: from ? null : reference(o, now, pend) };
+  }
+  // 已確認永久補不到的缺棒：從缺口後面另起一段，只供參考。原紀錄照樣待核，兩段的狀態、時計、警戒完全不相通。
+  // 參考段自己又遇到永久缺棒，就再從那之後重新累積；前一段參考裡沒解除的警戒也留著說明
+  function reference(o, now, pend) {
+    let ref = null; const prior = [];
+    while (pend && pend.lost != null) {
+      if (ref && isRisk(ref.sn)) prior.push(ref);
+      const slot = pend.slot;
+      ref = diagnose(o, now, { after: slot.start, known: pend.lost });
+      Object.assign(ref, { slot, lostAt: pend.lost, prior });
+      pend = ref.pend;
+    }
+    return ref;
   }
 
   const md = ms => { const [, m, d] = K.ymdOf(ms).split('-'); return `${+m}/${+d}`; };
@@ -57,7 +70,7 @@
   }
 
   // ── 日線主句 ──
-  function dailyText(sn, last) {
+  function dailyText(sn, last, today) {
     const up = sn.s > 0;
     switch (sn.code) {
       case 'pending':
@@ -65,6 +78,8 @@
         if (sn.pending === 'calendar') return '交易日曆還沒核對到今天，日線主方向待核';
         if (sn.pending === 'events') return '除權息資料還沒核對到今天，日線主方向待核';
         if (sn.pending === 'warmup') return '日線資料還不夠長，主方向待核';
+        if (sn.pending === 'mismatch') return '日線和 60 分鐘的除權息資料不一致，日線主方向待核';
+        if (sn.lastGood && sn.lastGood.rebased && today) return '日線缺收盤，主方向待核';
         return last ? `日線只到 ${md(last.end)}，今天主方向待核` : '沒有可信的日線資料，主方向待核';
       case 'est':
         if (sn.just === 'reversal') return sn.origin === 'reversal' ? (up ? '日線已由下降反轉為上升' : '日線已由上升反轉為下降') : (up ? '日線上升條件成立' : '日線下降條件成立');
@@ -168,6 +183,12 @@
   // 某根棒是什麼時候才確認的；跟收棒時間不同才寫
   const confirmed = b => (b.known > b.end ? `${K.ymdOf(b.known) === K.ymdOf(b.end) ? '' : md(b.known) + ' '}${K.hm(b.known)} 才確認` : '');
 
+  const exDay = x => (!x.tail || x.tail.day === K.ymdOf(x.now) ? '今天' : ` ${md(K.dayMs(x.tail.day))} `);
+  // 換算依據開盤後才拿到的，寫出幾點拿到
+  const tailAt = x => (x.tail && x.tail.known > K.dayMs(x.tail.day) + 9 * 3600000 ? `（${K.hm(x.tail.known)} 才取得換算依據）` : '');
+  // 舊警戒有兩種解除方式，兩種都要講
+  const takeoverTxt = s => (s > 0 ? '新的上升趨勢先確立，也可以解除；初步轉強仍不算' : '新的下降趨勢先確立，也可以解除；初步轉弱仍不算');
+
   // ── 判斷依據 ──
   function basis(x, kind) {
     const sn = x.sn.code === 'pending' ? x.sn.lastGood : x.sn, out = [], n = u => `${num(u, kind)} ${unitOf(kind)}`, name = x.tf === 'd1' ? '日線' : LABEL[x.tf];
@@ -178,7 +199,7 @@
       out.push(`最後可信紀錄是 ${when(x.last, x.tf, x.now)}：${chip(sn)[0]}。補齊以前不更新。`);
       if (x.stale) out.push('之後有除權息或減資，以下價位是換算前的舊尺度，不能跟現在的價格比。');
     }
-    if (sn.rebased) out.push('今天除權息或減資，以下價位都已換成今天的尺度。');
+    if (sn.rebased) out.push(x.sn.code === 'pending' ? `${exDay(x)}除權息或減資。以下是上次的紀錄，價位已換算至${exDay(x)}，尚未確認${exDay(x)}是否失守。` : `${exDay(x)}除權息或減資，以下價位都已換成${exDay(x)}的尺度${tailAt(x)}。`);
     const at = i => (x.seq[i] ? when(x.seq[i], x.tf, x.now) : ''), kn = i => { const b = x.seq[i]; if (!b) return ''; const c = confirmed(b); return `${when(b, x.tf, x.now)} 收盤${c ? `、${c}` : '才確認'}`; };
     const up = sn.s > 0;
     if (sn.PL != null) out.push(`${up ? '重要低點' : '重要高點'} ${n(sn.PL)}，${at(sn.PLpv.i)} 出現，${kn(sn.PLpv.known)}。`);
@@ -193,7 +214,7 @@
     }
     if (sn.box) out.push(`附註：在 ${num(sn.box.lo, kind)} 到 ${n(sn.box.hi)} 之間整理。`);
     // 舊警戒一輪一行。「先前站上」只在還沒確立上升時才有意義；「先前跌破」是風險，一定要列
-    sn.risks.filter(r => r.s > 0 || !(sn.code === 'est' && sn.s > 0)).forEach(r => out.push(`${at(r.t0)} 那輪${r.s > 0 ? '跌破的警戒' : '站上的紀錄'}還沒解除，要${x.tf === 'd1' ? '' : ' '}${name}收盤${reach(r.line, r.s, false, kind).text}。`));
+    sn.risks.filter(r => r.s > 0 || !(sn.code === 'est' && sn.s > 0)).forEach(r => out.push(`${at(r.t0)} 那輪${r.s > 0 ? '跌破的警戒' : '站上的紀錄'}還沒解除。按價格解除要${x.tf === 'd1' ? '' : ' '}${name}收盤${reach(r.line, r.s, false, kind).text}；${takeoverTxt(r.s)}。`));
     if (!out.length) out.push('有效高低點的排列還看不出方向。');
     return out;
   }
@@ -224,12 +245,28 @@
     return `${LABEL[x.tf]}：通道${r.trend > 0 ? '向上' : '向下'}，上次收盤參考 ${num(E.toU(r.trend > 0 ? r.lower : r.upper), kind)}`;
   }
 
+  // ── 缺口後獨立參考 ──
+  const refSpan = x => `${x.seq.length ? `從 ${when(x.seq[0], x.tf, x.now)} 起，` : ''}已累積 ${x.seq.length} 根完整 K 棒`;
+  const refState = x => (x.sn.code !== 'pending' ? chip(x.sn)[0] : x.sn.pending === 'warmup' || x.sn.pending === 'none' ? '滿 20 根後，從下一根開始判斷' : `又遇到${PEND[x.sn.pending] || '資料問題'}，待核`);
+  const refText = (x, kind) => `缺口後獨立參考｜${refSpan(x)}：${refState(x)}${x.sn.code !== 'pending' ? `，${when(x.last, x.tf, x.now)} 收 ${num(x.sn.c, kind)} ${unitOf(kind)}` : ''}。只供參考，不是${LABEL[x.tf]}主方向，也不能解除缺口前的警戒。`;
+  function refBasis(x, kind) {
+    const out = [`${when(x.slot, x.tf, x.now)} 那根已在 ${md(x.lostAt)} ${K.hm(x.lostAt)} 確認補不到。這一段跟缺口前的紀錄分開計算。`, refText(x, kind).replace('缺口後獨立參考｜', '')];
+    if (x.sn.code !== 'pending') {
+      out.push(...basis(x, kind));
+      [1, -1].forEach(w => { const l = levelOf(x, w, kind); if (l && !l.miss) out.push(`${l.text}，這一段代表${l.mean}。`); });
+    }
+    x.prior.forEach(p => out.push(`更早一段參考（到 ${when(p.last, p.tf, p.now)}）還有警戒沒解除：${chip(p.sn.lastGood || p.sn)[0]}。`));
+    return out;
+  }
+
   /*
    * in: { d1, h1, m15?, kind:'stock'|'etf'|'index' }，每個週期是 bars.js asOf 的輸入
    */
   function build(inp, now) {
     const kind = inp.kind || 'stock';
-    const d = diagnose(inp.d1, now), h = diagnose(inp.h1, now), m = inp.m15 ? diagnose(inp.m15, now) : null;
+    // 日線和 60 分鐘的公司事件先互相核對，說法不一致的日子兩邊都停下。15 分鐘對不上只影響它自己
+    const clash = K.eventClash(inp.d1, inp.h1);
+    const d = diagnose({ ...inp.d1, clash }, now), h = diagnose({ ...inp.h1, clash }, now), m = inp.m15 ? diagnose({ ...inp.m15, clash: K.eventClash(inp.d1, inp.m15) }, now) : null;
     const pend = d.sn.code === 'pending', hp = h.sn.code === 'pending', { good, bad } = pick(d, h, kind), unit = unitOf(kind);
     const today = K.ymdOf(now), dayTxt = ms => (K.ymdOf(ms) === today ? `今天（${md(ms)}）` : `${md(ms)} `);
     const facts = [], refLevels = [], base = pend ? d.sn.lastGood : d.sn;
@@ -238,10 +275,12 @@
     if (pend && base && isRisk(d.sn)) facts.push(`${md(d.last.end)} 的紀錄還在警戒中（${DAMAGED.includes(base.code) ? chip(base)[0] : '先前跌破的警戒'}），尚無資料確認解除。`);
     if (!pend && oldRisk(d.sn).length) {
       const r = oldRisk(d.sn), top = Math.max(...r.map(v => v.line));
-      facts.push(`先前${r.length > 1 ? `有 ${r.length} 輪` : ''}跌破的警戒還沒解除，日線收盤${reach(top, 1, false, kind).text}才會${r.length > 1 ? '全部' : ''}解除。`);
+      facts.push(`先前${r.length > 1 ? `有 ${r.length} 輪` : ''}跌破的警戒還沒解除。按價格${r.length > 1 ? '全部' : ''}解除要日線收盤${reach(top, 1, false, kind).text}。若${takeoverTxt(1)}。`);
     }
     if (d.stale && base) facts.push('上次的日線價位是換算前的舊價格，不能跟現在的價格比。');
-    if (d.sn.rebased) facts.push('今天除權息或減資，日線價位已換成今天的尺度。');
+    if (d.sn.rebased) facts.push(pend ? `上次結構已換算至${exDay(d)}的除權息尺度，尚未確認${exDay(d)}是否失守。` : `${exDay(d)}除權息或減資，日線價位已換成${exDay(d)}的尺度${tailAt(d)}。`);
+    if (pend && ['conflict', 'trade', 'time', 'bad', 'partial'].includes(d.sn.pending)) facts.push(`待核原因：${d.pend && d.pend.slot ? `${md(d.pend.slot.end)} ` : ''}${PEND[d.sn.pending]}。`);
+    if (pend && d.ref) facts.push(refText(d.ref, kind));
 
     if (pend || ['none', 'unheld'].includes(d.sn.code)) {
       if (!hp) {
@@ -253,6 +292,7 @@
     // 60 分鐘已先達到日線關卡：講清楚還沒算數
     const c60 = !hp && h.last && d.last && !pend && h.last.end > d.last.end ? h.sn.c : null;
     [good, bad].forEach(l => {
+      if (l && l.want > 0 && !l.miss && l.kind === 'prelim' && l.tf === 'd1' && oldRisk(d.sn).length) l.mean += '，舊警戒仍在';
       if (l && l.tf === 'd1' && !l.miss && c60 != null && met(l, c60)) l.note = `60 分鐘收盤 ${num(c60, kind)} 已達這個價位，但要等日線收盤才算。`;
     });
 
@@ -264,7 +304,8 @@
       hp ? (h.last ? `60 分鐘最後可信到${K.ymdOf(h.last.end) === today ? '' : ' '}${dayTxt(h.last.end)}${K.hm(h.last.end)}，之後待核` : `60 分鐘${none(h)}`) : `60 分鐘資料到${K.ymdOf(h.last.end) === today ? '' : ' '}${dayTxt(h.last.end)}${K.hm(h.last.end)}${lateTxt(h)}${waitTxt(h)}`,
     ].join('，') + (!pend && !hp ? (/等更新/.test(waitTxt(d) + waitTxt(h)) ? '。目前採用的都已收完。' : '，兩者都已收完。') : '。');
 
-    const m15ok = m && m.sn.code !== 'pending';
+    // 15 分鐘要資料完整才顯示方向；等更新時只寫在等哪一根
+    const m15wait = m && m.sn.code !== 'pending' && m.pend, m15ok = m && m.sn.code !== 'pending' && !m.pend;
     const chips = { d1: chip(d.sn), h1: chip(h.sn) };
     const farNote = [good, bad].filter(l => l && l.far).map(l => { const x = l.tf === 'd1' ? d : h; return `${l.text}：離 ${when(x.last, x.tf)} 的${LABEL[x.tf]}收盤 ${num(x.sn.c, kind)}${x.sn.rebased ? '（已換算）' : ''} 差 ${num(l.gap, kind)}，超過平常波幅 ${num(x.sn.A, kind)} 的 3 倍。`; });
     // 最近一筆「已收完」的價格，一定標明是哪個週期、幾點收的
@@ -273,12 +314,13 @@
     const at = px && `${md(px.end)}${px.tf === 'h1' ? ' ' + K.hm(px.end) : ''}`;
     return {
       rule: E.RULE, kind, tone: chips.d1[1], risk: isRisk(d.sn), pending: pend,
-      headline: [dailyText(d.sn, d.last), h1Text(d.sn, h.sn)].filter(Boolean).join('，') + '。', facts, good, bad, time,
+      headline: [dailyText(d.sn, d.last, d.tail && d.tail.day === today && d.pend && d.pend.slot.day === today), h1Text(d.sn, h.sn)].filter(Boolean).join('，') + '。', facts, good, bad, time,
       price: px && { value: E.fromU(px.u), text: num(px.u, kind), tf: px.tf, at, note: px.tf === 'h1' ? `${at} 的 60 分鐘收盤，不是即時價` : `${at} 的日線收盤${d.sn.rebased ? '，已換算除權息' : ''}` },
       chips,
       more: {
         basis: { d1: basis(d, kind), h1: basis(h, kind) }, far: farNote, refLevels,
-        m15: m15ok ? { chip: chip(m.sn), text: `15 分鐘目前是「${chip(m.sn)[0]}」，資料到 ${when(m.last, 'm15')}。只供提早留意，不影響上面的結論。` } : null,
+        m15: m15ok ? { chip: chip(m.sn), text: `15 分鐘目前是「${chip(m.sn)[0]}」，資料到 ${when(m.last, 'm15')}。只供提早留意，不影響上面的結論。` } : m15wait ? { text: `15 分鐘 ${K.hm(m.pend.slot.end)} 那根等更新，先不顯示方向。` } : null,
+        ref: [d, h].filter(x => x.ref).map(x => ({ tf: x.tf, title: `${LABEL[x.tf]}缺口後獨立參考`, lines: refBasis(x.ref, kind) })),
         story: story(d), storyH1: story(h, 4), channel: [channel(d, kind), channel(h, kind)],
       },
       raw: { d, h, m },

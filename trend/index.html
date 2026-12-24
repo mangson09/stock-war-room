@@ -69,13 +69,15 @@
   </div>
   <p class="lab" id="lab">選一種行情，看卡片怎麼說</p>
   <div class="pick" id="pick" role="group" aria-labelledby="lab"></div>
+  <p class="lab" id="lab2">資料有狀況時，看卡片怎麼停下來</p>
+  <div class="pick" id="pick2" role="group" aria-labelledby="lab2"></div>
   <div class="main">
     <section class="box" id="card" aria-live="polite"></section>
     <section class="box chart" id="chart"></section>
   </div>
   <details id="more"><summary>為什麼這樣判斷</summary><div class="cols" id="cols"></div></details>
   <details id="chk"><summary id="chksum">假例核對</summary><p class="lab" style="margin-bottom:8px">十個假例（含 4b、8b）和四組邊界。打開頁面時由同一個計算引擎現場算出來，波幅固定為 2，跟規格的手算相同。相符只代表程式照規則執行，不代表預測準確率。</p><table class="cases"><thead><tr><th>假例</th><th>假收盤</th><th>應該得到的結果</th><th>核對</th></tr></thead><tbody id="cases"></tbody></table><p style="height:14px"></p></details>
-  <p class="foot">規則版本 v1.0（30e）。日線決定主方向，60 分鐘只說明波段變化，15 分鐘只作補充。這套規則還沒有做過效果驗證，不知道是否比原本的方法準。</p>
+  <p class="foot">規則版本 v1.0（30e），永久缺棒依 2026-12-24 裁示。日線決定主方向，60 分鐘只說明波段變化，15 分鐘只作補充。這套規則還沒有做過效果驗證，不知道是否比原本的方法準。</p>
 </div>
 <script src="../tt.js"></script>
 <script src="engine.js"></script>
@@ -97,7 +99,7 @@
   function show(id) {
     const sc = TDEMO.SCENES.find(s => s.id === id) || TDEMO.SCENES[0];
     cur = sc.id;
-    document.querySelectorAll('#pick button').forEach(b => { const on = b.dataset.id === cur; b.setAttribute('aria-pressed', on); if (on) { const p = $('pick'); p.scrollLeft = b.offsetLeft - (p.clientWidth - b.offsetWidth) / 2; } });
+    document.querySelectorAll('.pick button').forEach(b => { const on = b.dataset.id === cur; b.setAttribute('aria-pressed', on); if (on) { const p = b.parentNode; p.scrollLeft = b.offsetLeft - (p.clientWidth - b.offsetWidth) / 2; } });
     const { inp, now } = TDEMO.build(sc), c = TCARD.build(inp, now);
     view = c;
     const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}　<b>${esc(t)}</b></span>`;
@@ -112,45 +114,50 @@
       <div class="time">${esc(c.time)}</div>
       <p class="disc">⚠️ 僅供參考。價位是判讀條件，不代表一定成交，也不是買賣指示。</p>`;
     const ul = a => `<ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, m = c.more, st = a => ul(a.length ? a.map(e => `${e.at}　${e.text}${e.late ? `（${e.late}）` : ''}`) : ['這段期間沒有變化']);
-    $('cols').innerHTML = `<div><h3>日線的依據</h3>${ul(m.basis.d1)}<h3>日線最近的變化</h3>${st(m.story)}</div>
-      <div><h3>60 分鐘的依據</h3>${ul(m.basis.h1)}<h3>60 分鐘最近的變化</h3>${st(m.storyH1)}${m.m15 ? `<h3>15 分鐘（只作補充）</h3>${ul([m.m15.text])}` : ''}${m.refLevels.length ? `<h3>60 分鐘自己的關卡（僅供參考）</h3>${ul(m.refLevels)}` : ''}${m.far.length ? `<h3>距離較遠的關卡</h3>${ul(m.far)}` : ''}<h3>原版通道方向（只供對照，不影響判斷）</h3>${ul(m.channel)}</div>`;
+    $('cols').innerHTML = `<div><h3>日線的依據</h3>${ul(m.basis.d1)}${m.ref.filter(x => x.tf === 'd1').map(x => `<h3>${esc(x.title)}</h3>${ul(x.lines)}`).join('')}<h3>日線最近的變化</h3>${st(m.story)}</div>
+      <div><h3>60 分鐘的依據</h3>${ul(m.basis.h1)}<h3>60 分鐘最近的變化</h3>${st(m.storyH1)}${m.m15 ? `<h3>15 分鐘（只作補充）</h3>${ul([m.m15.text])}` : ''}${m.ref.filter(x => x.tf === 'h1').map(x => `<h3>${esc(x.title)}</h3>${ul(x.lines)}`).join('')}${m.refLevels.length ? `<h3>60 分鐘自己的關卡（僅供參考）</h3>${ul(m.refLevels)}` : ''}${m.far.length ? `<h3>距離較遠的關卡</h3>${ul(m.far)}` : ''}<h3>原版通道方向（只供對照，不影響判斷）</h3>${ul(m.channel)}</div>`;
     draw();
   }
 
   // 日線收盤走勢：藍線是日線收盤，白點是最近一根收完的 60 分鐘收盤，虛線是本次條件
   function draw() {
-    const c = view, d = c.raw.d, all = d.bars.map((b, i) => ({ v: b.c / 1e8, t: d.seq[i].end })), n = Math.min(75, all.length), pts = all.slice(-n), gap = d.sn.code === 'pending';
-    if (!n) { $('chart').innerHTML = '<h2>日線收盤走勢</h2><div class="nodata"><b>日線待核</b>沒有可信的日線資料，所以不畫圖，也不用 60 分鐘代替。</div>'; return; }
+    const c = view, d = c.raw.d, all = d.bars.map((b, i) => ({ v: b.c / 1e8, t: d.seq[i].end })), part = d.ref && !d.stale && !d.ref.stale ? d.ref.bars.map((b, i) => ({ v: b.c / 1e8, t: d.ref.seq[i].end })) : [],
+      room = Math.max(20, 75 - part.length), old = all.slice(-room), hole = part.length ? 3 : 0, pts = old.concat(part.slice(-75)), m = old.length, n = pts.length + hole, gap = d.sn.code === 'pending';
+    if (!old.length) { $('chart').innerHTML = '<h2>日線收盤走勢</h2><div class="nodata"><b>日線待核</b>沒有可信的日線資料，所以不畫圖，也不用 60 分鐘代替。</div>'; return; }
     const px = c.price && c.price.tf === 'h1' && !gap ? c.price.value : null;
     const lines = [['轉好', c.good], ['轉壞', c.bad]].filter(([, l]) => l && !l.miss).map(([k, l]) => ({ k, v: l.price, tf: l.label }));
-    const key = [`<span><i style="border-top:2px solid #60a5fa"></i>日線收盤</span>`, px != null && `<span><i class="dot"></i>${esc(c.price.at)}，60 分鐘收 ${esc(c.price.text)}</span>`, lines.length && '<span><i style="border-top:2px dashed #cbd5e1"></i>本次條件</span>'].filter(Boolean).join('');
-    $('chart').innerHTML = `<h2>日線收盤走勢（最近 ${n} 個交易日）</h2><div class="key">${key}</div><svg role="img" aria-label="日線收盤走勢和本次的兩個條件"></svg><div class="tip"></div>`;
+    const key = [`<span><i style="border-top:2px solid #60a5fa"></i>日線收盤${gap && d.stale ? '（換算前）' : gap && d.tail ? '（已換算）' : ''}</span>`, part.length && '<span><i style="border-top:2px solid #c4b5fd"></i>缺口後，僅供參考</span>', px != null && `<span><i class="dot"></i>${esc(c.price.at)}，60 分鐘收 ${esc(c.price.text)}</span>`, lines.length && '<span><i style="border-top:2px dashed #cbd5e1"></i>本次條件</span>'].filter(Boolean).join('');
+    $('chart').innerHTML = `<h2>日線收盤走勢（${part.length ? '缺口前後分開畫' : `最近 ${pts.length} 個交易日`}）</h2><div class="key">${key}</div><svg role="img" aria-label="日線收盤走勢和本次的兩個條件"></svg><div class="tip"></div>`;
     const svg = $('chart').querySelector('svg'), tip = $('chart').querySelector('.tip'), W = svg.clientWidth, H = svg.clientHeight, L = 6, R = 48, T = 24, B = 26;
     const vs = pts.map(p => p.v).concat(lines.map(l => l.v), px == null ? [] : [px]), min = Math.min(...vs), max = Math.max(...vs), flat = Math.max(0, max * 0.02 - (max - min)) / 2;   // 價格幾乎不動時，縱軸至少留 2%
     const lo = min - flat, hi = max + flat, pad = (hi - lo) * 0.06, last = d.last ? d.last.end : 0;
-    const X = i => L + (W - L - R) * i / (n + 1), Y = v => T + (H - T - B) * (hi + pad - v) / (hi - lo + 2 * pad), md = t => { const x = new Date(t + 288e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+    const at = i => i + (i >= m ? hole : 0), X = i => L + (W - L - R) * i / (n + 1), Y = v => T + (H - T - B) * (hi + pad - v) / (hi - lo + 2 * pad), md = t => { const x = new Date(t + 288e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
     const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => (hi - lo) / s <= 6) || 1000, grid = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid.push(v);
     let s = grid.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#1e2d4a"/><text x="${W - R + 8}" y="${Y(v) + 4}" fill="#94a3b8" font-size="12">${+v.toFixed(2)}</text>`).join('');
-    [...new Set([0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1])].forEach((i, k) => { s += `<text x="${X(i)}" y="${H - 6}" fill="#94a3b8" font-size="12" text-anchor="${k ? 'middle' : 'start'}">${md(pts[i].t)}</text>`; });
-    s += `<polyline points="${pts.map((p, i) => X(i) + ',' + Y(p.v)).join(' ')}" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round"/>`;
+    [...new Set(part.length ? [0, m - 1, pts.length - 1] : [0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1])].forEach((i, k) => { s += `<text x="${X(at(i))}" y="${H - 6}" fill="#94a3b8" font-size="12" text-anchor="${k ? 'middle' : 'start'}">${md(pts[i].t)}</text>`; });
+    [[old, 0, '#60a5fa'], [pts.slice(m), m, '#c4b5fd']].forEach(([a, k, color]) => { if (a.length) s += `<polyline points="${a.map((p, i) => X(at(i + k)) + ',' + Y(p.v)).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`; });
+    if (part.length) s += `<rect x="${X(m - 1) + 2}" y="${T}" width="${X(m + hole) - X(m - 1) - 4}" height="${H - T - B}" fill="#f59e0b" opacity=".18"/>`;
     lines.forEach(l => { const y = Y(l.v), up = l.k === '轉好'; s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${up ? '#14b8a6' : '#e09a3a'}" stroke-width="2" stroke-dasharray="6 5"/><text x="${L + 2}" y="${up ? y - 7 : y + 17}" fill="#e2e8f0" font-size="13" font-weight="700" stroke="#111827" stroke-width="4" paint-order="stroke">${l.k} ${l.v}（${l.tf}收盤）</text>`; });
     if (px != null) s += `<circle cx="${X(n)}" cy="${Y(px)}" r="5" fill="#fff" stroke="#111827" stroke-width="2"/>`;
-    if (gap) s += `<text x="${X(n - 1)}" y="${T - 8}" text-anchor="end" fill="#fcd34d" font-size="13">${last ? md(last) + ' 之後待核，先不畫' : '日線待核'}</text>`;
+    if (gap) s += `<text x="${part.length ? X(m - 1) : X(n - 1)}" y="${T - 8}" text-anchor="${part.length ? 'middle' : 'end'}" fill="#fcd34d" font-size="13">${last ? md(last) + ' 之後待核' + (part.length ? '' : '，先不畫') : '日線待核'}</text>`;
     s += `<line class="x" y1="${T}" y2="${H - B}" stroke="#94a3b8" visibility="hidden"/>`;
     svg.innerHTML = s;
     const cross = svg.querySelector('.x');
     svg.onpointermove = e => {
-      const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - L) / (W - L - R) * (n + 1)))), p = pts[i];
-      cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+      const r = svg.getBoundingClientRect(), j = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - L) / (W - L - R) * (n + 1)))), i = j < m ? j : Math.max(m, j - hole), p = pts[i] || pts[m - 1];
+      cross.setAttribute('x1', X(at(i))); cross.setAttribute('x2', X(at(i))); cross.setAttribute('visibility', 'visible');
       tip.style.display = 'block'; tip.textContent = `${md(p.t)} 收盤 ${Math.round(p.v * 100) / 100}`;
-      tip.style.top = '44px'; tip.style.left = Math.min(Math.max(0, X(i) - 50), W - 120) + 18 + 'px';
+      tip.style.top = '44px'; tip.style.left = Math.min(Math.max(0, X(at(i)) - 50), W - 120) + 18 + 'px';
     };
     svg.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
   }
 
-  $('pick').innerHTML = TDEMO.SCENES.map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
-  $('pick').onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };
+  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gapref'].includes(s.id);
+  [['pick', s => !isData(s)], ['pick2', isData]].forEach(([id, f]) => {
+    $(id).innerHTML = TDEMO.SCENES.filter(f).map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
+    $(id).onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };
+  });
   let good = 0;
   const row = (a, b, c, ok) => `<tr><td><b>${esc(a)}</b></td><td>${esc(b)}</td><td>${esc(c)}</td><td class="${ok ? 'pass' : 'nope'}">${ok ? '✓ 相符' : '✗ 不符'}</td></tr>`;
   $('cases').innerHTML = TCASES.CASES.map(k => {

@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-24-b12';
+const VERSION = '2026-12-24-b13';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -754,7 +754,7 @@ function pushRes(res, r) {
 async function reportRetry(env, now) {
   if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID || twParts(now).min % 5 !== 2 || isMarketOpen(now)) return;
   const age = iso => now - Date.parse(iso || 0), due = iso => age(iso) > 3 * 60000 && age(iso) < 6 * 3600000;
-  const s = await swingLoad(env);
+  const { s } = await swingLoad(env);
   if (s.scan && due(s.scanAt) && s.legacyPushed !== s.scan.date)
     await pushReport(env, 'swingPush', s.scan.date, async doubt => swingReport(env, s, doubt, await askedOn(env, s)), { until: swingUntil(s), made: madeAt(s.scan.made) });
   const R = (await env.KV.get('radar', 'json')) || {}, c = R.cur;
@@ -1060,45 +1060,61 @@ async function relayApi(request, url, env, cors) {
 // ══════════════════════════════════════════════
 // 私人資料備份與比對（持倉、交易紀錄、掛單表）
 // ══════════════════════════════════════════════
-// 每天 18:00 自動存一份在同一個 KV（key = bk:日期，留 40 天），防止改錯、蓋掉。
+// 每天 18:00 自動存一份在同一個 KV（key = bk:日期-時分-亂碼，留 40 天），防止改錯、蓋掉。
 // 另外可以在波段帳頁「⚙ 設定」下載一份到自己的電腦，防止 KV 整個不見。
 // 備份檔只能拿來比對：Worker 檢查格式、列出跟現在差在哪裡，不會寫回，也不準備要貼的內容。資料壞掉要自己重新輸入，步驟見 SETUP.md。
 const BK_DAYS = 40;
 // 分開讀持倉和掛單表。KV 讀到空的，分不出是「從來沒存過」還是「暫時讀不到」，所以一律當成不知道，不當成 0 筆。
-//   真的沒有資料 = 存著一份寫明 0 筆的內容（持倉：收盤掃描第一次存檔就會建立；掛單表：存過一份空白的表）
-//   why：none 讀到空的、error 讀取出錯、shape 內容格式不對
+//   真的沒有資料 = 存著一份寫明 0 筆的內容。第一次使用由 Manson 在 Cloudflare 親手建立（SETUP.md「第一次建立」），程式不會自己建立
+//   why：none 讀到空的、error 讀取出錯、shape 整份看不懂、row 裡面有一筆不合格（odd 寫是哪裡）
 const PART = { swing: '持倉和交易紀錄', orders: '掛單表' };
+const PART_OK = { swing: x => Array.isArray(x.positions) && Array.isArray(x.closed), orders: x => Array.isArray(x.rows) };
+const PART_DATA = { swing: x => ({ positions: x.positions, closed: x.closed, orders: null }), orders: x => ({ positions: [], closed: [], orders: x }) };
+// text = KV 裡原本的文字（存檔前核對用）、data = 解開的內容、clean = 檢查過的內容
+async function readPart(env, k) {
+  let text, data;
+  try { text = await env.KV.get(k); } catch (e) { console.log(PART[k] + '讀不到', errKind(e)); return { why: 'error' }; }
+  if (text == null) return { why: 'none' };
+  try { data = JSON.parse(text); } catch (e) { return { why: 'shape' }; }
+  if (!data || !PART_OK[k](data)) return { why: 'shape' };
+  try { return { text, data, clean: cleanData(PART_DATA[k](data)) }; } catch (e) { return { text, data, why: 'row', odd: e.odd }; }
+}
 async function readParts(env) {
-  const out = { why: {} };
-  for (const [k, ok] of [['swing', x => Array.isArray(x.positions) && Array.isArray(x.closed)], ['orders', x => Array.isArray(x.rows)]]) {
-    try { const x = await env.KV.get(k, 'json'); if (x == null) out.why[k] = 'none'; else if (!ok(x)) out.why[k] = 'shape'; else out[k] = x; }
-    catch (e) { out.why[k] = 'error'; }
-  }
+  const out = { why: {}, odd: {}, clean: {} };
+  for (const k of Object.keys(PART)) { const r = await readPart(env, k); if (r.why) { out.why[k] = r.why; if (r.odd) out.odd[k] = r.odd; } else { out[k] = r.data; out.clean[k] = r.clean; } }
   return out;
 }
 const lostNames = (why, f = () => true) => Object.keys(why).filter(k => f(why[k])).map(k => PART[k]).join('、');
 // 讀不到的說明，沒有就回空字串
-function lostNote(why) {
-  const none = lostNames(why, x => x === 'none'), bad = lostNames(why, x => x !== 'none');
+function lostNote(why, odd = {}) {
+  const none = lostNames(why, x => x === 'none'), bad = lostNames(why, x => x === 'error' || x === 'shape'), row = Object.keys(why).filter(k => why[k] === 'row');
   return [none && `這次讀不到${none}（可能是暫時的，也可能從來沒存過），不能當成 0 筆。請等 1 分鐘再試，一直這樣就看 SETUP.md「備份說讀不到」。`,
-    bad && `現在存的${bad}讀不出來（不代表本來就沒有）。請等 1 分鐘再試，還是一樣就到 Cloudflare 的 KV 把原本的內容整段複製，存成檔案留著。`].filter(Boolean).join('');
+    bad && `現在存的${bad}讀不出來（不代表本來就沒有）。請等 1 分鐘再試，還是一樣就到 Cloudflare 的 KV 把原本的內容整段複製，存成檔案留著。`,
+    ...row.map(k => `現在存的${PART[k]}裡有內容不合格（${odd[k] || '格式不對'}）。原本的資料沒有動，做法看 SETUP.md「內容不合格」。`)].filter(Boolean).join('');
 }
+const lostCode = why => (Object.values(why).every(x => x === 'none') ? 503 : 500);
 async function dataSum(data) { return [...await sha256(JSON.stringify(data))].map(x => x.toString(16).padStart(2, '0')).join(''); }
-// 兩份都確實讀到才做得成備份；少一份就丟出錯誤，不做成看起來正常的空備份
+// 兩份都確實讀到、每一筆都合格（跟比對時同一套檢查）才做得成備份；不然就丟出錯誤。備份裡放的是原本的內容，沒有改寫
 async function makeBackup(env, now) {
   const p = await readParts(env);
-  if (Object.keys(p.why).length) { const e = new Error('備份不完整'); e.why = p.why; throw e; }
+  if (Object.keys(p.why).length) { const e = new Error('備份不完整'); e.why = p.why; e.odd = p.odd; throw e; }
   const data = { positions: p.swing.positions, closed: p.swing.closed, orders: p.orders };
   return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) };
 }
+// 以前存好的備份照原樣給。不符合現在的檢查，就註明是歷史原始資料，不能當成完整的備份
+function oldBackup(b) {
+  try { cleanBackup(b); return b; } catch (e) { return { ...b, unverified: `歷史原始資料，沒有通過檢查（${e.odd || '格式不對'}），不能當成完整的備份` }; }
+}
 const bkCount = d => ({ positions: d.positions.length, closed: d.closed.length, orders: d.orders ? d.orders.rows.length : 0 });
 async function saveBackup(env, key, b) { await putKV(env, key, JSON.stringify(b), { expirationTtl: BK_DAYS * 86400, metadata: { at: b.at, ...bkCount(b.data) } }); }
-// 讀不完整就不存，也不占用當天的備份名稱，另外記在 bkFail（設定頁會顯示），18:09 以前每分鐘再試
+// 讀不完整就不存，另外記在 bkFail（設定頁會顯示），18:09 以前每分鐘再試
+// 每一份的名稱都不一樣（bk:日期-時分-亂碼），所以永遠不會蓋掉先前那份。「今天存過沒有」萬一暫時看不到，最多是多存一份
+const bkDay = key => key.slice(3, 13);
 async function backupDaily(env, now) {
   const m = twParts(now).min;
   if (!env.KV || m < 1080 || m >= 1090) return;
-  const day = todayYmd(now), key = 'bk:' + day;
-  if (await env.KV.get(key) || await frozen(env)) return;
+  const day = todayYmd(now);
+  if ((await env.KV.list({ prefix: 'bk:' + day })).keys.length || await frozen(env)) return;
   let b;
   try { b = await makeBackup(env, now); }
   catch (e) {
@@ -1106,13 +1122,17 @@ async function backupDaily(env, now) {
     await putKV(env, 'bkFail', JSON.stringify({ day, at: now, why: e.why }));
     return;
   }
-  await saveBackup(env, key, b);
+  await saveBackup(env, `bk:${day}-${new Date(now + TW).toISOString().slice(11, 16).replace(':', '')}-${crypto.randomUUID().slice(0, 8)}`, b);
 }
 // 備份檔可能被改過或拿錯檔案：只留認得的欄位，格式不對就整份拒絕
 function cleanBackup(b) {
-  const bad = why => { throw new Error('備份檔不能用：' + why); };
-  if (!b || b.app !== 'war-room-backup' || b.v !== 1 || !b.data) bad('不是戰情室的備份檔');
-  const D = b.data, day = /^\d{4}-\d\d-\d\d$/, code = /^\d{4,6}[A-Z]?$/;
+  if (!b || b.app !== 'war-room-backup' || b.v !== 1 || !b.data) oddData('不是戰情室的備份檔');
+  return cleanData(b.data);
+}
+const oddData = why => { const e = new Error('備份檔不能用：' + why); e.odd = why; throw e; };
+// 持倉、交易紀錄、掛單表的檢查：下載、每日備份、比對、存檔都用這一套
+function cleanData(D) {
+  const bad = oddData, day = /^\d{4}-\d\d-\d\d$/, code = /^\d{4,6}[A-Z]?$/;
   if (!Array.isArray(D.positions) || !Array.isArray(D.closed) || D.positions.length > 50 || D.closed.length > 300) bad('筆數不對');
   const NUM = ['price', 'shares', 'A', 'adj', 'sf', 'hiClose', 'stop', 'initStop', 'last', 'days', 'skip', 'pnlPct', 'sellPrice', 'retPct', 'R', 'pnl'];
   const ids = new Set();
@@ -1171,7 +1191,7 @@ async function backupApi(request, url, env, cors) {
   const route = url.pathname.replace(/^\/backup\/?/, ''), now = Date.now();
   if (request.method === 'GET' && route === 'list') {
     const list = (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })), f = await env.KV.get('bkFail', 'json');
-    return jsonRes(cors, { list, ...(f && f.why && !list.some(x => x.key === 'bk:' + f.day) ? { fail: { day: f.day, at: f.at, names: lostNames(f.why) } } : {}) });      // 那天後來有存成功，就不提
+    return jsonRes(cors, { list, ...(f && f.why && !list.some(x => bkDay(x.key) === f.day) ? { fail: { day: f.day, at: f.at, names: lostNames(f.why) } } : {}) });      // 那天後來有存成功，就不提
   }
   if (request.method === 'GET' && route === 'export') {
     const key = url.searchParams.get('key');
@@ -1180,9 +1200,9 @@ async function backupApi(request, url, env, cors) {
     try { b = key ? await env.KV.get(key, 'json') : await makeBackup(env, now); }
     catch (e) {
       if (!e.why) return jsonRes(cors, { error: '這份備份讀不出來，請等 1 分鐘再試' }, 500);
-      return jsonRes(cors, { error: '沒有做成備份檔。' + lostNote(e.why), unknown: e.why }, Object.values(e.why).every(x => x === 'none') ? 503 : 500);
+      return jsonRes(cors, { error: '沒有做成備份檔。' + lostNote(e.why, e.odd), unknown: e.why }, lostCode(e.why));
     }
-    return b ? jsonRes(cors, b) : jsonRes(cors, { error: '這次找不到這份備份，請等 1 分鐘再試' }, 404);
+    return b ? jsonRes(cors, key ? oldBackup(b) : b) : jsonRes(cors, { error: '這次找不到這份備份，請等 1 分鐘再試' }, 404);
   }
   if (request.method !== 'POST' || route !== 'restore') return jsonRes(cors, { error: '不支援' }, 404);
   let b, D;
@@ -1200,9 +1220,7 @@ async function backupApi(request, url, env, cors) {
     if ((await dataSum(b.backup.data)) !== b.backup.sum) throw new Error('備份檔不能用：內容跟存檔時不一樣');
   } catch (e) { return jsonRes(cors, { error: e.message }, 400); }
   // 現在的資料：持倉和掛單表各自讀、各自檢查，一份讀不到不影響另一份
-  const now0 = await readParts(env), why = now0.why, C = {}, wrap = data => cleanBackup({ app: 'war-room-backup', v: 1, data });
-  if (now0.swing) try { const x = wrap({ positions: now0.swing.positions, closed: now0.swing.closed, orders: null }); C.positions = x.positions; C.closed = x.closed; } catch (e) { why.swing = 'shape'; }
-  if (now0.orders) try { C.orders = wrap({ positions: [], closed: [], orders: now0.orders }).orders; } catch (e) { why.orders = 'shape'; }
+  const now0 = await readParts(env), why = now0.why, C = { ...(now0.clean.swing ? { positions: now0.clean.swing.positions, closed: now0.clean.swing.closed } : {}), ...(now0.clean.orders ? { orders: now0.clean.orders.orders } : {}) };
   const S = !why.swing, table = !!D.orders, has = (L, x) => L.some(y => y.id === x.id);
   const none = { added: [], gone: [], changed: [] }, unsold = S ? D.positions.filter(x => has(C.closed, x)) : [];
   const diff = { positions: S ? diffRows(C.positions, D.positions, 'id', 'code') : none, closed: S ? diffRows(C.closed, D.closed, 'id') : none,
@@ -1211,7 +1229,7 @@ async function backupApi(request, url, env, cors) {
   // match：true 一致、false 不同、null 不知道或沒有比。status 只有全部比過而且沒有任何差異才是 same
   const match = { swing: S ? clean(diff.positions, diff.closed) : null, orders: table && C.orders ? clean(diff.orders) && !diff.table.length : null };
   const status = !S || (table && !C.orders) ? 'unknown' : match.swing === false || match.orders === false ? 'diff' : table ? 'same' : 'partial';
-  const note = [lostNote(why), raw ? '這是手動複製的原始資料，沒有檢查碼，請逐筆看清楚。裡面沒有掛單表，所以只比對持倉和交易紀錄。' : !table && '這份備份裡沒有掛單表，不知道當時有沒有，所以掛單表沒有比對。'].filter(Boolean).join('');
+  const note = [lostNote(why, now0.odd), raw ? '這是手動複製的原始資料，沒有檢查碼，請逐筆看清楚。裡面沒有掛單表，所以只比對持倉和交易紀錄。' : !table && '這份備份裡沒有掛單表，不知道當時有沒有，所以掛單表沒有比對。'].filter(Boolean).join('');
   const count = (d, sw, od) => ({ positions: sw ? d.positions.length : null, closed: sw ? d.closed.length : null, orders: od ? d.orders.rows.length : null });
   return jsonRes(cors, { ok: true, preview: true, readOnly: true, raw, status, same: status === 'same', match, unknown: why, at: b.backup.at, ...(note ? { note } : {}), now: count(C, S, C.orders), after: count(D, true, table),
     lost: S ? C.positions.filter(x => !has(D.positions, x)).length + C.closed.filter(x => !has(D.closed, x)).length : null,   // 現在有、備份沒有的
@@ -1232,18 +1250,25 @@ const COST = 0.001425 * 2 + 0.003;   // 一買一賣的手續費＋證交稅（�
 function swingRisk(env) { return parseFloat(env.SWING_RISK) || 0.5; }
 function ceilTick(p) { const t = tick(p); return Math.round(Math.ceil(p / t - 1e-9) * t * 100) / 100; }
 function floorTick(p) { const t = tick(p); return Math.round(Math.floor(p / t + 1e-9) * t * 100) / 100; }
+// lost = 讀不到或不合格的說明（{ why, note, code }），有 lost 就不能存檔。base = 讀到的原本文字，存檔前要再讀一次、一字不差才能寫
 async function swingLoad(env) {
-  const s = (await env.KV.get('swing', 'json')) || {};
+  const p = await readPart(env, 'swing'), s = p.data || {};
   // pushed = 哪一天的報告已經送出（新版另外記在 swingPush；legacyPushed 是舊版留在這裡的）
   const r = await env.KV.get('swingPush', 'json');
-  return { scan: s.scan || null, scanAt: s.scanAt || null, positions: s.positions || [], closed: s.closed || [], legacyPushed: s.pushed || null, rev: s.rev,
-    pushed: r && r.status === 'sent' ? r.id : s.pushed || null, push: r, updated: s.updated || null };
+  return { base: p.why ? null : p.text, lost: p.why ? { why: p.why, note: lostNote({ swing: p.why }, { swing: p.odd }), code: lostCode({ swing: p.why }) } : null,
+    s: { scan: s.scan || null, scanAt: s.scanAt || null, positions: s.positions || [], closed: s.closed || [], legacyPushed: s.pushed || null, rev: s.rev,
+      pushed: r && r.status === 'sent' ? r.id : s.pushed || null, push: r, updated: s.updated || null } };
 }
-async function swingSave(env, s) {
+const stopSave = (msg, more) => Object.assign(new Error(msg), more);
+async function swingSave(env, s, base) {
   const { legacyPushed, push, ...x } = s;
   if (legacyPushed !== undefined) x.pushed = legacyPushed;
-  // 讀出來之後別人改過（還原、另一次掃描、網頁按了已賣）就不要蓋掉。KV 沒有真正的鎖，這只能把空窗縮到很短
-  if (((await env.KV.get('swing', 'json')) || {}).rev !== s.rev || await frozen(env)) { const e = new Error('資料剛剛被改過，請重新整理再試一次'); e.changed = true; throw e; }
+  // 要寫的內容自己先要合格，不然存進去之後就不能備份，也不能再改
+  try { cleanData(PART_DATA.swing(JSON.parse(JSON.stringify(x)))); } catch (e) { throw stopSave(`${e.odd || '內容格式不對'}，沒有存`, { http: 400 }); }
+  // 存之前再讀一次：讀不到就不存；跟剛才讀到的不是一字不差（還原、另一次掃描、網頁按了已賣）也不存。KV 沒有真正的鎖，這只能把空窗縮到很短
+  const now = await readPart(env, 'swing');
+  if (now.why) throw stopSave('沒有存。' + lostNote({ swing: now.why }, { swing: now.odd }), { http: lostCode({ swing: now.why }), more: { unknown: { swing: now.why } } });
+  if (base == null || now.text !== base || await frozen(env)) throw stopSave('資料剛剛被改過，請重新整理再試一次', { http: 409, more: { changed: true } });
   s.rev = x.rev = crypto.randomUUID();
   s.updated = x.updated = new Date().toISOString();
   await putKV(env, 'swing', JSON.stringify(x));
@@ -1271,7 +1296,7 @@ const posVer = p => [p.date, p.price, p.shares, p.A ?? '', p.split ? p.split.d +
 
 async function swingApi(request, url, env, cors) {
   try { return await swingRoute(request, url, env, cors); }
-  catch (e) { if (e.changed) return jsonRes(cors, { error: e.message, changed: true }, 409); throw e; }
+  catch (e) { if (e.http) return jsonRes(cors, { error: e.message, ...e.more }, e.http); throw e; }
 }
 // 最近一個「已經收完」的日子（掃描算好的時間、送到的時間都要對得上）：平日 14:00 後 = 今天；開盤前和週末 = 上一個平日；盤中不能確定。
 //   不知道今天是不是休市，所以休市日算出來會對不上，待核就繼續留著（寧可多留一天，不要用舊資料解除）
@@ -1300,14 +1325,17 @@ async function swingRoute(request, url, env, cors) {
   const no = await guard(request, env, cors);
   if (no) return no;
   const route = url.pathname.replace(/^\/swing\/?/, '');
-  const s = await swingLoad(env), ice = await frozen(env), locked = !!ice;
-  const allow = buyAllowed(env);
+  const { s, base, lost } = await swingLoad(env), ice = await frozen(env), locked = !!(ice || lost);
+  const allow = buyAllowed(env), stopWhy = ice ? frozenMsg(ice) : lost ? lost.note + '現在不能修改持倉' : '';
   // 不開新倉期間，買進名單只剩「觀察」用的欄位：沒有限價、停損和可以買的標記，瀏覽器裡的舊網頁也叫不出買單
   const seen = sc => (!sc || allow ? sc : { ...sc, buyOk: false, cands: (sc.cands || []).map(c => ({ code: c.code, name: c.name, mkt: c.mkt, close: c.close, rsi2: c.rsi2, rs60: c.rs60, ttLower: c.ttLower, limit: null, stop: null, A: null, riskPct: 0 })) });
-  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: frozenMsg(ice) } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: ice ? frozenMsg(ice) : '', beatAt: ((await readBeat(env, Date.now())) || {}).at || null, asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: stopWhy } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: stopWhy, beatAt: ((await readBeat(env, Date.now())) || {}).at || null, asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  // 整份讀不到：不能回 0 筆。有一筆不合格的，資料照樣給你看，但不能改
+  if (request.method === 'GET' && lost && lost.why !== 'row') return res({ error: lost.note, unknown: { swing: lost.why }, ...(lost.why === 'none' ? { watch: watchList(env) } : {}), ver: VERSION, now: Date.now() }, lost.code);
   if (request.method === 'GET' && (route === 'state' || route === '')) return out();
   if (request.method !== 'POST') return res({ error: '不支援' }, 405);
-  if (locked) return res({ error: frozenMsg(ice), locked: true }, 423);
+  if (ice) return res({ error: frozenMsg(ice), locked: true }, 423);
+  if (lost) return res({ error: '沒有存。' + lost.note, unknown: { swing: lost.why } }, lost.code);
   let b;
   try { b = await request.json(); } catch (e) { return res({ error: '資料格式錯誤' }, 400); }
 
@@ -1353,7 +1381,7 @@ async function swingRoute(request, url, env, cors) {
     }
     // 先存、再推播：推播失敗時名單已經在了，reportRetry 會用存好的資料補送。同一天再收到，期限照第一次算
     if (!again || !s.scanAt) s.scanAt = new Date(Date.now()).toISOString();
-    await swingSave(env, s);
+    await swingSave(env, s, base);
     const force = url.searchParams.get('force') === '1';
     if (!env.BOT_TOKEN || !env.CHAT_ID) return pushRes(res, { status: 'off' });
     if (!force && s.pushed === scan.date) return pushRes(res, { status: 'done' });
@@ -1367,7 +1395,7 @@ async function swingRoute(request, url, env, cors) {
       stop: A ? ceilTick(price - SW.initAtr * A) : null, hiClose: price, days: 1, last: price, lastDate: b.date, pnlPct: 0 };
     p.initStop = p.stop;
     s.positions.push(p);
-    await swingSave(env, s);
+    await swingSave(env, s, base);
     return out();
   }
   if (route === 'sell') {            // 網頁按「已賣」：移到交易紀錄
@@ -1379,7 +1407,7 @@ async function swingRoute(request, url, env, cors) {
     s.closed.unshift({ ...p, sellDate: b.date || todayYmd(Date.now()), sellPrice: price, why: String(b.why || '').slice(0, 20), retPct: Math.round(ret * 100) / 100,
       R: p.A ? Math.round((price * f - p.price) / (SW.initAtr * p.A) * 100) / 100 : null, pnl: Math.round((price * f * (1 - 0.004425) - p.price * 1.001425) * p.shares) });
     s.closed = s.closed.slice(0, 300);
-    await swingSave(env, s);
+    await swingSave(env, s, base);
     return out();
   }
   if (route === 'edit') {            // 改買進價、股數、日期（輸入錯誤時）
@@ -1393,13 +1421,13 @@ async function swingRoute(request, url, env, cors) {
     const sp = parseFloat(b.splitS);
     if (sp > 0.01 && sp < 1000 && sp !== 1 && /^\d{4}-\d\d-\d\d$/.test(b.splitD || '')) p.split = { d: b.splitD, s: sp };
     if (p.A) { p.initStop = ceilTick((p.price - SW.initAtr * p.A) * (p.adj || 1)); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
-    await swingSave(env, s);
+    await swingSave(env, s, base);
     return out();
   }
   if (route === 'delete') {          // 刪掉輸入錯誤的持倉或紀錄（不會留紀錄）
     s.positions = s.positions.filter(p => p.id !== b.id);
     s.closed = s.closed.filter(p => p.id !== b.id);
-    await swingSave(env, s);
+    await swingSave(env, s, base);
     return out();
   }
   return res({ error: '不支援' }, 404);
@@ -1669,7 +1697,9 @@ async function ordersApi(request, env, cors) {
   const res = (o, status = 200) => jsonRes(cors, o, status);
   const no = await guard(request, env, cors);
   if (no) return no;
-  if (request.method === 'GET') return res((await env.KV.get('orders', 'json')) || { rows: [] });
+  // 讀不到就說不知道，不能說「還沒存過」。整份看得懂、只是有一列不合格的，照樣給你看，也可以重新存一份換掉
+  const cur = await readPart(env, 'orders'), lost = !!cur.why && cur.why !== 'row', note = lost ? lostNote({ orders: cur.why }) : '';
+  if (request.method === 'GET') return lost ? res({ error: note, unknown: { orders: cur.why } }, lostCode({ orders: cur.why })) : res(cur.data);
   if (request.method !== 'POST') return res({ error: '不支援' }, 405);
   let b;
   try { b = await request.json(); } catch (e) { return res({ error: '資料格式錯誤' }, 400); }
@@ -1689,6 +1719,9 @@ async function ordersApi(request, env, cors) {
   }
   const ice = await frozen(env);
   if (ice) return res({ error: frozenMsg(ice), locked: true }, 423);
+  if (lost) return res({ error: '沒有存。' + note, unknown: { orders: cur.why } }, lostCode({ orders: cur.why }));
+  // 清空要先看過現在的表：網頁會帶 base = 畫面上那份表的存檔時間，對不上就不清
+  if (!rows.length && cur.data.rows.length && b.base !== (cur.data.set || '')) return res({ error: `沒有存。現在的表有 ${cur.data.rows.length} 檔，你的畫面還沒讀到這一份，不能清空。請重新整理，看到目前的表再清`, changed: true }, 409);
   const o = { date: b.date || todayYmd(Date.now()), set: new Date(Date.now()).toISOString(), rows };
   await putKV(env, 'orders', JSON.stringify(o));
   return res(o);

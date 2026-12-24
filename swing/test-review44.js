@@ -38,25 +38,25 @@ const path = require('path'), T = require('./fake.js'), { D, PREV, at, mk, go, P
   });
 
   await sec('44-1 每日自動備份：讀不到就不存，下一分鐘再試', async () => {
-    const wrong = []; const key = 'bk:' + D;
+    const wrong = [], one = () => { const L = T.bks(E); return L.length === 1 ? L[0] : L.length ? '不只一份' : '沒有'; };
     for (const keys of KEYS) for (const mode of ['讀空', '拋錯']) {
-      E = mk({ ...clone(full), beat: { at: at('13:58') } }); let off = hide(keys, mode); await tick('18:00'); off(); const none = !E.kv[key], list = (await call(E, '/backup/list', {}, at('18:00'))).j; await tick('18:01'); await tick('18:02'); const b = E.kv[key], l2 = (await call(E, '/backup/list', {}, at('18:03'))).j;
+      E = mk({ ...clone(full), beat: { at: at('13:58') } }); let off = hide(keys, mode); await tick('18:00'); off(); const none = !T.bks(E).length, list = (await call(E, '/backup/list', {}, at('18:00'))).j; await tick('18:01'); await tick('18:02'); const key = one(), b = E.kv[key], l2 = (await call(E, '/backup/list', {}, at('18:03'))).j;
       if (!none || !list.fail || list.fail.day !== D || list.list.length || !b || b.data.positions.length !== 1 || b.data.closed.length !== 1 || b.data.orders.rows.length !== 1 || E.n[key] !== 1 || l2.fail || l2.list.length !== 1) wrong.push([keys, mode, none, list, l2, E.n]);
     }
     ok('18:00 讀不到（單一份或兩份，讀空或拋錯）：不占用當天的名稱、留下失敗紀錄；18:01 存成完整的一份，只寫一次，失敗紀錄不再顯示', !wrong.length, wrong);
     E = mk({ ...clone(full), beat: { at: at('13:58') }, 'bk:2026-12-21': { old: 1 } }); let off = hide(['orders'], '讀空'); for (let m = 0; m < 12; m++) await tick('18:' + String(m).padStart(2, '0')); off(); r = (await call(E, '/backup/list', {}, at('18:15'))).j;
-    ok('整段時間都讀不到：當天沒有備份、不假裝成功，前一天的還在，畫面看得到失敗', !E.kv[key] && E.kv['bk:2026-12-21'].old === 1 && r.fail && r.fail.names === '掛單表' && E.n.bkFail === 10 && !E.sent.length, [r, E.n, E.sent]);
-    E = mk({ ...clone(full), beat: { at: at('13:58') } }); await tick('18:00'); const first = JSON.stringify(E.kv[key]); off = hide(['swing', 'orders'], '讀空'); await tick('18:01'); off(); ok('已經存好的完整備份，不會被後來讀空的蓋掉', JSON.stringify(E.kv[key]) === first && E.n[key] === 1 && !E.kv.bkFail, E.n);
-    E = mk({ ...clone(full), beat: { at: at('13:58') } }); await tick('18:00'); off = hide([key, 'swing', 'orders'], '讀空'); await tick('18:01'); off(); ok('連「今天存過沒有」也讀空：不會用空的蓋掉，畫面以真的有的那份為準', JSON.stringify(E.kv[key].data.positions.length) === '1' && E.n[key] === 1 && !(await call(E, '/backup/list', {}, at('18:03'))).j.fail, E.n);
-    E = mk({ ...clone(full), beat: { at: at('13:58') } }); E.putFail = (k, i) => k === key && i === 1; await tick('18:00'); await tick('18:01'); ok('正例：讀得到、寫入失敗一次：照樣補存', E.kv[key] && E.kv[key].data.positions.length === 1, E.n);
-    E = mk({ ...clone(full), beat: { at: at('13:58') } }, { MAINT: '維護中' }); await tick('18:00'); ok('維護模式中：不存備份，也不留失敗紀錄（跟以前一樣）', !E.kv[key] && !E.kv.bkFail, Object.keys(E.kv));
+    ok('整段時間都讀不到：當天沒有備份、不假裝成功，前一天的還在，畫面看得到失敗', !T.bks(E).length && E.kv['bk:2026-12-21'].old === 1 && r.fail && r.fail.names === '掛單表' && E.n.bkFail === 10 && !E.sent.length, [r, E.n, E.sent]);
+    E = mk({ ...clone(full), beat: { at: at('13:58') } }); await tick('18:00'); let key = one(); const first = JSON.stringify(E.kv[key]); off = hide(['swing', 'orders'], '讀空'); await tick('18:01'); off(); ok('已經存好的完整備份，不會被後來讀空的蓋掉', JSON.stringify(E.kv[key]) === first && E.n[key] === 1 && !E.kv.bkFail, E.n);
+    E = mk({ ...clone(full), beat: { at: at('13:58') } }); await tick('18:00'); key = one(); off = hide(['swing', 'orders'], '讀空'); { const l = E.env.KV.list; E.env.KV.list = async () => ({ keys: [] }); await tick('18:01'); E.env.KV.list = l; } off(); ok('連「今天存過沒有」也讀空：不會用空的蓋掉，畫面以真的有的那份為準', JSON.stringify(E.kv[key].data.positions.length) === '1' && E.n[key] === 1 && !(await call(E, '/backup/list', {}, at('18:03'))).j.fail, E.n);
+    E = mk({ ...clone(full), beat: { at: at('13:58') } }); { let i = 0; E.putFail = k => k.startsWith('bk:') && ++i === 1; } await tick('18:00'); await tick('18:01'); key = one(); ok('正例：讀得到、寫入失敗一次：照樣補存', E.kv[key] && E.kv[key].data.positions.length === 1, E.n);
+    E = mk({ ...clone(full), beat: { at: at('13:58') } }, { MAINT: '維護中' }); await tick('18:00'); ok('維護模式中：不存備份，也不留失敗紀錄（跟以前一樣）', !T.bks(E).length && !E.kv.bkFail, Object.keys(E.kv));
   });
 
   await sec('44-1 真的沒有資料：照樣備份得成', async () => {
     E = mk({ ...clone(zero), beat: { at: at('13:58') } }); const b = await call(E, '/backup/export'), s = await safe(E, '/backup/export'); r = await look(b.j); await tick('18:00');
-    ok('正例：確實存著 0 筆：下載、比對、每日備份都成功，兩版內容一樣', b.status === 200 && b.j.data.positions.length === 0 && b.j.data.orders.rows.length === 0 && s.j.sum === b.j.sum && r.status === 'same' && r.now.positions === 0 && r.now.orders === 0 && !!E.kv['bk:' + D], [b.t, r]);
-    E = mk({}); const a = (await call(E, '/backup/export')).status; const i = await call(E, '/swing/ingest', { body: { v: 1, date: D, made: `${D}T06:50:00.000Z`, cands: [], nearMiss: [], hold: [], universe: {}, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions: [] } }); const c = await call(E, '/backup/export'), o = await call(E, '/orders', { body: { date: D, rows: [] } }), d = await call(E, '/backup/export');
-    ok('正例：第一次安裝：什麼都沒有時說不知道；收盤掃描存過、空白掛單表也存過之後，就是確定的 0 筆', a === 503 && i.status === 200 && c.status === 503 && /掛單表/.test(c.t) && !/持倉/.test(c.j.error) && o.status === 200 && d.status === 200 && d.j.data.positions.length === 0, [a, i.t, c.t, o.t, d.t]);
+    ok('正例：確實存著 0 筆：下載、比對、每日備份都成功，兩版內容一樣', b.status === 200 && b.j.data.positions.length === 0 && b.j.data.orders.rows.length === 0 && s.j.sum === b.j.sum && r.status === 'same' && r.now.positions === 0 && r.now.orders === 0 && T.bks(E).length === 1, [b.t, r]);
+    E = mk({}); const a = (await call(E, '/backup/export')).status; E.kv.swing = { positions: [], closed: [] }; const i = await call(E, '/swing/ingest', { body: { v: 1, date: D, made: `${D}T06:50:00.000Z`, cands: [], nearMiss: [], hold: [], universe: {}, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions: [] } }); const c = await call(E, '/backup/export'); E.kv.orders = { date: D, rows: [] }; const o = await call(E, '/orders', { body: { date: D, rows: [] } }), d = await call(E, '/backup/export');
+    ok('正例：第一次安裝：什麼都沒有時說不知道；Manson 親手建立明確的 0 筆之後，掃描、存表、備份都正常', a === 503 && i.status === 200 && c.status === 503 && /掛單表/.test(c.t) && !/持倉/.test(c.j.error) && o.status === 200 && d.status === 200 && d.j.data.positions.length === 0, [a, i.t, c.t, o.t, d.t]);
     E = mk(clone(zero)); r = await look(await save(full)); ok('正例：確實 0 筆，跟有資料的備份比：說不同，列出備份裡的每一筆和重新輸入要用的欄位', r.status === 'diff' && r.now.positions === 0 && r.diff.positions.added.length === 1 && ['買進日', '買進價', '股數', '市場'].every(k => r.diff.positions.added[0].f.some(x => x[0] === k)) && r.diff.orders.added.length === 1, r);
   });
 

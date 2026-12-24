@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24h';
+const VERSION = 'safe-2026-12-24i';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -78,16 +78,19 @@ async function handle(request, env) {
   if (/^\/(test|backup|analyze|alerts|fugle|swing|radar|orders)/.test(path)) {
     const no = await guard(request, env, cors);
     if (no) return no;
-    if (request.method === 'GET' && (path === '/swing' || path === '/swing/state')) return res(await swingState(env));
-    if (request.method === 'GET' && path === '/orders') { const o = (await env.KV.get('orders', 'json')) || { rows: [] }; return res({ ...o, chk: 'safe' }); }
+    if (request.method === 'GET' && (path === '/swing' || path === '/swing/state')) {
+      const p = await readPart(env, 'swing'), w = p.why;      // 整份讀不到：不能回 0 筆
+      return w && w !== 'row' ? res({ error: lostNote({ swing: w }), unknown: { swing: w }, ...(w === 'none' ? { watch: watchList(env) } : {}), ver: VERSION, safe: true, now: Date.now() }, lostCode({ swing: w })) : res(swingState(env, p.data));
+    }
+    if (request.method === 'GET' && path === '/orders') { const p = await readPart(env, 'orders'), w = p.why; return w && w !== 'row' ? res({ error: lostNote({ orders: w }), unknown: { orders: w } }, lostCode({ orders: w })) : res({ ...p.data, chk: 'safe' }); }
     if (request.method === 'GET' && path === '/radar/state') return res({ radar: null, prev: null });
     if (request.method === 'GET' && path === '/backup/export') {
       const key = url.searchParams.get('key');
       if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
       let b;
       try { b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now()); }
-      catch (e) { if (!e.why) throw e; return res({ error: '沒有做成備份檔。' + lostNote(e.why), unknown: e.why }, Object.values(e.why).every(x => x === 'none') ? 503 : 500); }
-      return b ? res(b) : res({ error: '找不到這份備份' }, 404);
+      catch (e) { if (!e.why) throw e; return res({ error: '沒有做成備份檔。' + lostNote(e.why, e.odd), unknown: e.why }, lostCode(e.why)); }
+      return b ? res(key ? oldBackup(b) : b) : res({ error: '找不到這份備份' }, 404);
     }
     if (request.method === 'GET' && path === '/backup/list') return res({ list: (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })) });
     return res({ error: NOTE, safe: true }, 503);
@@ -139,31 +142,79 @@ async function handle(request, env) {
 async function mark(env) { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now(), why: 'safe' })); }
 // 跟 worker.js 的同名函式一樣，改這裡要一起改
 // 分開讀持倉和掛單表。KV 讀到空的，分不出是「從來沒存過」還是「暫時讀不到」，所以一律當成不知道，不當成 0 筆。
-//   真的沒有資料 = 存著一份寫明 0 筆的內容（持倉：收盤掃描第一次存檔就會建立；掛單表：存過一份空白的表）
-//   why：none 讀到空的、error 讀取出錯、shape 內容格式不對
+//   真的沒有資料 = 存著一份寫明 0 筆的內容。第一次使用由 Manson 在 Cloudflare 親手建立（SETUP.md「第一次建立」），程式不會自己建立
+//   why：none 讀到空的、error 讀取出錯、shape 整份看不懂、row 裡面有一筆不合格（odd 寫是哪裡）
 const PART = { swing: '持倉和交易紀錄', orders: '掛單表' };
+const PART_OK = { swing: x => Array.isArray(x.positions) && Array.isArray(x.closed), orders: x => Array.isArray(x.rows) };
+const PART_DATA = { swing: x => ({ positions: x.positions, closed: x.closed, orders: null }), orders: x => ({ positions: [], closed: [], orders: x }) };
+// text = KV 裡原本的文字（存檔前核對用）、data = 解開的內容、clean = 檢查過的內容
+async function readPart(env, k) {
+  let text, data;
+  try { text = await env.KV.get(k); } catch (e) { console.log(PART[k] + '讀不到', errKind(e)); return { why: 'error' }; }
+  if (text == null) return { why: 'none' };
+  try { data = JSON.parse(text); } catch (e) { return { why: 'shape' }; }
+  if (!data || !PART_OK[k](data)) return { why: 'shape' };
+  try { return { text, data, clean: cleanData(PART_DATA[k](data)) }; } catch (e) { return { text, data, why: 'row', odd: e.odd }; }
+}
 async function readParts(env) {
-  const out = { why: {} };
-  for (const [k, ok] of [['swing', x => Array.isArray(x.positions) && Array.isArray(x.closed)], ['orders', x => Array.isArray(x.rows)]]) {
-    try { const x = await env.KV.get(k, 'json'); if (x == null) out.why[k] = 'none'; else if (!ok(x)) out.why[k] = 'shape'; else out[k] = x; }
-    catch (e) { out.why[k] = 'error'; }
-  }
+  const out = { why: {}, odd: {}, clean: {} };
+  for (const k of Object.keys(PART)) { const r = await readPart(env, k); if (r.why) { out.why[k] = r.why; if (r.odd) out.odd[k] = r.odd; } else { out[k] = r.data; out.clean[k] = r.clean; } }
   return out;
 }
 const lostNames = (why, f = () => true) => Object.keys(why).filter(k => f(why[k])).map(k => PART[k]).join('、');
 // 讀不到的說明，沒有就回空字串
-function lostNote(why) {
-  const none = lostNames(why, x => x === 'none'), bad = lostNames(why, x => x !== 'none');
+function lostNote(why, odd = {}) {
+  const none = lostNames(why, x => x === 'none'), bad = lostNames(why, x => x === 'error' || x === 'shape'), row = Object.keys(why).filter(k => why[k] === 'row');
   return [none && `這次讀不到${none}（可能是暫時的，也可能從來沒存過），不能當成 0 筆。請等 1 分鐘再試，一直這樣就看 SETUP.md「備份說讀不到」。`,
-    bad && `現在存的${bad}讀不出來（不代表本來就沒有）。請等 1 分鐘再試，還是一樣就到 Cloudflare 的 KV 把原本的內容整段複製，存成檔案留著。`].filter(Boolean).join('');
+    bad && `現在存的${bad}讀不出來（不代表本來就沒有）。請等 1 分鐘再試，還是一樣就到 Cloudflare 的 KV 把原本的內容整段複製，存成檔案留著。`,
+    ...row.map(k => `現在存的${PART[k]}裡有內容不合格（${odd[k] || '格式不對'}）。原本的資料沒有動，做法看 SETUP.md「內容不合格」。`)].filter(Boolean).join('');
 }
+const lostCode = why => (Object.values(why).every(x => x === 'none') ? 503 : 500);
 async function dataSum(data) { return [...await sha256(JSON.stringify(data))].map(x => x.toString(16).padStart(2, '0')).join(''); }
-// 兩份都確實讀到才做得成備份；少一份就丟出錯誤，不做成看起來正常的空備份
+// 兩份都確實讀到、每一筆都合格（跟比對時同一套檢查）才做得成備份；不然就丟出錯誤。備份裡放的是原本的內容，沒有改寫
 async function makeBackup(env, now) {
   const p = await readParts(env);
-  if (Object.keys(p.why).length) { const e = new Error('備份不完整'); e.why = p.why; throw e; }
+  if (Object.keys(p.why).length) { const e = new Error('備份不完整'); e.why = p.why; e.odd = p.odd; throw e; }
   const data = { positions: p.swing.positions, closed: p.swing.closed, orders: p.orders };
   return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) };
+}
+// 以前存好的備份照原樣給。不符合現在的檢查，就註明是歷史原始資料，不能當成完整的備份
+function oldBackup(b) {
+  try { cleanBackup(b); return b; } catch (e) { return { ...b, unverified: `歷史原始資料，沒有通過檢查（${e.odd || '格式不對'}），不能當成完整的備份` }; }
+}
+// 真的有這一天才算（2026-02-30 不算）
+const realDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && new Date(Date.parse(d)).toISOString().slice(0, 10) === d;
+// 備份檔可能被改過或拿錯檔案：只留認得的欄位，格式不對就整份拒絕
+function cleanBackup(b) {
+  if (!b || b.app !== 'war-room-backup' || b.v !== 1 || !b.data) oddData('不是戰情室的備份檔');
+  return cleanData(b.data);
+}
+const oddData = why => { const e = new Error('備份檔不能用：' + why); e.odd = why; throw e; };
+// 持倉、交易紀錄、掛單表的檢查：下載、每日備份、比對、存檔都用這一套
+function cleanData(D) {
+  const bad = oddData, day = /^\d{4}-\d\d-\d\d$/, code = /^\d{4,6}[A-Z]?$/;
+  if (!Array.isArray(D.positions) || !Array.isArray(D.closed) || D.positions.length > 50 || D.closed.length > 300) bad('筆數不對');
+  const NUM = ['price', 'shares', 'A', 'adj', 'sf', 'hiClose', 'stop', 'initStop', 'last', 'days', 'skip', 'pnlPct', 'sellPrice', 'retPct', 'R', 'pnl'];
+  const ids = new Set();
+  const row = (x, sold) => {
+    if (!x || !/^[a-z0-9]{1,20}$/.test(x.id || '') || !code.test(x.code || '') || !day.test(x.date || '') || !(x.price > 0) || !(x.shares > 0)) bad('有一筆資料缺代號、日期、價格或股數');
+    if (ids.has(x.id)) bad('同一筆出現兩次');
+    ids.add(x.id);
+    const o = { id: x.id, code: x.code, name: String(x.name || x.code).slice(0, 20), mkt: x.mkt === 'otc' ? 'otc' : 'tse', date: x.date };
+    for (const k of NUM) if (x[k] === null || (typeof x[k] === 'number' && isFinite(x[k]))) o[k] = x[k]; else if (x[k] !== undefined) bad('數字欄位格式不對');
+    if (day.test(x.lastDate || '')) o.lastDate = x.lastDate;
+    for (const k of ['trailOn', 'broke', 'expire', 'expireTomorrow']) if (typeof x[k] === 'boolean') o[k] = x[k];
+    if (x.split && x.split.s > 0 && day.test(x.split.d || '')) o.split = { d: x.split.d, s: Number(x.split.s) };
+    if (sold) { if (!day.test(x.sellDate || '')) bad('賣出日期格式不對'); o.sellDate = x.sellDate; o.why = String(x.why || '').slice(0, 20); }
+    return o;
+  };
+  const n = v => (v == null ? null : typeof v === 'number' && v > 0 && isFinite(v) ? v : bad('掛單表的價位格式不對')), O = D.orders;
+  if (O && (!realDay(O.date) || !Array.isArray(O.rows) || O.rows.length > 20 || O.rows.some(r => !r || !code.test(r.code || '')))) bad('掛單表格式不對');
+  if (O && new Set(O.rows.map(r => r.code)).size !== O.rows.length) bad('掛單表有重複的股票');
+  return {
+    positions: D.positions.map(x => row(x)), closed: D.closed.map(x => row(x, true)),
+    orders: O ? { date: O.date, set: String(O.set || '').slice(0, 30), rows: O.rows.map(r => ({ code: r.code, name: String(r.name || r.code).slice(0, 12), b1: n(r.b1), b2: n(r.b2), keep: n(r.keep), stop: n(r.stop), stopBy: r.stopBy === 'close' ? 'close' : '1h' })) } : null,
+  };
 }
 
 // 個股監控名單（Text 變數 WATCH_LIST）：跟 worker.js 的同名函式一樣，改這裡要一起改
@@ -178,8 +229,7 @@ function watchList(env) {
 }
 
 // 給網頁看的持倉：不給收盤名單（連「站上哪裡恢復買進」都不留），每筆都標「先核對」，賣不賣請自己核對
-async function swingState(env) {
-  const s = (await env.KV.get('swing', 'json')) || {};
+function swingState(env, s) {
   return {
     scan: null,
     positions: (s.positions || []).map(p => ({ ...p, expire: false, expireTomorrow: false, chk: 'safe', err: NOTE })),

@@ -231,7 +231,7 @@ setStocks([]);
 async function loadWatch() {
   watchAt = Date.now();
   let w;
-  try { w = (await WAR.api('state')).watch; }
+  try { w = await WAR.api('state').catch(e => { if (e.body && e.body.watch) return e.body; throw e; }).then(s => s.watch); }
   catch (e) {
     const key = e.code === 'nokey' || e.code === 'badkey';
     if (key) setStocks([]);
@@ -781,19 +781,22 @@ function parseOrders(text) {
   if (rows.length > 20) throw new Error(`一份掛單表最多 20 檔，這份有 ${rows.length} 列，整份都沒有存`);
   return rows;
 }
+let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
 async function loadOrders() {
   const st = document.getElementById('orders-status');
   try {
     const o = await ordersCall();
+    ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '還沒存過掛單表';
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
 }
 async function saveOrders() {
   const st = document.getElementById('orders-status');
   try {
     const rows = parseOrders(document.getElementById('orders-text').value);
-    const o = await ordersCall({ date: WAR.todayYmd(), rows });
+    const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN });
+    ORDERS_SEEN = o.set || '';
     document.getElementById('orders-text').value = ordersToText(o);
     st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;
   } catch (e) { st.textContent = '⚠ ' + e.message; }

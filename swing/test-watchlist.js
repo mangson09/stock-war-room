@@ -63,7 +63,7 @@ const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', 
     const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url.split('?')[0]); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': f.endsWith('.html') ? 'text/html' : f.endsWith('.css') ? 'text/css' : 'text/javascript' }); r.end(fs.readFileSync(f)); }).listen(0);
     const base = `http://127.0.0.1:${srv.address().port}/`, br = await chromium.launch();
     const open = async (page, { key = 'k', list = WATCH_LIST, old, extra, w = caller(W) } = {}) => {
-      const ctx = await br.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 }), p = await ctx.newPage(), errs = [], e = mk({}, { WATCH_LIST: list }), ctl = { fail: false };
+      const ctx = await br.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 }), p = await ctx.newPage(), errs = [], e = mk({ swing: { positions: [], closed: [] }, orders: { date: '2026-12-22', rows: [] } }, { WATCH_LIST: list }), ctl = { fail: false };
       e.realTime = true;      // 有真的瀏覽器在等，不能把等待時間縮短，不然會在畫面還沒好的時候就檢查
       await ctx.addInitScript(([k, x]) => { if (k) localStorage.setItem('warKey', k); if (x) localStorage.setItem('ttExtra', x); }, [key, extra]);
       p.on('pageerror', x => errs.push(x.message));

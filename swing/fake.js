@@ -63,8 +63,10 @@ const plant = call => async (E, backup, now) => {
 };
 // 自己做一份檢查碼正確的備份檔（例如沒有掛單表的）
 const file = async data => ({ app: 'war-room-backup', v: 1, at: new Date(at('07:00')).toISOString(), data, sum: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)))).toString('hex') });
+// 某一天的自動備份有哪幾份（名稱是 bk:日期-時分-亂碼；舊的是 bk:日期），照名稱排
+const bks = (E, d = D) => Object.keys(E.kv).filter(k => k.startsWith('bk:' + d)).sort();
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { D, PREV, NEXT, at, load, mk, go, caller, plant, file, P, Q, F60, WATCH_LIST };
+module.exports = { D, PREV, NEXT, at, load, mk, go, caller, plant, file, bks, P, Q, F60, WATCH_LIST };

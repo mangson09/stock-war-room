@@ -29,7 +29,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   const yahoo = (E, f) => { E.up = async u => { if (/TWII/.test(u)) { const [status, today] = f(); return new Response(JSON.stringify({ chart: { result: [{ meta: {}, timestamp: [at('09:00', PREV) / 1000, ...(today ? [at('09:00') / 1000] : [])] }] } }), { status }); } throw new Error('連不上'); }; };
 
   await sec('36-1 監控和掛單表：同一批只叫一次', async () => {
-    const both = (o = {}, z = 95) => { E = mk({ state: hot(), ...o }, WL); E.rows = [ix(), q(z)]; return E; };
+    const both = (o = {}, z = 95) => { E = mk({ state: hot(), orders: orders([]), ...o }, WL); E.rows = [ix(), q(z)]; return E; };
     both({ orders: orders({ b1: 94, stop: 80 }) }); let back = failGet(E, k => k === 'orders'); await rc(E, '13:05'); back(); await ow(E, '13:05');
     ok('監控讀掛單表失敗、掛單表自己讀得到：只有掛單表叫一次，監控只寫事實', acted(E).length === 1 && /第一批/.test(acted(E)[0]) && quiet(E).some(x => /讀不到掛單表/.test(x)), E.sent);
     both({ orders: orders({ b1: 94, stop: 80 }) }); back = failGet(E, (k, i) => k === 'orders' && i === 2); await live(E, '13:05'); back(); E.rows = [ix(), q(95)]; await live(E, '13:06');
@@ -85,7 +85,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   });
 
   await sec('36-3 休市、開市、不知道', async () => {
-    const OLD = [ix('13:30', PREV), q(95, T1('13:30', PREV)), q(95, { c: '9999', ...T1('13:30', PREV) })], mkE = () => { E = mk({ swing: { positions: [P()] }, orders: orders({ code: '9999', name: '測試', stop: 80 }), state: hot() }, WL); E.rows = OLD; };
+    const OLD = [ix('13:30', PREV), q(95, T1('13:30', PREV)), q(95, { c: '9999', ...T1('13:30', PREV) })], mkE = () => { E = mk({ swing: { closed: [], positions: [P()] }, orders: orders({ code: '9999', name: '測試', stop: 80 }), state: hot() }, WL); E.rows = OLD; };
     const all = async t => { await ow(E, t); await rc(E, t); await intra(E, t); };
     mkE(); let s = [503, false]; yahoo(E, () => s); for (const t of ['13:20', '13:22']) await all(t); const a = E.sent.length; s = [200, true]; for (const t of ['13:25', '13:28']) await all(t);
     ok('13:20 第二來源回 503（內容是昨天）、13:25 改成今天：13:28 前有待核', a === 0 && E.sent.length === 3 && E.sent.every(x => /待核|抓不到/.test(x) && !/休市/.test(x)), [a, E.sent]);
@@ -136,11 +136,11 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     for (const rows of [undefined, MARK, [null], [MARK]]) { r = await call(E, '/orders', { body: { rows } }); if (r.status !== 400 || has(r.t)) break; } ok('掛單表內容不是清單、有空列：一樣回 400，原表不動', r.status === 400 && !has(r.t) && JSON.stringify(E.kv.orders) === keep, r.t);
     E = mk({ swing: { scan: scan(), positions: [], closed: [] } }); r = await call(E, '/swing/ingest', { body: scan({ date: '2026-12-01' + MARK }) }); ok('較舊的掃描日期：不帶輸入', !r.t.includes('ZZ-'), r.t);
     const real = Response.prototype.text; for (const [name, tg] of [['拋錯', () => { throw new Error(MARK); }], ['回 400', () => new Response(MARK, { status: 400 })]]) { E = mk({}); r = await go(E, at('15:00'), async () => { const f0 = globalThis.fetch; globalThis.fetch = async (u, o) => (String(u).includes('telegram') ? tg() : f0(u, o)); const x = await W.default.fetch(new Request('https://w.example/test', { method: 'POST', headers: { 'X-Key': 'k' } }), E.env, {}); return { status: x.status, t: await real.call(x) }; }); ok(`推播測試${name}：回覆不帶原本的內容`, r.status === 502 && !has(r.t), r.t); }
-    for (const [name, hm, up] of [['波段補跑拋錯', '15:20', async () => { throw new Error(MARK); }], ['波段補跑回 422', '15:20', async () => new Response(MARK, { status: 422 })], ['雷達補跑回 422', '08:16', async () => new Response(MARK, { status: 422 })]]) { E = mk({ swing: { positions: [] }, beat: { at: at(hm) - 60000 } }, { GH_TOKEN: 'g' }); E.up = up; const L = []; await go(E, at(hm), async () => { console.log = (...a) => L.push(a.join(' ')); const J = []; await W.default.scheduled({ scheduledTime: at(hm) }, E.env, { waitUntil: p => J.push(p) }); for (const p of J) await p; }); ok(`${name}：通知和紀錄都不帶`, E.sent.some(x => /自動補跑失敗/.test(x)) && !has(E.sent) && !has(L), [E.sent, L]); }
+    for (const [name, hm, up] of [['波段補跑拋錯', '15:20', async () => { throw new Error(MARK); }], ['波段補跑回 422', '15:20', async () => new Response(MARK, { status: 422 })], ['雷達補跑回 422', '08:16', async () => new Response(MARK, { status: 422 })]]) { E = mk({ swing: { closed: [], positions: [] }, beat: { at: at(hm) - 60000 } }, { GH_TOKEN: 'g' }); E.up = up; const L = []; await go(E, at(hm), async () => { console.log = (...a) => L.push(a.join(' ')); const J = []; await W.default.scheduled({ scheduledTime: at(hm) }, E.env, { waitUntil: p => J.push(p) }); for (const p of J) await p; }); ok(`${name}：通知和紀錄都不帶`, E.sent.some(x => /自動補跑失敗/.test(x)) && !has(E.sent) && !has(L), [E.sent, L]); }
   });
 
   await sec('休市日的收盤補跑', async () => {
-    const kick = async (kv, today, gh = 204) => { const L = []; E = mk({ swing: { positions: [] }, ...kv, beat: { at: at('14:00') } }, { GH_TOKEN: 'g' }); E.up = async u => { L.push(u); if (/TWII/.test(u)) return new Response(JSON.stringify({ chart: { result: [{ timestamp: [at('09:00', today ? D : PREV) / 1000] }] } })); return new Response(null, { status: gh }); }; await tick(W, E, '15:20'); return L.some(u => /dispatches/.test(u)); };
+    const kick = async (kv, today, gh = 204) => { const L = []; E = mk({ swing: { closed: [], positions: [] }, ...kv, beat: { at: at('14:00') } }, { GH_TOKEN: 'g' }); E.up = async u => { L.push(u); if (/TWII/.test(u)) return new Response(JSON.stringify({ chart: { result: [{ timestamp: [at('09:00', today ? D : PREV) / 1000] }] } })); return new Response(null, { status: gh }); }; await tick(W, E, '15:20'); return L.some(u => /dispatches/.test(u)); };
     ok('今天看過行情、第二來源還停在昨天：照樣補跑並告知', await kick({ mkt: { day: D, open: true } }, false) && E.sent.some(x => /補跑/.test(x)), E.sent);
     ok('兩邊都沒有今天的資料：照樣補跑，但不吵你', await kick({}, false) && !E.sent.length, E.sent);
   });

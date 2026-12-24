@@ -51,6 +51,7 @@
     if (j && j.now > 0 && Date.now() - t0 < 3000) skew = j.now - Date.now();
     if (!r.ok || !j) {
       const e = new Error((j && j.error) || (r.status === 404 ? 'Worker 還是舊版，請照說明更新 Worker 程式' : 'HTTP ' + r.status));
+      e.body = j;      // 讀不到持倉時，Worker 還是會給監控名單
       e.code = r.status === 401 ? 'badkey' : r.status === 501 ? 'nosetup' : 'err';
       throw e;
     }

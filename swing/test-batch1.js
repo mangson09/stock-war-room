@@ -61,15 +61,15 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
     head: '進場', A: { swing: '照名單買，每筆正常風險。', swingMult: 1, swingHeld: '已買的照停損線，只看收盤。', hold: '照減碼價賣 1/3。' }, triggers: [{ sym: 'TAIEX', op: '<', p: 29000, why: '跌破日線翻空價 29000（收盤確認後波段帳暫停買進）', dir: -1, key: true }, { sym: 'TAIEX', op: '>', p: 29500, why: '站上日線翻多價（收盤確認後波段帳恢復買進）', dir: 1, key: true }] });
 
   log('── 一、不開新倉');
-  let E = mk({ swing: { positions: [P()] } });
+  let E = mk({ swing: { closed: [], positions: [P()] } });
   let r = await req(E, '/swing/ingest', { body: scan(D, [{ ...P(), last: 95, lastDate: D, days: 11 }]) });
   ok('收盤推播：大盤多、有候選，也沒有買進字句和股數', E.sent.length === 1 && !BUY.test(E.sent[0]) && !/候選股/.test(E.sent[0]) && /不開新倉/.test(E.sent[0]) && /停損 90/.test(E.sent[0]), E.sent);
   r = await req(E, '/swing/state');
   ok('讀名單：只剩觀察欄位，沒有限價、停損', r.j.scan.buyOk === false && r.j.scan.cands[0].limit === null && r.j.scan.cands[0].stop === null && r.j.cfg.newBuys === false, r.j.scan);
-  E = mk({ swing: { scan: scan(PREV), positions: [] } });
+  E = mk({ swing: { scan: scan(PREV), closed: [], positions: [] } });
   await go(E, at('08:36'), () => W.swingMorning(E.env, at('08:36')));
   ok('早上推播：只有買進名單時完全不送', E.sent.length === 0, E.sent);
-  E = mk({ swing: { scan: scan(PREV), positions: [P({ last: 89, broke: true })] } });
+  E = mk({ swing: { scan: scan(PREV), closed: [], positions: [P({ last: 89, broke: true })] } });
   await go(E, at('08:36'), () => W.swingMorning(E.env, at('08:36')));
   ok('早上推播：該賣的照樣提醒', E.sent.length === 1 && /賣出/.test(E.sent[0]) && !BUY.test(E.sent[0]), E.sent);
   E = mk();
@@ -85,33 +85,33 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const dm = [W.X.dailyMsg({ code: 'TAIEX', name: '加權指數', index: true }, sig, false), W.X.dailyMsg({ code: '9999', name: '測試' }, sig, false)];
   ok('大盤翻多、個股翻多：不叫進場', !dm.some(x => BUY.test(x)), dm);
   for (const [v, want] of [['解除限制', true], ['true', false], ['', false]]) {
-    E = mk({ swing: { positions: [] } }, { NEW_BUYS: v });
+    E = mk({ swing: { closed: [], positions: [] } }, { NEW_BUYS: v });
     await req(E, '/swing/ingest', { body: scan() });
     ok(`開關值「${v || '空白'}」→ ${want ? '恢復名單' : '照樣限制'}`, /明天買進/.test(E.sent[0]) === want, E.sent);
   }
 
   log('── 二、舊的賣出提醒不會在待核後補送');
-  E = mk({ swing: { positions: [P()] } });
+  E = mk({ swing: { closed: [], positions: [P()] } });
   const tick = async (hm, d) => go(E, at(hm, d), () => W.swingIntraday(E.env, at(hm, d)));
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   ok('跌破提醒送失敗：留著等', E.kv.swingFired && E.kv.swingFired.tr.k['a:close'].status === 'failed' && E.sent.length === 0, E.kv.swingFired);
   E.tg = 'ok'; E.rows = Q(85, 60); await tick('13:22');
   ok('下一分鐘參考價對不上：只送「先核對」，舊的叫賣作廢並留原因', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777|賣出「全部」/.test(E.sent[0]) && E.kv.swingFired.void.list.length === 1 , [E.sent, E.kv.swingFired]);
-  E = mk({ swing: { positions: [P()] } });
+  E = mk({ swing: { closed: [], positions: [P()] } });
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   E.tg = 'ok'; E.rows = Q(95); await tick('13:22');
   ok('下一分鐘價格回到停損線上：不補送', E.sent.length === 0, E.sent);
-  E = mk({ swing: { positions: [P()] } });
+  E = mk({ swing: { closed: [], positions: [P()] } });
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   E.down = true; E.tg = 'ok'; await tick('13:22');
   ok('下一分鐘行情抓不到：先不送舊的叫賣，也不丟掉', !E.sent.some(x => /跌破停損/.test(x)) && !E.kv.swingFired.tr.k['a:close'].void, [E.sent, E.kv.swingFired]);
   E.down = false; E.rows = Q(84); E.sent = []; await tick('13:24');
   ok('行情恢復、還在線下：用最新價格送出', E.sent.length === 1 && /現價 84/.test(E.sent[0]) && /跌破停損/.test(E.sent[0]), E.sent);
-  E = mk({ swing: { positions: [P()] } });
+  E = mk({ swing: { closed: [], positions: [P()] } });
   E.tg = 'fail'; E.rows = Q(85); await tick('13:21');
   E.kv.swing.positions = [P({ id: 'b', code: '8888' })]; E.tg = 'ok'; await tick('13:22');
   ok('已經記錄賣出：不再補送', !E.sent.some(x => /9999/.test(x)), E.sent);
-  E = mk({ swing: { positions: [P()] }, swingFired: { pend: { day: '2026-12-22', msgs: { 'a:close': '舊版程式留下的叫賣文字' } } } });
+  E = mk({ swing: { closed: [], positions: [P()] }, swingFired: { pend: { day: '2026-12-22', msgs: { 'a:close': '舊版程式留下的叫賣文字' } } } });
   E.rows = Q(100); await tick('13:22');
   ok('升級前留下的舊格式：作廢', E.sent.length === 0, E.sent);
 
@@ -149,7 +149,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
 
   log('── 四、已存好但沒送成功的報告');
   const retry = async hm => go(E, at(hm), () => W.X.reportRetry && W.X.reportRetry(E.env, at(hm)));
-  E = mk({ swing: { positions: [P()] } }); E.tg = 'fail';
+  E = mk({ swing: { closed: [], positions: [P()] } }); E.tg = 'fail';
   r = await req(E, '/swing/ingest', { body: scan(D, [{ ...P(), last: 85, lastDate: D }]) }, at('15:00'));
   ok('推播失敗：名單已存、回報沒送成功', r.status === 502 && r.j.saved === true && E.kv.swing.scan.date === D && E.kv.swingPush.status === 'failed', [r, E.kv.swingPush]);
   await go(E, at('15:20'), () => W.swingKick(E.env, at('15:20')));
@@ -158,26 +158,26 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   ok('自動補送一次，不重複', E.sent.length === 1 && /^（補送/.test(E.sent[0]) && /明天要賣/.test(E.sent[0]), E.sent);
   r = await req(E, '/swing/state');
   ok('補送後，網頁和掃描程式看到「已送出」', r.j.pushed === D, r.j.pushed);
-  E = mk({ swing: { positions: [P()] } }); E.tg = 'fail';
+  E = mk({ swing: { closed: [], positions: [P()] } }); E.tg = 'fail';
   await req(E, '/swing/ingest', { body: scan(D, [{ ...P(), last: 85, lastDate: D }]) }, at('15:00'));
   E.kv.swing.positions = []; E.tg = 'ok'; await retry('15:22');
   ok('補送前已經記錄賣出：補送內容不再叫賣', E.sent.length === 1 && !/明天要賣/.test(E.sent[0]), E.sent);
-  E = mk({ swing: { positions: [] } }); E.tg = 'timeout';
+  E = mk({ swing: { closed: [], positions: [] } }); E.tg = 'timeout';
   await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   ok('Telegram 沒回應：記成「不知道有沒有送到」，不馬上重送', E.kv.swingPush.status === 'unknown' && E.sent.length === 1, [E.kv.swingPush, E.sent.length]);
   for (const t of ['15:22', '15:27', '15:32', '15:37']) await retry(t);
   ok('最多只再送一次，並寫明可能已經送到', E.sent.length === 2 && /可能已經送到/.test(E.sent[1]), E.sent);
-  E = mk({ swing: { positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
+  E = mk({ swing: { closed: [], positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   for (let m = 2; m < 60; m += 5) await retry('16:' + String(m).padStart(2, '0'));
   ok('一直失敗：最多試 6 次就停', E.kv.swingPush.tries === 6, E.kv.swingPush);
-  E = mk({ swing: { positions: [] } }); E.putFail = /swingPush/;
+  E = mk({ swing: { closed: [], positions: [] } }); E.putFail = /swingPush/;
   try { await req(E, '/swing/ingest', { body: scan() }, at('15:00')); } catch (e) { /* 記不下來就不送 */ }
   for (const t of ['15:22', '15:27']) { try { await retry(t); } catch (e) { /* 同上 */ } }
   ok('紀錄寫不進去：不送，免得一直重複', E.sent.length === 0 && E.kv.swing.scan.date === D, E.sent);
-  E = mk({ swing: { positions: [] } });
+  E = mk({ swing: { closed: [], positions: [] } });
   for (let k = 0; k < 3; k++) await req(E, '/swing/ingest', { body: scan() }, at('15:00') + k * 60000);
   ok('同一天的名單來三次：只推一次', E.sent.length === 1, E.sent.length);
-  E = mk({ swing: { scan: scan(), pushed: D, positions: [] } }); await retry('15:22');
+  E = mk({ swing: { scan: scan(), pushed: D, closed: [], positions: [] } }); await retry('15:22');
   ok('升級前已經推過的：不會再推', E.sent.length === 0, E.sent);
   E = mk(); E.tg = 'fail'; await req(E, '/radar/ingest', { body: radar() }, at('21:50'));
   E.tg = 'ok'; await retry('21:57'); await retry('22:02');
@@ -188,7 +188,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
 
   log('── 五、密碼與轉接');
   const page = { Origin: 'https://mangson09.github.io' }, evil = { Origin: 'https://evil.example' };
-  E = mk({ swing: { positions: [P()] }, orders }, { FUGLE_KEY: 'f', MAKE_URL: 'https://make.example/secret', SHEET_URL: 'https://sheet.example/secret' });
+  E = mk({ swing: { closed: [], positions: [P()] }, orders }, { FUGLE_KEY: 'f', MAKE_URL: 'https://make.example/secret', SHEET_URL: 'https://sheet.example/secret' });
   E.up = async () => new Response('{"data":[]}');
   for (const [p, o] of [['/test', {}], ['/test', { method: 'POST' }], ['/fugle?symbol=9008&tf=5', {}], ['/swing/state', {}], ['/radar/state', {}], ['/orders', {}], ['/backup/export', {}], ['/backup/list', {}], ['/analyze', { method: 'POST' }], ['/alerts', {}]])
     for (const h of [{}, page, { 'X-Key': 'wrong' }]) {
@@ -209,15 +209,15 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   ok('送分析：有密碼才轉接，回覆不含真正網址', r.j.ok && E.urls[0] === 'https://make.example/secret' && !/secret/.test(r.t), r.t);
   E = mk(); r = await req(E, '/analyze', { body: { a: 1 } });
   ok('送分析：沒設定網址就停用', r.status === 501, r.t);
-  E = mk({ swing: { positions: [P()] } }); delete E.env.WAR_KEY; r = await req(E, '/swing/state', { headers: { 'X-Key': 'undefined' } });
+  E = mk({ swing: { closed: [], positions: [P()] } }); delete E.env.WAR_KEY; r = await req(E, '/swing/state', { headers: { 'X-Key': 'undefined' } });
   ok('沒設定密碼：全部不給看', r.status === 501, r.t);
 
   log('── 六、備份與還原');
   const closed = [P({ id: 'c1', code: '7777', sellDate: '2026-12-01', sellPrice: 120, why: '其他', retPct: 19, R: 2, pnl: 1000 })];
   E = mk({ swing: { scan: scan(PREV), pushed: PREV, positions: [P()], closed }, orders });
   await go(E, at('18:03'), () => W.X.backupDaily && W.X.backupDaily(E.env, at('18:03')));
-  const p1 = E.puts; await go(E, at('18:04'), () => W.X.backupDaily && W.X.backupDaily(E.env, at('18:04')));
-  ok('每天 18:00 存一份，同一天只寫一次，40 天後自動刪', !!E.kv['bk:2026-12-22'] && E.puts === p1 && E.ttl['bk:2026-12-22'] === 40 * 86400, Object.keys(E.kv));
+  const T_bk = e => Object.keys(e.kv).filter(k => k.startsWith('bk:2026-12-22')), p1 = E.puts; await go(E, at('18:04'), () => W.X.backupDaily && W.X.backupDaily(E.env, at('18:04')));
+  ok('每天 18:00 存一份，同一天只寫一次，40 天後自動刪', T_bk(E).length === 1 && E.puts === p1 && E.ttl[T_bk(E)[0]] === 40 * 86400, Object.keys(E.kv));
   const bk = (await req(E, '/backup/export')).j;
   ok('下載的備份：不含密碼、總資金、名單', bk && bk.data && !/"k"|1000000|cands|WAR_KEY/.test(JSON.stringify(bk)), bk);
   E.kv.swing.positions = [P({ id: 'z', code: '5555' })]; E.kv.swing.closed = []; E.kv.swing.scan = scan(D); delete E.kv.orders;
@@ -238,7 +238,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   for (const [name, f] of broken) { const b = JSON.parse(JSON.stringify(bk)); f(b); r = await req(E, '/backup/restore', { body: { backup: b } }); ok('壞掉的備份拒絕：' + name, r.status === 400, r.t); }
 
   log('── 七、每分鐘排程整體跑一次');
-  E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}), beat: { at: at('09:59') } }); E.rows = Q(100, 100, { h: '101', l: '99' });
+  E = mk({ swing: { scan: scan(PREV), closed: [], positions: [P()] }, orders, state: st0({}), beat: { at: at('09:59') } }); E.rows = Q(100, 100, { h: '101', l: '99' });
   const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); for (const p of jobs) await p; });
   ok('每分鐘的檢查都能一起跑（掛單表和監控排成一件），沒事就不推播', jobs.length === 10 && E.sent.length === 0, [jobs.length, E.sent]);
 

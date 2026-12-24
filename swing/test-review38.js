@@ -43,12 +43,12 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
       E = mk({ orders: was }); r = await save(E, R, '10:00', date); ok(`${name}：不存，說明不帶輸入內容`, r.status === 400 && want.test(r.t) && !/ZZ|7788|1,234/.test(r.t) && JSON.stringify(E.kv.orders) === JSON.stringify(was), [r.status, r.t]);
     }
     E = mk({ orders: was }); r = await save(E, Array.from({ length: 20 }, (_, i) => row({ code: String(8001 + i), b1: '94.5', b2: '', keep: '-' })), '10:00'); ok('正例：20 列、文字數字、空白和 -：照存', r.status === 200 && E.kv.orders.rows.length === 20 && E.kv.orders.rows[0].b1 === 94.5 && E.kv.orders.rows[0].b2 === null, r.t);
-    const src = mk({ swing: { positions: [], closed: [] }, orders: table([row({ b1: 94 }), row({ b1: 95 })]) }), bk = (await call(src, '/backup/export')).j; E = mk({}); r = await call(E, '/backup/restore', { body: { backup: bk } }); ok('備份檔裡的掛單表有重複：不能拿來比對', r.status === 400 && /重複/.test(r.t), r.t);
+    const src = mk({ swing: { positions: [], closed: [] }, orders: table([row({ b1: 94 }), row({ b1: 95 })]) }), bk = await T.file({ positions: [], closed: [], orders: src.kv.orders }); E = mk({}); r = await call(E, '/backup/restore', { body: { backup: bk } }); ok('備份檔裡的掛單表有重複：不能拿來比對', r.status === 400 && /重複/.test(r.t), r.t);
   });
 
   await sec('38-3 沒有可用的行情', async () => {
     const WL = { WATCH_LIST: '9001 範例一 上市' }, state = { sym: Object.fromEntries(['TAIEX', 'TPEx', '9001'].map(k => [k, { dSlot: `${D}:pre`, hSlot: `${D}:4`, dTrend: -1, hTrend: -1, hUpper: 200, ma60: 1, dSig: 1, hSig: 1 }])), fired: {} };
-    const day = async (rows, y, mins = ['13:20', '13:21', '13:24', '13:25', '13:27', '13:32', '13:36', '13:56'], down) => { E = mk({ swing: { positions: [P()] }, orders: table([row({ code: '9999', name: '測試', stop: 80 })]), state }, WL); E.down = down; const L = [];
+    const day = async (rows, y, mins = ['13:20', '13:21', '13:24', '13:25', '13:27', '13:32', '13:36', '13:56'], down) => { E = mk({ swing: { closed: [], positions: [P()] }, orders: table([row({ code: '9999', name: '測試', stop: 80 })]), state }, WL); E.down = down; const L = [];
       E.up = async u => { if (/TWII/.test(u)) return new Response(JSON.stringify({ chart: { result: [{ meta: {}, timestamp: [at('09:00', y ? D : PREV) / 1000] }] } })); throw new Error('連不上'); };
       for (const t of mins) { const k = E.sent.length; E.rows = typeof rows === 'function' ? rows(t) : rows; for (const f of [W.ordersWatch, W.runCheck, W.swingIntraday]) await go(E, at(t), () => f(E.env, at(t))); L.push(...E.sent.slice(k).map(x => [t, x])); } return L; };
     for (const [name, rows, down] of [['第一來源回空的', []], ['第一來源連不上', [], true], ['大盤時間在未來', [{ ...ix('13:30'), tlong: String(at('13:59')) }]], ['都停在昨天', [ix('13:30', PREV), q(95, { c: '9999', ...T1('13:30', PREV) }), q(95, T1('13:30', PREV))]]]) {
@@ -83,9 +83,9 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   });
 
   await sec('38-5 紀錄不印出自訂的錯誤名稱', async () => {
-    for (const [name, w] of [['正常版', W], ['安全版', S]]) { const L = []; E = mk({ swing: { positions: [] } }); const g = E.env.KV.get; E.env.KV.get = async k => { const e = new Error('ZZ-7788'); e.name = 'ZZ-名稱-7788'; e.stack = 'x\n    at ZZ函式7788 (a.js:1:1)'; if (k !== 'nope') throw e; return g(k); };
+    for (const [name, w] of [['正常版', W], ['安全版', S]]) { const L = []; E = mk({ swing: { closed: [], positions: [] } }); const g = E.env.KV.get; E.env.KV.get = async k => { const e = new Error('ZZ-7788'); e.name = 'ZZ-名稱-7788'; e.stack = 'x\n    at ZZ函式7788 (a.js:1:1)'; if (k !== 'nope') throw e; return g(k); };
       const c = console.log; let t; await go(E, at('15:00'), async () => { console.log = (...a) => L.push(a.join(' ')); const x = await w.default.fetch(new Request('https://w.example/swing/state', { headers: { 'X-Key': 'k' } }), E.env, {}); t = await x.text(); }); console.log = c; ok(`${name}：紀錄和回覆都沒有自訂名稱、內容、函式名稱`, L.length > 0 && !/ZZ|7788/.test(L.join() + t) && /未知錯誤/.test(L.join()), [L, t]); }
-    const L = []; E = mk({ swing: { positions: [P()] }, orders: table([row({ b1: 94 })]), state: { sym: {}, fired: {} } }); E.rows = [ix(), q(95)]; const g = E.env.KV.get; let hits = 0; E.env.KV.get = async (k, t) => { if (k === 'orders') throw new Error('KV GET failed'); if (k === 'state') hits++; return g(k, t); }; await live(E, '13:05'); ok('掛單表檢查拋錯：監控那一段照樣有跑', hits > 0, [hits, L]);
+    const L = []; E = mk({ swing: { closed: [], positions: [P()] }, orders: table([row({ b1: 94 })]), state: { sym: {}, fired: {} } }); E.rows = [ix(), q(95)]; const g = E.env.KV.get; let hits = 0; E.env.KV.get = async (k, t) => { if (k === 'orders') throw new Error('KV GET failed'); if (k === 'state') hits++; return g(k, t); }; await live(E, '13:05'); ok('掛單表檢查拋錯：監控那一段照樣有跑', hits > 0, [hits, L]);
   });
 
   console.log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`);

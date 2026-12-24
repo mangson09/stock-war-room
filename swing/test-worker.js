@@ -105,26 +105,26 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   const up = o => ({ id: 'a', code: '9999', A: 4, adj: 1, sf: 1, hiClose: 100, stop: 90, initStop: 90, last: 100, lastDate: D, days: 11, skip: 0, expire: false, expireTomorrow: false, pnlPct: 0, ...o });
 
   const RealNow = Date.now; Date.now = () => Date.parse(D + 'T15:00:00+08:00');     // 報告過期就不送，所以用掃描當天的時間
-  let env = env0({ positions: [P({ last: 89, stop: 90, broke: true })] });
+  let env = env0({ closed: [], positions: [P({ last: 89, stop: 90, broke: true })] });
   await post(env, 'ingest', scan([{ id: 'a', chk: 'split', err: H }]));
   ok('昨天跌破、今天變成停牌：移到先核對，不在要賣名單，跌破紀錄留著', /先核對/.test(cap[0]) && !/明天要賣/.test(cap[0]) && /12\/21 收 89 曾跌破/.test(cap[0]) && !/777/.test(cap[0]), cap[0]);
   await post(env, 'ingest?force=1', scan([up()]));
   ok('換算成功後解除先核對', !/先核對/.test(cap[1]) && env.kv.swing.positions[0].chk === undefined, cap[1]);
-  env = env0({ positions: [P({ last: 100, stop: 90 })] });
+  env = env0({ closed: [], positions: [P({ last: 100, stop: 90 })] });
   await post(env, 'ingest', scan([]));
   ok('掃描漏了這檔：標成先核對', env.kv.swing.positions[0].chk === 'stale' && /沒有更新到這檔/.test(cap[2]), cap[2]);
-  env = env0({ positions: [P({ last: 100, stop: 90 })] });
+  env = env0({ closed: [], positions: [P({ last: 100, stop: 90 })] });
   const old = up({ days: 12 }); delete old.sf; delete old.skip;
   await post(env, 'ingest', scan([old]));
   ok('新 Worker 收舊版掃描：照常', env.kv.swing.positions[0].days === 12 && !env.kv.swing.positions[0].chk, env.kv.swing);
-  env = env0({ scan: scan([], PREV), positions: [P({ last: 89, stop: 90, broke: true, chk: 'jump', err: '股價突然少了三成' })] });
+  env = env0({ scan: scan([], PREV), closed: [], positions: [P({ last: 89, stop: 90, broke: true, chk: 'jump', err: '股價突然少了三成' })] });
   cap.length = 0; console.log = () => {};
   Date.now = () => Date.parse(D + 'T08:36:00+08:00'); await W.swingMorning(env, Date.now()); Date.now = RealNow; console.log = log;
   ok('早上推播：先核對的不叫賣', cap.length === 1 && /先核對/.test(cap[0]) && !/🔴 賣出/.test(cap[0]) && !/777/.test(cap[0]), cap);
-  env = env0({ positions: [P({ last: 400, price: 400, stop: 360, chk: 'jump', err: 'x' })] });
+  env = env0({ closed: [], positions: [P({ last: 400, price: 400, stop: 360, chk: 'jump', err: 'x' })] });
   await post(env, 'edit', { id: 'a', splitS: '4', splitD: D });
   ok('手動補登 1 拆 4：先記著，等掃描換算才解除', env.kv.swing.positions[0].split.s === 4 && env.kv.swing.positions[0].chk === 'jump', env.kv.swing);
-  env = env0({ positions: [P({ price: 400, A: 16, sf: 4 })] });
+  env = env0({ closed: [], positions: [P({ price: 400, A: 16, sf: 4 })] });
   await post(env, 'sell', { id: 'a', price: 110, date: D });
   ok('分割後賣出：報酬是 +9.4%，不是 −73%', Math.abs(env.kv.swing.closed[0].retPct - 9.415) < 0.02, env.kv.swing.closed);
 

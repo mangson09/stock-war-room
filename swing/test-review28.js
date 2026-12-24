@@ -38,13 +38,13 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     const F = E; for (let m = 1; m < 20; m++) await ow(F, '10:' + String(m).padStart(2, '0'));
     ok('3 五檔同時缺 K 棒：每一檔都查過，也都有待核', many.every(c => F.urls.some(u => u.includes('candles/' + c)) && F.sent.some(x => x.includes('N' + c) && /待核/.test(x))), F.sent.map(x => x.split('\n')[0]));
     for (const [why, o] of [['缺成交時間', { tlong: '' }], ['成交時間在未來', { tlong: String(at('13:40')) }], ['成交停在 13:00', { tlong: String(at('13:00')) }], ['時間戳很新，但最近成交時刻停在 12:50', { d: '20261222', t: '12:50:00' }]]) {
-      E = mk({ swing: { positions: [P()] } }); E.rows = Q(85, 100, o); for (const t of ['13:21', '13:22', '13:27']) await intra(E, t);
+      E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85, 100, o); for (const t of ['13:21', '13:22', '13:27']) await intra(E, t);
       ok(`4 13:21 ${why}：只請核對，不叫賣`, !acted(E).length && E.sent.length === 1 && /核對/.test(E.sent[0]), E.sent);
     }
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); await intra(E, '13:21'); ok('4 正例：13:21 真成交且時間是新的，照樣提醒賣出', acted(E).length === 1, E.sent);
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85, 100, { tlong: String(at('13:30')) }); await intra(E, '13:31'); await intra(E, '13:34');
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85); await intra(E, '13:21'); ok('4 正例：13:21 真成交且時間是新的，照樣提醒賣出', acted(E).length === 1, E.sent);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85, 100, { tlong: String(at('13:30')) }); await intra(E, '13:31'); await intra(E, '13:34');
     ok('5 13:31 才看到收盤跌破：只寫事實，不叫你現在掛單', !acted(E).length && E.sent.length === 1 && /已收盤/.test(E.sent[0]), E.sent);
-    E = mk({ swing: { positions: [P({ days: 59 })] } }); E.tg = 'fail'; E.rows = Q(100, 100); await intra(E, '13:29'); E.tg = 'ok'; await intra(E, '13:31'); ok('5 滿 60 天的賣出提醒，13:31 不補送', !acted(E).length, E.sent);
+    E = mk({ swing: { closed: [], positions: [P({ days: 59 })] } }); E.tg = 'fail'; E.rows = Q(100, 100); await intra(E, '13:29'); E.tg = 'ok'; await intra(E, '13:31'); ok('5 滿 60 天的賣出提醒，13:31 不補送', !acted(E).length, E.sent);
     // 監控股盤中提醒
     const now0 = at('10:00'), slot = { dSlot: '2026-12-22:pre', dTrend: 1, hTrend: -1, hUpper: 90 }, sym = Object.fromEntries(['TAIEX', 'TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'].map(k => [k, { ...slot, hSlot: '2026-12-22:5', ma60: 1 }]));
     E = mk({ state: { sym, fired: {} } }); E.rows = [{ ...Q(95)[1], c: '9001' }]; await go(E, at('13:32'), () => W.runCheck(E.env, at('13:32'))); ok('5 監控股「碰到減碼價賣 1/3」收盤後不發', !acted(E).length, E.sent);
@@ -62,17 +62,17 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   });
 
   await sec('九個情境之 9：推播狀態（畫面在 test-pages.js）', async () => {
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); E.tg = 'timeout'; await intra(E, '13:21'); await intra(E, '13:25'); r = await req(E, '/swing/state', {}, at('13:35'));
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85); E.tg = 'timeout'; await intra(E, '13:21'); await intra(E, '13:25'); r = await req(E, '/swing/state', {}, at('13:35'));
     ok('9 盤中提醒不確定有沒有送到：網頁拿得到則數', r.j.lost && r.j.lost.unsure === 1, r.j.lost);
   });
 
   await sec('結果不明之後不重複催辦', async () => {
     const seq = async (f, a, b) => { E.tg = 'timeout'; await f(a); const k = E.sent.length; E.tg = 'ok'; await f(b); return E.sent.slice(k); };
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); r = await seq(t => intra(E, t), '13:21', '13:25'); ok('波段 13:20 跌破', r.length === 1 && !ACT.test(r[0]) && !/777/.test(r[0]) && /核對/.test(r[0]), r);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85); r = await seq(t => intra(E, t), '13:21', '13:25'); ok('波段 13:20 跌破', r.length === 1 && !ACT.test(r[0]) && !/777/.test(r[0]) && /核對/.test(r[0]), r);
     E = mk({ orders: orders({ b1: 94 }) }); E.rows = Q(95, 100, { h: '95', l: '92' }); r = await seq(t => ow(E, t), '10:05', '10:09'); ok('處理帳第一批', r.length === 1 && !ACT.test(r[0]) && /核對/.test(r[0]), r);
     E = mk({ orders: orders({ stop: 90 }) }, fug); E.fugle = F60({ '09:00': 88, '10:00': 88 }); E.rows = Q(88, 100, hot); r = (await seq(t => ow(E, t), '10:03', '10:08')).filter(x => /收盤跌破/.test(x)); ok('處理帳 1 小時收盤跌破', r.length === 1 && !ACT.test(r[0]), r);
-    E = mk({ swing: { scan: scan({}, PREV), positions: [P({ broke: true, last: 89 })] } }); r = await seq(t => go(E, at(t), () => W.swingMorning(E.env, at(t))), '08:36', '08:42'); ok('早上掛單提醒', r.length === 1 && !ACT.test(r[0]) && !/777/.test(r[0]), r);
-    E = mk({ swing: { positions: [P()] } }); E.tg = 'timeout'; await req(E, '/swing/ingest', { body: scan({ positions: [up({ last: 80 })] }) }); E.tg = 'ok'; E.sent = []; await go(E, at('15:07'), () => W.reportRetry(E.env, at('15:07')));
+    E = mk({ swing: { scan: scan({}, PREV), closed: [], positions: [P({ broke: true, last: 89 })] } }); r = await seq(t => go(E, at(t), () => W.swingMorning(E.env, at(t))), '08:36', '08:42'); ok('早上掛單提醒', r.length === 1 && !ACT.test(r[0]) && !/777/.test(r[0]), r);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.tg = 'timeout'; await req(E, '/swing/ingest', { body: scan({ positions: [up({ last: 80 })] }) }); E.tg = 'ok'; E.sent = []; await go(E, at('15:07'), () => W.reportRetry(E.env, at('15:07')));
     ok('收盤整理：整份可以再送一次，但不附賣出動作和股數', E.sent.length === 1 && /收盤整理/.test(E.sent[0]) && !ACT.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);
   });
 

@@ -19,7 +19,8 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
   const base = `http://127.0.0.1:${srv.address().port}/`;
   const b = await chromium.launch();
   let n = 0, bad = 0;
-  const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', name, c ? '' : '\n   ' + String(x).slice(0, 500)); };
+  const say = console.log;      // 假環境跑到一半會暫時關掉 console.log，先留一份，才不會漏印
+  const ok = (name, c, x) => { n++; if (!c) bad++; say(c ? '✓' : '✗', name, c ? '' : '\n   ' + String(x).slice(0, 500)); };
   async function open(page, st, o = {}) {
     const ctx = await b.newContext({ viewport: { width: o.w || 390, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1, acceptDownloads: true });
     await ctx.addInitScript(o.init || (() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); }));
@@ -196,6 +197,21 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
         t = await put(v); ok(`處理帳頁：${name}：說明第幾列、不印出輸入，表沒有變`, want.test(t) && !/ZZ|7788/.test(t) && JSON.stringify(E.kv.orders) === keep, t); }
       t = await put('9001 甲 94.5 96 - 80 收'); ok('處理帳頁：正例：正常的表照存', /已存 1 檔/.test(t) && E.kv.orders.rows[0].b1 === 94.5 && E.kv.orders.rows[0].stopBy === 'close', t); }
     await x.ctx.close();
+    // 46 號檔：讀不到時，畫面不說 0 筆、不讓你存；空白的掛單表不能蓋掉沒看過的表
+    { const g = E.env.KV.get, keepAll = JSON.stringify(E.kv), hide = keys => { E.env.KV.get = async (k, m) => (keys.includes(k) ? null : g(k, m)); }, back = () => { E.env.KV.get = g; }, shot = async (p, k) => { if (SHOT) await p.screenshot({ path: `${SHOT}/46-${k}.png` }); }, same = k => JSON.stringify(E.kv[k]) === JSON.stringify(JSON.parse(keepAll)[k]);
+      delete E.kv.safeMode; E.kv.beat = { at: Date.now() }; delete E.kv.swing.positions[0].chk; E.kv.swing.closed = [F.P({ id: 'c1', code: '9996', name: '賣過的', sellDate: day(2), sellPrice: 120, why: '其他', retPct: 19, R: 2, pnl: 1000 })]; const sw = JSON.stringify(E.kv.swing);
+      hide(['swing']); x = await open('swing.html', null, { api }); t = await x.text(); await shot(x.p, 'swing-unknown'); ok('波段帳頁：持倉讀不到：寫「不知道，不是 0 筆」，沒有新增、修改的按鈕', /持倉：不知道/.test(t) && !/目前沒有波段持倉|還沒有賣出的紀錄|0 \/ 8/.test(t) && await x.p.locator('#pos-list form').count() === 0 && !x.errs.length, x.errs.join() || t);
+      back(); await x.p.evaluate(() => load()); await x.p.waitForTimeout(500); t = await x.text(); ok('波段帳頁：恢復之後，持倉和已賣紀錄都在', /9999/.test(t) && /賣過的/.test(t) && !/持倉：不知道/.test(t), t);
+      await x.p.click('#pos-list summary'); for (const [k, v] of [['code', '9995'], ['name', '新的'], ['price', '50'], ['shares', '10']]) await x.p.fill(`#pos-list details input[name=${k}]`, v); hide(['swing']); await x.p.click('#pos-list details button.primary'); await x.p.waitForTimeout(500); t = await x.p.innerText('#status'); await shot(x.p, 'buy-refused');
+      ok('波段帳頁：按「新增」時讀不到：寫沒有存，原本的持倉和已賣紀錄沒動', /沒有存/.test(t) && JSON.stringify(E.kv.swing) === sw, t); back(); await x.p.click('#pos-list details button.primary'); await x.p.waitForTimeout(500); t = await x.p.innerText('#pos-list'); ok('波段帳頁：正例：恢復後再按一次就存好，原本的還在', /新的/.test(t) && E.kv.swing.positions.length === 2 && E.kv.swing.closed.length === 1, t); await x.ctx.close();
+      E.kv.swing = { positions: [F.P({ date: day(30), lastDate: day(1) }), { id: 'b', code: '9998' }], closed: [] }; for (const page of ['swing.html', 'index.html']) { x = await open(page, null, { api }); t = await x.text(); if (page === 'swing.html') await shot(x.p, 'one-bad-row'); ok(`${page}：有一筆不合格：頁面打得開，寫明原因、只請核對`, /內容不合格/.test(t) && /先核對/.test(t) && !/開盤前掛零股賣出/.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close(); }
+      E.kv.swing = JSON.parse(sw); hide(['swing']); x = await open('index.html', null, { api }); t = await x.text(); ok('首頁：持倉讀不到：寫讀不到，不說沒有持倉', /讀不到/.test(t) && !/沒有波段持倉|沒有持倉/.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close(); x = await open('holdings.html', null, { api }); t = await x.p.innerText('#stock-grid'); ok('處理帳頁：持倉讀不到時，監控名單照樣在', /範例一/.test(t) && !/讀不到監控名單/.test(t), t); await x.ctx.close(); back();
+      hide(['orders']); x = await open('holdings.html', null, { api }); const st = () => x.p.innerText('#orders-status'), press = async () => { await x.p.click('text=存到 Worker'); await x.p.waitForTimeout(1500); return st(); };      // 同一個 key 一秒只能寫一次，要等久一點
+      t = await st(); await x.p.locator('#orders-box').scrollIntoViewIfNeeded(); if (SHOT) await x.p.locator('#orders-box').screenshot({ path: `${SHOT}/46-orders-unknown.png` }); ok('處理帳頁：掛單表讀不到：不說還沒存過', /讀不到掛單表/.test(t) && !/還沒存過|空白的表/.test(t), t);
+      t = await press(); ok('處理帳頁：讀不到時按存空白表：沒有存', /沒有存/.test(t) && same('orders'), t); back(); t = await press(); if (SHOT) await x.p.locator('#orders-box').screenshot({ path: `${SHOT}/46-orders-blank-refused.png` }); ok('處理帳頁：剛好恢復時按存空白表：也不會清掉沒看過的表', /沒有存。現在的表有 1 檔/.test(t) && same('orders'), t);
+      await x.p.evaluate(() => loadOrders()); await x.p.waitForTimeout(300); ok('處理帳頁：重新讀到目前的表', /目前的表/.test(await st()) && /9001/.test(await x.p.inputValue('#orders-text')), await st()); await x.p.fill('#orders-text', '9002 乙 20 21 - 18'); t = await press(); ok('處理帳頁：正例：整份換新的表', /已存 1 檔/.test(t) && E.kv.orders.rows[0].code === '9002', t); await x.p.fill('#orders-text', ''); t = await press(); ok('處理帳頁：正例：看過之後清空', /已存 0 檔/.test(t) && !E.kv.orders.rows.length, t); await x.ctx.close();
+      E.kv.swing.positions[0].price = '一百'; x = await open('swing.html', null, { api }); let files = 0; x.p.on('download', () => files++); await x.p.click('text=⚙ 設定'); await x.p.click('text=下載備份到這台電腦'); await x.p.waitForTimeout(500); t = await x.p.innerText('#bk-msg'); if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/46-download-bad-row.png` }); ok('波段帳頁：有一筆壞資料時下載：沒有檔案，寫明哪裡不對', files === 0 && /沒有做成備份檔/.test(t) && /內容不合格/.test(t), [files, t]); await x.ctx.close();
+      E.kv = JSON.parse(keepAll); }
     E.kv.safeMode = { at: 1 }; x = await open('swing.html', null, { api });
     ok('剛從停用恢復、還沒清完：畫面說暫時沒有提醒', /剛從停用恢復/.test(await x.p.innerText('#status')), await x.p.innerText('#status')); await x.ctx.close();
   } catch (e) { ok('接真的 Worker：流程中斷', false, e.message); }

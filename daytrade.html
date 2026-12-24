@@ -210,7 +210,7 @@ async function readAllow() {
   const my = ++allowSeq, slow = setTimeout(() => { if (my === allowSeq) setAllow(false); }, 3000);     // 3 秒沒回來先當作不行
   let now = false;
   try {
-    const s = await WAR.api('state'), w = ((s.watch || {}).list || []).map(x => x.code);
+    const s = await WAR.api('state').catch(e => { if (e.body && e.body.watch) return e.body; throw e; }), w = ((s.watch || {}).list || []).map(x => x.code);
     if (my === allowSeq && w.join() !== CORE_WATCH.join()) { CORE_WATCH = w; renderTop(); renderMarketNight(); }
     now = WAR.canBuy(s);
   } catch (e) { /* 讀不到 = 不行 */ }

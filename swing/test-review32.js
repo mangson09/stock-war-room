@@ -30,14 +30,14 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
 
   await sec('三之 1：平台收下、結果沒寫回，停用再恢復，同一件事不能再叫做一次', async () => {
     const market = p => { E.rows = [...Q(85, 100, { h: '95', l: '80', ...T1(p) }), { ...Q(95)[1], c: '9001', ...T1(p) }]; };
-    for (const [name, key, kv, re] of [['波段跌破停損', 'swingFired', { swing: { positions: [P()] } }, /【波段・預估收盤跌破停損】/], ['掛單表第一批', 'ordersFired', { orders: orders({ b1: 94 }) }, /【處理帳・到第一批/], ['監控股碰到 1 小時翻多價', 'state', { state: hot('4') }, /【碰到減碼價】/]]) {
+    for (const [name, key, kv, re] of [['波段跌破停損', 'swingFired', { swing: { closed: [], positions: [P()] } }, /【波段・預估收盤跌破停損】/], ['掛單表第一批', 'ordersFired', { orders: orders({ b1: 94 }) }, /【處理帳・到第一批/], ['監控股碰到 1 小時翻多價', 'state', { state: hot('4') }, /【碰到減碼價】/]]) {
       E = mk({ ...kv, ...beat('13:19') }); market('13:20'); lose(key); await tick(W, E, '13:20'); const a = E.sent.filter(x => re.test(x)).length; await back(E, '13:21', '13:23'); market('13:26'); if (key === 'ordersFired') E.rows[1].z = '95'; for (const t of ['13:26', '13:27', '13:29']) await tick(W, E, t);
       ok(`${name}：動作只有一次，之後最多一則核對`, a === 1 && E.sent.filter(x => re.test(x) && ACT.test(x)).length === 1 && dup(E).filter(x => !CMD.test(x)).length === 1, E.sent);
     }
-    E = mk({ swing: { positions: [P()] }, ...beat('13:19') }); market('13:20'); lose('swingFired'); await tick(W, E, '13:20'); E.sent = []; await tick(W, E, '13:24'); const c1 = dup(E).length; await back(E, '13:25', '13:26'); market('13:28'); await tick(W, E, '13:28'); await tick(W, E, '13:29');
+    E = mk({ swing: { closed: [], positions: [P()] }, ...beat('13:19') }); market('13:20'); lose('swingFired'); await tick(W, E, '13:20'); E.sent = []; await tick(W, E, '13:24'); const c1 = dup(E).length; await back(E, '13:25', '13:26'); market('13:28'); await tick(W, E, '13:28'); await tick(W, E, '13:29');
     ok('核對那一則也沒寫回：恢復後不再送，也不再叫賣', c1 === 1 && dup(E).length === 1 && !acted(E).length, E.sent);
     for (const [name, tg, wantAct] of [['成功寫回', 'ok', 1], ['明確失敗', 'fail', 1], ['已記錄不明', 'timeout', 1]]) {
-      E = mk({ swing: { positions: [P()] }, ...beat('13:19') }); market('13:20'); E.tg = tg; await tick(W, E, '13:20'); await back(E, '13:21', '13:23'); market('13:26'); for (const t of ['13:26', '13:27']) await tick(W, E, t);
+      E = mk({ swing: { closed: [], positions: [P()] }, ...beat('13:19') }); market('13:20'); E.tg = tg; await tick(W, E, '13:20'); await back(E, '13:21', '13:23'); market('13:26'); for (const t of ['13:26', '13:27']) await tick(W, E, t);
       ok(`對照・${name}：動作一次${tg === 'timeout' ? '、核對一次' : ''}`, acted(E).length === wantAct && dup(E).length === (tg === 'timeout' ? 1 : 0), E.sent);
     }
     E = mk({ swing: { positions: [P()], closed: [], rev: 'r' } }); lose('swingPush'); await call(E, '/swing/ingest', { body: scan({ positions: [up({ last: 80 })] }) }, at('15:00')); const b1 = acted(E).length; await back(E, '15:05', '15:08'); await call(E, '/swing/ingest', { body: scan({ made: `${D}T07:20:00.000Z`, positions: [up({ last: 80 })] }) }, at('15:21'));
@@ -45,7 +45,7 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
   });
 
   await sec('三之 2：滿 60 天從 13:15 起就要有真的成交；每則用自己的期限', async () => {
-    const due = async (hm, o, more) => { E = mk({ swing: { positions: [P({ days: 59 })] } }); E.rows = Q(100, 100, o); await intra(E, hm); if (more) await more(); };
+    const due = async (hm, o, more) => { E = mk({ swing: { closed: [], positions: [P({ days: 59 })] } }); E.rows = Q(100, 100, o); await intra(E, hm); if (more) await more(); };
     await due('13:15', { tlong: '' }); ok('13:15 缺成交時間：不叫賣，請你核對', !acted(E).length && chk(E).length === 1, E.sent);
     await due('13:16', { z: '-', b: '100_99' }); ok('13:16 只有買價：不叫賣', !acted(E).length, E.sent);
     E.rows = Q(100, 100, T1('13:18')); await intra(E, '13:18'); ok('接著 13:18 有真的成交：照常提醒一次', acted(E).length === 1, E.sent);
@@ -55,13 +55,13 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     await due('13:24', {}); ok('正例：13:24 有新成交，照常提醒', acted(E).length === 1, E.sent);
     // 被限流，等待時跨過那一則自己的期限
     const lim = async (E, t0, now0, f, t1) => { let k = 0; const calls = []; await go(E, t0, async () => { const real = globalThis.fetch; globalThis.fetch = async (u, o) => { if (String(u).includes('telegram')) { calls.push(JSON.parse(o.body).text); if (!k++) { Date.now = () => t1; return new Response('{}', { status: 429 }); } } return real(u, o); }; await f(E.env, now0); }); return calls; };
-    E = mk({ swing: { positions: [P({ days: 59 })] } }); E.rows = Q(100); r = await lim(E, at('13:24') + 59000, at('13:24'), W.swingIntraday, at('13:25')); ok('13:24:59 被限流、跨過 13:25：「13:25 前」那則不送', r.length === 1 && !E.sent.length, r);
+    E = mk({ swing: { closed: [], positions: [P({ days: 59 })] } }); E.rows = Q(100); r = await lim(E, at('13:24') + 59000, at('13:24'), W.swingIntraday, at('13:25')); ok('13:24:59 被限流、跨過 13:25：「13:25 前」那則不送', r.length === 1 && !E.sent.length, r);
     E.rows = Q(100, 100, T1('13:26')); await intra(E, '13:26'); ok('下一分鐘重新判斷，改寫 13:30 前', acted(E).length === 1 && /13:30 前/.test(E.sent[0]), E.sent);
     const hr = () => { E = mk({ orders: orders({ stop: 90 }), state: { sym: {}, fired: {} } }, { FUGLE_KEY: 'f' }); E.fugle = F60({ '09:00': 88, '10:00': 88 }); E.rows = Q(88, 100, { h: '95', l: '87' }); };
     hr(); r = await lim(E, at('10:59') + 59000, at('10:59'), W.ordersWatch, at('11:00')); ok('10:59:59 被限流、跨過 11:00：上一個整點的「停損成立」不送', !r.slice(1).some(x => /停損成立/.test(x)) && !acted(E).length, [r, E.sent]);
     hr(); await ow(E, '10:03'); ok('正例：10:03 整點收盤跌破，照常提醒', acted(E).length === 1, E.sent);
     // 時效和收盤分開驗：13:25 還沒收盤，只有成交價過期
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85, 100, T1('13:10')); r = await lim(E, at('13:24') + 59000, at('13:24'), W.swingIntraday, at('13:25') + 1000); ok('還沒收盤、只有成交價剛過期：重試那次不送', r.length === 1 && !E.sent.length, r);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85, 100, T1('13:10')); r = await lim(E, at('13:24') + 59000, at('13:24'), W.swingIntraday, at('13:25') + 1000); ok('還沒收盤、只有成交價剛過期：重試那次不送', r.length === 1 && !E.sent.length, r);
   });
 
   await sec('三之 3：後來才缺行情、舊指數、收盤顯示、過期的掃描', async () => {
@@ -71,9 +71,9 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     E = mk({ orders: orders(two) }); E.rows = [ix, q('8888')]; E.tg = 'timeout'; await ow(E, '13:20'); E.tg = 'ok'; E.rows = [ix]; await ow(E, '13:24'); await ow(E, '13:26');
     ok('第一則結果不明、又多缺一檔：核對一次寫出是哪一檔，新的那檔另外一則', E.sent.length === 3 && dup(E).length === 1 && /9999/.test(dup(E)[0]) && !/8888/.test(dup(E)[0]) && E.sent.slice(1).filter(x => /8888/.test(x)).length === 1, E.sent);
     const oldIx = { ...ix, ...T1('13:30', PREV) };
-    E = mk({ swing: { positions: [P()] } }); E.rows = [oldIx, Q(85)[1]]; await intra(E, '13:21'); ok('指數停在昨天、個股今天真的跌破：波段照常提醒', acted(E).length === 1, E.sent);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = [oldIx, Q(85)[1]]; await intra(E, '13:21'); ok('指數停在昨天、個股今天真的跌破：波段照常提醒', acted(E).length === 1, E.sent);
     E = mk({ orders: orders({ b1: 94, stop: 80 }) }); E.rows = [oldIx, q('9999', 95)]; await ow(E, '10:05'); ok('指數停在昨天、個股今天到價：掛單表照常提醒', acted(E).length === 1, E.sent);
-    E = mk({ swing: { positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }); E.rows = Q(85, 100, { h: '95', l: '80' }).map(x => ({ ...x, ...T1('13:30', PREV) })); for (const t of ['10:00', '13:21', '13:32']) { await intra(E, t); await ow(E, t); } ok('正例：指數和個股都是昨天的（休市）：不吵', !E.sent.length, E.sent);
+    E = mk({ swing: { closed: [], positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }); E.rows = Q(85, 100, { h: '95', l: '80' }).map(x => ({ ...x, ...T1('13:30', PREV) })); for (const t of ['10:00', '13:21', '13:32']) { await intra(E, t); await ow(E, t); } ok('正例：指數和個股都是昨天的（休市）：不吵', !E.sent.length, E.sent);
     E = mk({ orders: orders({ b1: 98, stop: 90 }) }); E.rows = Q(95, 100, { h: '-', l: '94', ...T1('13:30') }); await ow(E, '13:32'); ok('收盤總結：最高價空白，不寫「沒到」', E.sent.length === 1 && !/98 沒到/.test(E.sent[0]) && /最高價空白/.test(E.sent[0]), E.sent);
     // 監控股整段沒行情，又沒有列在掛單表
     E = mk({ state: hot('4') }, { WATCH_LIST: '9001 範例一 上市,9002 範例二 上市' }); E.rows = [ix, q('9002', 80)]; for (const t of ['13:19', '13:20', '13:21', '13:25']) await rc(E, t); ok('監控股沒有今天的行情：13:20 起彙整一則待核，只列缺的那檔', E.sent.length === 1 && /範例一/.test(E.sent[0]) && !/範例二/.test(E.sent[0]) && !ACT.test(E.sent[0]), E.sent);
@@ -94,12 +94,12 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     await tick(W, E, '15:00'); r = await call(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: [up({ last: 80 })] }) }, at('15:01')); const a = acted(E).length; await tick(W, E, '15:07');
     ok('14:50 算好、15:00 恢復、15:01 才第一次送到：資料照存，不發舊報告', a === 0 && !acted(E).length && E.kv.swing.scan.date === D && r.j.saved, [r.t, E.sent]);
     await call(E, '/swing/ingest', { body: scan({ made: `${D}T07:02:00.000Z`, positions: [up({ last: 80 })] }) }, at('15:10')); ok('正例：恢復之後 15:02 新算的，照送一次', acted(E).length === 1, E.sent);
-    const gap = async (last, now) => { E = mk({ swing: { positions: [P()] }, ...(last ? beat(last) : { beat: null }) }); E.rows = Q(95); await tick(W, E, now); return !!E.kv.resume; };
+    const gap = async (last, now) => { E = mk({ swing: { closed: [], positions: [P()] }, ...(last ? beat(last) : { beat: null }) }); E.rows = Q(95); await tick(W, E, now); return !!E.kv.resume; };
     ok('完全沒有心跳、10:12 第一次執行：照停用處理', await gap(null, '10:12'), E.kv);
     ok('心跳停在 13:32、13:59 才再執行：照停用處理', await gap('13:32', '13:59'), E.kv);
     ok('10:00 到 10:07：照停用處理', await gap('10:00', '10:07'), E.kv);
     ok('正例：10:00 到 10:06 還算正常', !(await gap('10:00', '10:06')), E.kv);
-    ok('正例：昨天 14:00 停下來，今天 08:31 剛開始：不算停用', await (async () => { E = mk({ swing: { positions: [P()] }, beat: { at: at('14:00', PREV) } }); await tick(W, E, '08:31'); return !E.kv.resume; })(), E.kv);
+    ok('正例：昨天 14:00 停下來，今天 08:31 剛開始：不算停用', await (async () => { E = mk({ swing: { closed: [], positions: [P()] }, beat: { at: at('14:00', PREV) } }); await tick(W, E, '08:31'); return !E.kv.resume; })(), E.kv);
     E = mk({ swing: { positions: [P()], closed: [], rev: 'r' }, orders: orders({ b1: 94 }), radar: {}, ...beat('10:00') }); const w = []; for (const [p, body] of [['/swing/edit', { id: 'a', shares: 1 }], ['/orders', { rows: [] }], ['/radar/ingest', { date: D, mode: 'morn' }]]) w.push((await call(E, p, { body }, at('10:12'))).status);
     r = await call(E, '/swing/state', {}, at('10:12')); ok('排程停了 12 分鐘、請求比排程先到：不收，畫面說提醒沒有在跑', w.every(x => x === 423) && r.j.locked && E.kv.swing.positions[0].shares === 777, [w, r.j]);
     await tick(W, E, '10:13'); r = await call(E, '/swing/edit', { body: { id: 'a', shares: 5 } }, at('10:14')); ok('正例：排程跑過、清完之後照常可以改', r.status === 200 && E.kv.swing.positions[0].shares === 5, r.t);

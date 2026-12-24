@@ -66,35 +66,35 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     ok('收盤總結：成交價停在 13:10，不能當成收盤', E.sent.length === 1 && /待核/.test(E.sent[0]) && acted(E).length === 0, E.sent);
     E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q(89, 100, { h: '95', l: '89' }); await ow(E, '13:33'); await ow(E, '13:40');
     ok('收盤總結：真的收在停損下，照常提醒一次', E.sent.length === 1 && /明天照表賣/.test(E.sent[0]), E.sent);
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q('-', 100, { b: '89_' }); await intra(E, '13:21'); await intra(E, '13:26');
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q('-', 100, { b: '89_' }); await intra(E, '13:21'); await intra(E, '13:26');
     ok('波段 13:20：只有買價在停損下，改成先核對，不叫賣', E.sent.length >= 1 && acted(E).length === 0 && E.sent.some(x => /先核對/.test(x)), E.sent);
   });
 
   await sec('必修 3：補送有上限，不確定過就記住', async () => {
-    const report = async (seq) => { E = mk({ swing: { positions: [] } }); E.tg = seq.slice(); await req(E, '/swing/ingest', { body: scan() }); for (let m = 7; m < 60; m += 5) { if (!E.tg.length) E.tg = ['ok']; await retry(E, '15:' + String(m).padStart(2, '0')); } return E; };
+    const report = async (seq) => { E = mk({ swing: { closed: [], positions: [] } }); E.tg = seq.slice(); await req(E, '/swing/ingest', { body: scan() }); for (let m = 7; m < 60; m += 5) { if (!E.tg.length) E.tg = ['ok']; await retry(E, '15:' + String(m).padStart(2, '0')); } return E; };
     const X = 'timeout', F = 'fail';
     await report([X, X, F, F, F]); ok('不確定 → 不確定：共 2 輪就停', E.calls === 2 && /可能已經送到/.test(E.sent[1]), [E.calls, E.sent]);
     await report([X, F, 'ok', 'ok']); ok('不確定 → 明確失敗：停，不能放寬', E.calls === 2, [E.calls, E.sent]);
     await report([F, X, 'ok', 'ok', 'ok']); ok('明確失敗 → 不確定：還有一次補送，而且標示可能重複', E.calls === 3 && /可能/.test(E.sent[1]) && E.sent.length === 2, [E.calls, E.sent]);
     await report([F, F, F, F, F, F, F, F, F, F]); ok('連續明確失敗：第 6 輪後停', E.calls === 6, E.calls);
     await report(['reset', 'ok', 'ok', 'ok']); ok('送到一半斷線：當成不確定，同一輪不馬上重送', E.calls === 2 && /可能/.test(E.sent[1]), [E.calls, E.sent]);
-    E = mk({ swing: { positions: [] } }); E.putFail = (k, i, v) => k === 'swingPush' && !/sending/.test(v); await req(E, '/swing/ingest', { body: scan() }); for (const t of ['15:07', '15:12', '15:17', '15:22']) await retry(E, t);
+    E = mk({ swing: { closed: [], positions: [] } }); E.putFail = (k, i, v) => k === 'swingPush' && !/sending/.test(v); await req(E, '/swing/ingest', { body: scan() }); for (const t of ['15:07', '15:12', '15:17', '15:22']) await retry(E, t);
     ok('平台已接受、最後紀錄寫不進去：最多再送一次並標示', E.sent.length <= 2 && (E.sent.length < 2 || /可能/.test(E.sent[1])), E.sent);
-    E = mk({ swing: { positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify(scan()) }), E.env, {}))));
+    E = mk({ swing: { closed: [], positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify(scan()) }), E.env, {}))));
     ok('同一份名單同時進來三次：只送一次', E.sent.length === 1, E.sent.length);
-    E = mk({ swing: { positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00')); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('20:50')); E.tg = 'ok'; for (const t of ['21:07', '22:07', '23:07']) await retry(E, t);
+    E = mk({ swing: { closed: [], positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00')); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('20:50')); E.tg = 'ok'; for (const t of ['21:07', '22:07', '23:07']) await retry(E, t);
     ok('晚點又收到同一份：期限不會重新起算', E.sent.length === 0, E.sent);
     const rd = { v: 1, mode: 'morn', date: PREV, made: `${PREV}T23:40:00.000Z`, score: 0, state: { icon: '🟡', label: '中性', lvl: 'yellow' }, tt: { trend: 1 }, lights: [], A: { swingHeld: 'x', hold: 'x' }, triggers: [] };
     E = mk(); r = await req(E, '/radar/ingest', { body: rd }, at('10:30'));
     ok('盤前雷達到 10:30 才收到：存起來，不推播', E.sent.length === 0 && E.kv.radar.cur.mode === 'morn' && r.j.ok, [E.sent, r.j]);
     ok('回覆寫明「已過時沒送」，不是假裝成功', r.j.sent === false && r.j.push === 'expired', r.j);
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); E.tg = 'timeout'; for (let m = 20; m < 30; m++) await intra(E, '13:' + m);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85); E.tg = 'timeout'; for (let m = 20; m < 30; m++) await intra(E, '13:' + m);
     ok('盤中連續逾時：最多 2 則，第二則請先核對有沒有處理過', E.sent.length === 2 && /請先核對/.test(E.sent[1]) && /處理過/.test(E.sent[1]) && !/現在就掛/.test(E.sent[1]), E.sent);
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); E.putFail = (k, i) => k === 'swingFired' && i % 3 !== 1; for (let m = 20; m < 30; m++) await intra(E, '13:' + m);
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.rows = Q(85); E.putFail = (k, i) => k === 'swingFired' && i % 3 !== 1; for (let m = 20; m < 30; m++) await intra(E, '13:' + m);
     ok('盤中送出後紀錄寫不進去：最多 2 則', E.sent.length <= 2, E.sent.length);
-    E = mk({ swing: { scan: scan({}, PREV), positions: [P({ last: 89, broke: true })] } }); E.tg = 'timeout'; for (let m = 35; m < 55; m++) await go(E, at('08:' + m), () => W.swingMorning(E.env, at('08:' + m)));
+    E = mk({ swing: { scan: scan({}, PREV), closed: [], positions: [P({ last: 89, broke: true })] } }); E.tg = 'timeout'; for (let m = 35; m < 55; m++) await go(E, at('08:' + m), () => W.swingMorning(E.env, at('08:' + m)));
     ok('早上提醒連續逾時：最多 2 則', E.sent.length === 2, E.sent.length);
-    E = mk({ swing: { positions: [P()] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }); E.tg = 'ok'; await go(E, at('15:20'), () => W.swingKick(E.env, at('15:20')));
+    E = mk({ swing: { closed: [], positions: [P()] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }); E.tg = 'ok'; await go(E, at('15:20'), () => W.swingKick(E.env, at('15:20')));
     ok('補送期間不會重新掃描', !E.urls.some(u => /github/.test(u)), E.urls);
   });
 
@@ -116,7 +116,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     ok('還原前就算好的掃描晚到：不能解除待核', (await late(up({ last: 80 }))).chk === 'restored' && acted(E).length === 0, [E.kv.swing.positions, E.sent]);
     ok('掃描回報錯誤、沒附分類：不能解除，也不列入要賣', (await late({ id: 'a', err: '還沒有買進日之後的日線' })).chk === 'restored', E.kv.swing.positions);
     ok('掃描漏了這檔：不能解除', (await late(null)).chk === 'restored', E.kv.swing.positions);
-    E = mk({ swing: { positions: [P({ broke: true, last: 89 })] } }); await req(E, '/swing/ingest', { body: scan({ positions: [{ id: 'a', err: '還沒有買進日之後的日線' }] }) });
+    E = mk({ swing: { closed: [], positions: [P({ broke: true, last: 89 })] } }); await req(E, '/swing/ingest', { body: scan({ positions: [{ id: 'a', err: '還沒有買進日之後的日線' }] }) });
     ok('一般持倉：舊的跌破標記加上沒分類的錯誤，不能叫賣', !/明天要賣/.test(E.sent[0]) && /先核對/.test(E.sent[0]), E.sent);
     E = mk(base); bk = (await req(E, '/backup/export')).j; await restore(E, bk, at('15:30')); r = await req(E, '/swing/state', {}, at('15:31'));
     const now = r.j.positions[0]; await req(E, '/swing/ingest', { body: scan({ made: `${D}T07:40:00.000Z`, positions: [up({ pv: now.pv })] }) }, at('15:45'));
@@ -124,7 +124,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     E = mk(base); bk = (await req(E, '/backup/export')).j; await restore(E, bk, at('10:04')); E.sent = [];
     E.rows = Q(95); await intra(E, '10:06'); E.rows = Q(88); await intra(E, '11:00'); await intra(E, '13:21'); await intra(E, '13:22');
     ok('還原後真跌破：待核、低於舊線、13:20 還在線下，共升級三次，都不叫賣', E.sent.length === 3 && E.sent.every(x => /核對/.test(x)) && acted(E).length === 0, E.sent);
-    E = mk({ swing: { scan: scan({ made: `${D}T08:00:00.000Z` }), positions: [P({ lastDate: D, stop: 92 })] } }); r = await req(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: [up({ stop: 90 })] }) });
+    E = mk({ swing: { scan: scan({ made: `${D}T08:00:00.000Z` }), closed: [], positions: [P({ lastDate: D, stop: 92 })] } }); r = await req(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: [up({ stop: 90 })] }) });
     ok('同一天、比較早算好的結果晚到：不收', r.status === 409 && E.kv.swing.positions[0].stop === 92, [r.status, E.kv.swing.positions]);
   });
 

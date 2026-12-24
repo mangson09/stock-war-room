@@ -21,7 +21,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q } = T;
   // 排程整個拋錯也算「這一分鐘沒有放行」，跟 Cloudflare 一樣，下一分鐘再跑
   const tick = async (hm, d) => { try { await go(E, at(hm, d), async () => { const L = []; await W.default.scheduled({ scheduledTime: at(hm, d) }, E.env, { waitUntil: p => L.push(p) }); for (const p of L) await p; }); } catch (e) { /* 這一分鐘中斷 */ } };
   // 看修改會不會被收：送完把資料放回去，不影響後面
-  const edit = async (hm, d) => { const keep = clone(E.kv); let s; try { s = (await call(E, '/orders', { body: { rows: [] } }, at(hm, d))).status; } catch (e) { s = 'throw'; } E.kv = keep; return s; };
+  const edit = async (hm, d) => { const keep = clone(E.kv); let s; try { s = (await call(E, '/orders', { body: { rows: [], base: ((E.kv.orders || {}).set) || '' } }, at(hm, d))).status; } catch (e) { s = 'throw'; } E.kv = keep; return s; };
   const three = async (hms = ['15:00', '15:01', '15:02'], d) => { const s = []; for (const m of hms) { await tick(m, d); s.push(await edit(m, d)); } return s; };
   // 包住假 KV 的寫入、刪除。f(第幾次, 哪個 key, put／delete, 真的去做) 自己決定做不做、拋不拋錯
   const hook = f => { const { put, delete: del } = E.env.KV; let i = 0; E.env.KV.put = (k, v, o) => f(++i, k, 'put', () => put(k, v, o)); E.env.KV.delete = k => f(++i, k, 'delete', () => del(k)); return () => { E.env.KV.put = put; E.env.KV.delete = del; }; };
@@ -102,9 +102,9 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q } = T;
   await sec('資料壞掉時：照 SETUP.md 重新輸入走得完', async () => {
     E = mk({ ...clone(cur), swing: '{壞掉', orders: '{壞掉', beat: { at: at('14:58') } }); r = await call(E, '/swing/state', {}, at('14:58')); ok('壞掉時：網頁讀不到，不會當成沒有持倉', r.status === 500, r.t);
     r = await call(E, '/swing/buy', { body: { code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: '100', shares: '777' } }, at('14:58')); ok('壞掉時直接補登：拒絕，不會蓋掉原本的內容', r.status === 500 && E.kv.swing === '{壞掉', r.t);
-    E.env.MAINT = '維護中'; await tick('14:59'); delete E.kv.swing; delete E.kv.orders; delete E.env.MAINT; await tick('15:00'); await tick('15:01');
+    E.env.MAINT = '維護中'; await tick('14:59'); E.kv.swing = { positions: [], closed: [] }; E.kv.orders = { date: D, rows: [] }; delete E.env.MAINT; await tick('15:00'); await tick('15:01');
     r = await call(E, '/swing/buy', { body: { code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: '100', shares: '777' } }, at('15:02')); const o = await call(E, '/orders', { body: { date: D, rows: [row({ b1: 94, stop: 90 })] } }, at('15:02')), p = ((E.kv.swing || {}).positions || [])[0] || {};
-    ok('刪掉壞的資料、恢復後：持倉補登和掛單表都收下（限制開新倉也不擋補登）', r.status === 200 && o.status === 200 && p.shares === 777 && p.price === 100 && E.kv.orders.rows[0].b1 === 94, [r.t, o.t, E.kv.swing]);
+    ok('壞的內容換成明確的 0 筆（SETUP.md）、恢復後：持倉補登和掛單表都收下（限制開新倉也不擋補登）', r.status === 200 && o.status === 200 && p.shares === 777 && p.price === 100 && E.kv.orders.rows[0].b1 === 94, [r.t, o.t, E.kv.swing]);
     ok('補登的持倉還沒有停損線，要等下一次收盤掃描', p.stop === null, p); E.rows = Q(80, 100, { h: '99', l: '79' }); const h = E.sent.length; for (const m of ['13:19', '13:20', '13:21']) await tick(m, NEXT); ok('停損線還沒算出來之前：不會亂叫賣這檔波段持倉', !E.sent.slice(h).some(x => /【波段/.test(x) && ACT.test(x)), E.sent.slice(h));
     r = await post({ backup: bk }, '15:03'); ok('補登完再比對：股數、買進價一樣，只剩停損線等掃描才有的欄位', r.j.after.positions === 1 && r.j.now.positions === 1, r.t.slice(0, 900));
   });

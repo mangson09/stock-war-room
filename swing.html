@@ -114,6 +114,7 @@ async function load(quiet) {
   showOld(false);
   if (e) {
     clearPage('資料沒有更新，先不要照之前看到的內容操作');
+    if (e.body && e.body.unknown) $('pos-list').innerHTML = '<div class="notice warn" style="margin-top:0">持倉：<b>不知道</b>（這次讀不到，不是 0 筆）。現在不能新增或修改，停損請先看券商 App。</div>';
     const why = e.code === 'nokey' ? '還沒輸入戰情室密碼。按右上角「⚙ 設定」輸入密碼（就是 Cloudflare Worker 的 WAR_KEY）。'
       : e.code === 'badkey' ? '密碼不對，請到「⚙ 設定」重新輸入。'
       : e.code === 'nosetup' ? 'Worker 還沒設定好：' + W.esc(e.message) : '讀不到資料：' + W.esc(e.message);
@@ -152,7 +153,7 @@ function render() {
   $('stats').innerHTML = [
     ['持倉', `${P.length} / 8`, W.canBuy(S) ? `空位 ${Math.max(0, 8 - P.length)} 格` : W.NO_BUY],
     ['每筆風險', cfg.risk + '%', cfg.capital ? `碰到停損約賠 ${W.money(cfg.capital * cfg.risk / 100)}` : '到 ⚙ 設定填總資金'],
-    ['已投入', cfg.capital ? `${(inv / cfg.capital * 100).toFixed(0)}%` : '-', cfg.capital ? `剩現金 ${W.money(cash)}` : ''],
+    ['已投入', !isFinite(inv) ? '不知道' : cfg.capital ? `${(inv / cfg.capital * 100).toFixed(0)}%` : '-', !isFinite(inv) ? '有一筆內容不合格' : cfg.capital ? `剩現金 ${W.money(cash)}` : ''],
     ['已實現筆數', st ? `${st.n} 筆` : '0 筆', '扣成本後'],
     ['勝率', st ? st.win.toFixed(0) + '%' : '-', '回測約 42～45%'],
   ].map(([k, v, s]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
@@ -326,8 +327,8 @@ async function bkDown() {
 // 每天自動備份的狀況
 async function bkAuto() {
   try {
-    const r = await W.call('/backup/list'), x = r.list.map(k => k.key.slice(3)).sort().pop();
-    $('bk-auto').textContent = (r.fail ? `⚠ ${r.fail.day} 的自動備份沒有成功：讀不到${r.fail.names}。` : '') + (x ? `最近一次成功的自動備份：${x}` : '還沒有成功的自動備份（平常每天 18:00 存一份）');
+    const r = await W.call('/backup/list'), x = r.list.map(k => k.key.slice(3, 13)).sort().pop();
+    $('bk-auto').textContent = (r.fail ? `⚠ ${r.fail.day} 的自動備份沒有成功：讀不到${r.fail.names}，或內容不合格。` : '') + (x ? `最近一次成功的自動備份：${x}` : '還沒有成功的自動備份（平常每天 18:00 存一份）');
   } catch (e) { $('bk-auto').textContent = '⚠ 看不到自動備份的狀況：' + e.message; }
 }
 // 逐筆列出備份跟現在差在哪裡。沒有列出差異不等於一樣，一不一樣只看 Worker 的 status

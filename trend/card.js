@@ -12,7 +12,7 @@
   const TT = node ? require('../tt.js') : root.TT;
 
   const LABEL = { d1: '日線', h1: '60 分鐘', m15: '15 分鐘' };
-  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收不合理', time: '資料的時間互相矛盾', trade: '一份資料說有成交，另一份說沒有成交', mismatch: '日線和 60 分鐘的除權息資料不一致或還沒到齊', factor: '除權息或減資的換算比例還沒核實', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料', backfill: '補件已到，還沒有核對', stamp: '來源有一筆資料的時間無法辨識，整批先不採用' };
+  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收不合理', time: '資料的時間互相矛盾', trade: '一份資料說有成交，另一份說沒有成交', mismatch: '日線和 60 分鐘的除權息資料不一致或還沒到齊', factor: '除權息或減資的換算比例還沒核實', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料', backfill: '補件已到，還沒有核對', stamp: '來源有一筆資料的時間無法辨識，整批先不採用', slot: '有一筆資料的時間對不到這根 K 棒，可能少了收盤，這一根先不採用' };
 
   // 站在時間 now、只看當時已到手的資料，算出那一刻的狀態。不管更早說過什麼
   function view(o, now, from) {
@@ -65,7 +65,7 @@
     const see = (t, skip) => { const key = t + '|' + skip.map(f => f.slot.start).sort().join(); if (!memo.has(key)) { const x = view(skip.length ? K.without(o, skip.map(f => ({ k: f.slot.start, at: f.at }))) : o, t, from); memo.set(key, { x, is: alerts(x), end: x.seq.length ? x.seq[x.seq.length - 1].start : -1 }); } return memo.get(key); };
     const came = t => fills.filter(f => f.at <= t && K.known(o, f.slot, t));
     // 核對只對當時的內容有效：之後那一根又改變，就要重新核對
-    const changed = (f, t) => Math.max(...marks.filter(m => m.slot.start === f.slot.start && m.at <= t).map(m => m.at));
+    const changed = (f, t) => Math.max(...marks.filter(m => m.kind !== 'event' && m.slot.start === f.slot.start && m.at <= t).map(m => m.at));
     const checks = f => { const v = o.checked && o.checked[f.slot.start]; return (Array.isArray(v) ? v : [v]).filter(Number.isFinite); };
     const okAt = (f, t) => { const v = checks(f).filter(c => c >= changed(f, t) && c <= t); return v.length ? Math.min(...v) : null; };
     const alive = new Map(); let done = [];
@@ -82,7 +82,7 @@
       done = done.filter(e => !alive.has(e.k));
     };
     const check = (t, here) => alive.forEach((e, k) => {
-      const out = fills.filter(f => !e.inc.has(f)), r = see(t, out), mine = here.filter(m => !out.some(f => f.slot.start === m.slot.start));
+      const out = fills.filter(f => !e.inc.has(f)), r = see(t, out), mine = here.filter(m => m.kind === 'event' || !out.some(f => f.slot.start === m.slot.start));
       if (r.is.has(k)) e.miss = null;
       else if (r.end < k) { if (!e.miss) e.miss = { at: t, marks: mine }; }
       else { alive.delete(k); if (e.miss || mine.length) done.push({ ...e, doneAt: t, marks: mine.length ? mine : e.miss.marks, fate: fate(r.x, k) }); }
@@ -91,7 +91,7 @@
     const more = [].concat(Array.isArray(o.cover) ? o.cover.map(v => v.at) : [], Array.isArray(o.evCover) ? o.evCover.map(v => v.at) : [], Object.values(o.events || {}).map(e => e.known), fills.flatMap(checks)).filter(t => t > marks[0].at && t <= now);
     [...new Set(marks.map(m => m.at).concat(more))].sort((a, b) => a - b).forEach(t => { step(t - 0.01, []); step(t, marks.filter(m => m.at === t)); });
     step(now, []);
-    const c = choose(now), held = [], tell = f => ({ at: changed(f, now), slot: f.slot, skip: !!marks.filter(m => m.slot.start === f.slot.start && m.at === changed(f, now)).pop().skip, again: checks(f).some(v => v >= f.at && v <= now) && okAt(f, now) == null });
+    const c = choose(now), held = [], tell = f => ({ hurt: f.hurt, at: changed(f, now), slot: f.slot, skip: !!marks.filter(m => m.kind !== 'event' && m.slot.start === f.slot.start && m.at === changed(f, now)).pop().skip, again: checks(f).some(v => v >= f.at && v <= now) && okAt(f, now) == null });
     alive.forEach((e, k) => {
       const later = c.all.filter(f => !e.inc.has(f)), wait = later.filter(f => okAt(f, now) == null);
       if (e.miss) held.push({ ...e, at: e.miss.at, kind: 'dispute', marks: e.miss.marks, wait: wait.map(tell) });
@@ -288,6 +288,8 @@
   // ── 因資料改變而保留的舊警戒 ──
   const stamp = ms => `${md(ms)} ${K.hm(ms)}`;
   const RULES = { price: '收盤越過那一輪的修復價', repair: '收盤越過那一輪的修復價', takeover: '新的上升趨勢確立' };
+  const evMarks = h => h.marks.length > 0 && h.marks.every(m => m.kind === 'event');
+  const evNames = h => [...new Set(h.marks.map(m => md(K.dayMs(m.day))))].join('、');
   const slotNames = (h, x) => [...new Set(h.marks.map(m => when(m.slot, x.tf, x.now)))].join('、');
   function fateText(f, x, kind) {
     if (f.rule === 'void') return '原失守不成立';
@@ -298,11 +300,12 @@
   }
   // full 為 false 時是主卡：只講結論，重算細節留在展開層
   function heldText(x, kind, full) {
-    const out = [], said = new Set(), what = m => `${when(m.slot, x.tf, x.now)} ${m.skip ? '整根無成交的確認' : `的${m.again ? '新' : ''}資料`}`;
-    const arrived = ms => ms.filter(m => !said.has(m.slot.start) && said.add(m.slot.start)).forEach(m => out.push(`補件已到，待核對：${stamp(m.at)} 收到 ${what(m)}${m.again ? '，跟先前核對的內容不同，要重新核對' : ''}。核對以前不採用。`));
+    const out = [], said = new Set(), what = m => `${when(m.slot, x.tf, x.now)} ${m.skip ? '整根無成交的確認' : `的${m.again ? '新' : m.hurt ? '更正' : ''}資料`}`;
+    const arrived = ms => ms.filter(m => !said.has(m.slot.start) && said.add(m.slot.start)).forEach(m => out.push(`補件已到，待核對：${stamp(m.at)} 收到 ${what(m)}${m.again ? '，跟先前核對的內容不同，要重新核對' : m.hurt ? '，這一根先前收到的版本不能採用' : ''}。核對以前不採用。`));
     x.held.forEach(h => {
       const a = `${when(h.bar, x.tf, x.now)} 跌破重要低點的警戒`;
       if (h.kind === 'dispute') {
+        if (evMarks(h)) { out.push(`${a}仍保留。${stamp(h.at)} 才收到 ${evNames(h)} 的除權息公告，價格尺度要重新核對，仍待核。`); arrived(h.wait); return; }
         const y = h.marks.map(m => m.why), why = y.includes('conflict') ? '收到兩個不同的版本' : y.includes('trade') ? PEND.trade : y.includes('bad') ? '新版本的高低收不合理' : y.some(Boolean) ? '原本採用的資料被撤回' : '後來的資料改變了先前的排列';
         out.push(`${a}仍保留。原失守資料有爭議，仍待核：${stamp(h.at)} 起，${h.marks.length ? slotNames(h, x) + ' 那根' : ''}${why}。`);
         arrived(h.wait);
@@ -316,7 +319,7 @@
     if (full && x.paused.length) out.push(`補件前參考段 ${x.paused.map(b => when(b.bar, x.tf, x.now)).join('、')} 曾失守，現暫停採用；不併入主警戒，也不代表已經修復。`);
     return out;
   }
-  const doneText = (x, kind) => x.done.map(h => `${when(h.bar, x.tf, x.now)} 跌破重要低點的警戒，已在 ${stamp(h.doneAt)} ${h.fate.rule === 'void' ? '更正' : '解除'}：${slotNames(h, x)} 那根的原資料更正，${h.fate.rule === 'void' ? '' : '重算後'}${fateText(h.fate, x, kind).replace('會在', '在')}。`);
+  const doneText = (x, kind) => x.done.map(h => `${when(h.bar, x.tf, x.now)} 跌破重要低點的警戒，已在 ${stamp(h.doneAt)} ${h.fate.rule === 'void' ? '更正' : '解除'}：${evMarks(h) ? `${evNames(h)} 的除權息公告這時才到齊` : `${slotNames(h, x)} 那根的原資料更正`}，${h.fate.rule === 'void' ? '' : '重算後'}${fateText(h.fate, x, kind).replace('會在', '在')}。`);
 
   // ── 判斷依據 ──
   function basis(x, kind) {
@@ -406,8 +409,9 @@
   function build(inp, now) {
     const kind = inp.kind || 'stock';
     // 日線和 60 分鐘的公司事件先互相核對，說法不一致的日子兩邊都停下。15 分鐘對不上只影響它自己
-    const clash = K.eventClash(inp.d1, inp.h1, now);
-    const d = diagnose({ ...inp.d1, clash }, now), h = diagnose({ ...inp.h1, clash }, now), clash15 = inp.m15 ? K.eventClash(inp.d1, inp.m15, now) : null, m = inp.m15 ? diagnose({ ...inp.m15, clash: clash15 }, now) : null;
+    // 傳函式而不是結果：回放更早的時刻時，要用那一刻看得到的公告來比
+    const pair = (a, b) => ({ clash: t => K.eventClash(a, b, t), turns: K.turnsOf([a, b]) }), dh = pair(inp.d1, inp.h1);
+    const d = diagnose({ ...inp.d1, ...dh }, now), h = diagnose({ ...inp.h1, ...dh }, now), clash15 = inp.m15 ? K.eventClash(inp.d1, inp.m15, now) : null, m = inp.m15 ? diagnose({ ...inp.m15, ...pair(inp.d1, inp.m15) }, now) : null;
     const pend = d.sn.code === 'pending', hp = h.sn.code === 'pending', { good, bad } = pick(d, h, kind), unit = unitOf(kind);
     const today = K.ymdOf(now), dayTxt = ms => (K.ymdOf(ms) === today ? `今天（${md(ms)}）` : `${md(ms)} `);
     const facts = [], refLevels = [], base = pend ? d.sn.lastGood : d.sn;
@@ -423,7 +427,7 @@
     }
     if (d.stale && base) facts.push('上次的日線價位是換算前的舊價格，不能跟現在的價格比。');
     if (d.sn.rebased) facts.push(pend ? `上次結構已換算至${exDay(d)}的除權息尺度，尚未確認${exDay(d)}是否失守。` : `${exDay(d)}除權息或減資，日線價位已換成${exDay(d)}的尺度${tailAt(d)}。`);
-    if (pend && ['conflict', 'trade', 'time', 'stamp', 'bad', 'partial'].includes(d.sn.pending) && !d.held.some(h => h.kind === 'dispute' && d.pend && h.marks.some(m => m.slot.start === d.pend.slot.start && m.why === d.sn.pending))) facts.push(`待核原因：${d.pend && d.pend.slot ? `${md(d.pend.slot.end)} ` : ''}${PEND[d.sn.pending]}。`);
+    if (pend && ['conflict', 'trade', 'time', 'stamp', 'slot', 'bad', 'partial'].includes(d.sn.pending) && !d.held.some(h => h.kind === 'dispute' && d.pend && h.marks.some(m => m.slot.start === d.pend.slot.start && m.why === d.sn.pending))) facts.push(`待核原因：${d.pend && d.pend.slot ? `${md(d.pend.slot.end)} ` : ''}${PEND[d.sn.pending]}。`);
     if (pend && d.ref) facts.push(refText(d.ref, kind));
 
     if (pend || ['none', 'unheld'].includes(d.sn.code)) {

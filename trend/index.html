@@ -155,7 +155,7 @@
     svg.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
   }
 
-  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gaptwo', 'gapref', 'before', 'dispute', 'backfill', 'h1risk', 'exfirst', 'settled', 'refpause', 'h1check', 'exlate', 'oddts'].includes(s.id);
+  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gaptwo', 'gapref', 'before', 'dispute', 'backfill', 'h1risk', 'exfirst', 'settled', 'refpause', 'h1check', 'exlate', 'oddts', 'firstbad', 'evwait', 'evlate', 'offsec'].includes(s.id);
   [['pick', s => !isData(s)], ['pick2', isData]].forEach(([id, f]) => {
     $(id).innerHTML = TDEMO.SCENES.filter(f).map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
     $(id).onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };

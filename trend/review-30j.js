@@ -56,7 +56,7 @@ console.log('\n【3 公司事件跨週期一致、只有一種尺度】');
   const F = ex(); F.inp.h1 = { ...F.inp.h1, events: {} };
   const f = C.build(F.inp, F.now);
   ok('3a', '反過來，60 分鐘漏掉事件：也不可拿來跟日線比', f.pending && f.chips.h1[0] === '待核', `${f.chips.d1[0]}／${f.chips.h1[0]}`);
-  const ev = known => { const o = daily([]); o.events[T] = { prev: 101, ref: 90.9, known }; const h = hourly(); h.events[T] = { prev: 101, ref: 90.9, known }; return [o, h]; };
+  const ev = known => { const o = daily([]); o.events[T] = { prev: 101, ref: 90.9, known }; const h = hourly(); h.events[T] = { prev: 101, ref: 90.9, known }; if (known) o.evCover = h.evCover = [{ to: Y, at: 0 }, { to: T, at: known }]; return [o, h]; };   // 30p 起：還沒公告時會不會待核，看事件表核對完了沒有
   const z = card(...ev(null));
   ok('3b', '公告時間空白：應待核，不可採用新保護 90', z.chips.d1[0] === '待核' && !z.bad, z.bad && z.bad.text);
   const g = card(...ev(at('10:30')), '10:29'), i = card(...ev(at('10:30')), '10:31');

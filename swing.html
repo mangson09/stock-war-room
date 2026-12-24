@@ -233,9 +233,10 @@ function renderPos() {
     let cls = '', badge = '';
     if (chk) { cls = 'warnc'; badge = `<span class="tag yellow">先核對，不要直接賣</span>`; }
     else if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
-    else if (day >= 60 || p.expire) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
+    else if (W.dueState(p, lv) && W.dueState(p, lv) !== 'sell') { cls = 'warnc'; badge = `<span class="tag yellow">滿 60 天，先核對：${W.esc(W.dueState(p, lv))}</span>`; }
+    else if (W.dueState(p, lv)) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
     else if (lv && W.quoteDoubt(lv) && now < stop) { cls = 'warnc'; badge = `<span class="tag yellow">先核對：${W.quoteDoubt(lv)}</span>`; }
-    else if (lv && now < stop && W.closedToday()) { cls = 'warnc'; badge = `<span class="tag yellow">收盤在停損線下，等收盤整理確認</span>`; }
+    else if (lv && now < stop && W.closedToday()) { cls = 'warnc'; badge = `<span class="tag yellow">${W.closeWord(lv) === '收盤' ? '收盤' : '最後成交價'}在停損線下，等收盤整理確認</span>`; }
     else if (lv && now < stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
     else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
     else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個交易日滿 60 天</span>`; }
@@ -336,13 +337,14 @@ async function bkCheck(inp) {
     let backup; try { backup = JSON.parse(await f.text()); } catch (e) { throw new Error('這不是備份檔'); }
     const r = await W.call('/backup/restore', { backup });
     const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
-    const m = r.match || {}, yes = b => (b ? '✅ 跟備份一致' : '❌ 還不一致');
+    const m = r.match || {}, g = r.guard || {}, safe = k => m[k] && g[k] !== false;
+    const yes = k => (safe(k) ? (k === 'orders' && r.raw ? '不在這份檔案裡，不用動' : '✅ 跟備份一致') : m[k] ? '❌ 內容一樣，但「先核對」的保護標記不見了，要重貼' : '❌ 還不一致');
     let how;
-    if (m.swing && m.orders) how = `<b>✅ 現在的資料跟這份備份完全一致。</b>${r.maint ? '可以到 Cloudflare 刪掉 MAINT 變數，恢復提醒。' : '不用還原。'}`;
+    if (safe('swing') && safe('orders')) how = `<b>✅ 現在的資料跟這份備份一致${r.maint ? '，保護標記也在' : ''}。</b>${r.maint ? '可以恢復提醒：到 Cloudflare 刪掉 MAINT 變數。' : '不用還原。'}`;
     else if (r.rescue) {
       BK = r.rescue;
       const one = (k, n) => (!(k in BK) ? '' : BK[k] == null ? `<br>・key「${k}」（${n}）：這份備份沒有${n}，請在 KV 把這個 key 刪掉` : `<br>・key「${k}」（${n}）：<button class="btn" onclick="bkCopy('${k}', this)">複製要貼的內容</button>`);
-      how = `核對：持倉和交易紀錄 ${yes(m.swing)}，掛單表 ${yes(m.orders)}<br><b>要救回的話：</b><br>1. 先按上面「下載備份到這台電腦」，留一份現在的資料。<br>2. 打開 Cloudflare 的 KV「war-room-state」，把下面的內容貼上存檔：${one('swing', '持倉')}${one('orders', '掛單表')}<br>3. 等 1 分鐘，回來再選一次同一份備份檔。兩項都是 ✅，才刪掉 MAINT 變數。`;
+      how = `核對：持倉和交易紀錄 ${yes('swing')}，掛單表 ${yes('orders')}<br><b>要救回的話：</b><br>1. 先按上面「下載備份到這台電腦」，留一份現在的資料。<br>2. 打開 Cloudflare 的 KV「war-room-state」，把下面的內容貼上存檔：${one('swing', '持倉')}${one('orders', '掛單表')}<br>3. 等 1 分鐘，回來再選一次同一份備份檔。顯示「可以恢復提醒」，才刪掉 MAINT 變數。還有 ❌ 就保持維護模式，重貼那一項；重貼還是不行，就不要恢復，先用券商 App 自己核對。`;
     } else how = '<b>⚠ 現在只能看差異，沒有改任何資料。</b>真的要救回時，先到 Cloudflare 加變數 MAINT，值填「維護中」，等 2 分鐘，再回來選一次檔案，這裡會列出步驟。';
     $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉：${r.diff ? r.diff.unsold.map(W.esc).join('、') : ''}<br>` : ''}${bkDiff(r)}${how}`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }

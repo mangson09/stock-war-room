@@ -112,7 +112,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     // 沒有留下記號
     E = mk({ swing: { positions: [P()] }, orders: orders({ b1: 94 }) }); E.rows = Q(95); E.tg = 'fail'; for (const t of ['10:00', '10:01']) await tick(W, E, t); E.tg = 'ok'; E.sent = []; E.rows = Q(95, 100, T1('10:12')); await tick(W, E, '10:15'); await tick(W, E, '10:16');
     ok('停用十幾分鐘、沒有留下記號：照停用處理，舊事件不補發，也有恢復通知', !acted(E).length && E.sent.some(x => /已恢復/.test(x)), E.sent);
-    E = mk({ swing: { positions: [P()] } }); E.rows = Q(95); for (let m = 0; m < 30; m++) await tick(W, E, '10:' + String(m).padStart(2, '0')); ok('正例：排程正常時，不會誤判成停用過', !E.sent.length && !E.kv.resume, E.sent);
+    E = mk({ swing: { positions: [P()] }, ...beat('09:59') }); E.rows = Q(95); for (let m = 0; m < 30; m++) await tick(W, E, '10:' + String(m).padStart(2, '0')); ok('正例：排程正常時，不會誤判成停用過', !E.sent.length && !E.kv.resume, E.sent);
     ok('心跳每 2 分鐘才寫一次', E.n.beat >= 14 && E.n.beat <= 16, E.n);
     E = mk({ ...beat('13:20') }); for (const t of ['15:00', '15:01', '15:10', '18:00']) await tick(W, E, t); ok('收盤後發現中斷過：只處理一次', E.n.resume === 1, E.n);
     // 記號還沒清掉以前，接收和提醒一律停

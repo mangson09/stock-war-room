@@ -236,7 +236,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   for (const [name, f] of broken) { const b = JSON.parse(JSON.stringify(bk)); f(b); r = await req(E, '/backup/restore', { body: { backup: b } }); ok('壞掉的備份拒絕：' + name, r.status === 400, r.t); }
 
   log('── 七、每分鐘排程整體跑一次');
-  E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}) }); E.rows = Q(100, 100, { h: '101', l: '99' });
+  E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}), beat: { at: at('09:59') } }); E.rows = Q(100, 100, { h: '101', l: '99' });
   const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); for (const p of jobs) await p; });
   ok('十個檢查都能一起跑，沒事就不推播', jobs.length === 11 && E.sent.length === 0, [jobs.length, E.sent]);
 

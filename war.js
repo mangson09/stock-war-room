@@ -133,6 +133,19 @@
   // 13:30 收盤了沒（收盤後不能再寫「13:20 還在下面就賣」）
   function closedToday() { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810; }
 
+  // 收盤後看到的價格能不能叫「收盤」：成交時間要到 13:30（跟 worker.js 收盤總結同一個標準）
+  function closeWord(lv) {
+    const d = lv && lv.t ? new Date(lv.t + 8 * 3600e3) : null, m = d ? d.getUTCHours() * 60 + d.getUTCMinutes() : 0;
+    return m >= 810 ? '收盤' : `還沒看到 13:30 的收盤價，最後看到的成交價${d ? `（${d.toISOString().slice(11, 16)}）` : ''}`;
+  }
+  // 滿 60 天：掃描已確認的（expire）照規則賣；今天盤中才剛滿的，要有可靠的成交價，收盤後改等收盤整理
+  //   回傳 '' = 還沒滿、'sell' = 照規則賣、其他文字 = 先不要賣的原因
+  function dueState(p, lv) {
+    if (p.expire) return 'sell';
+    if (heldDays(p, lv) < 60) return '';
+    return quoteDoubt(lv) || (closedToday() ? '今天已收盤，等收盤整理確認' : 'sell');
+  }
+
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {
     if (!list.length) return {};
@@ -191,6 +204,7 @@
   function stopNote(s) {
     const t = s.safe ? '戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，資料只能看和下載備份。請自己用券商 App 核對價格和停損。'
       : s.maint ? '維護模式中：資料只能看，自動提醒全部停用。要恢復，請到 Cloudflare 刪掉 MAINT 變數。'
+      : s.gap ? '排程中斷過，提醒可能沒有在跑。請等 1～2 分鐘再按重新整理；一直這樣，就到 Cloudflare 檢查排程，這段時間請自己看券商 App。'
       : s.locked ? '剛從停用恢復，正在清掉舊提醒，1～2 分鐘內不會有停損提醒。' : '';
     return t ? `<div class="notice err">⚠ ${t}</div>` : '';
   }
@@ -221,6 +235,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { closeWord, dueState, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -113,7 +113,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
 
   await sec('正常版 → 安全版 → 正常版', async () => {
     const X = s => ({ status: s, tries: 1, first: at('10:00'), at: at('10:00'), ...(s === 'unknown' ? { unsure: at('10:00'), extra: 1, tries: 2 } : {}) });
-    const full = () => ({ ...base(), state: { ...hotState(), tr: { 'h:9001:::1': X('failed') } }, radar: radar(), swingPush: { id: PREV, ...X('failed') } });
+    const full = () => ({ ...base(), beat: { at: at('10:04') }, state: { ...hotState(), tr: { 'h:9001:::1': X('failed') } }, radar: radar(), swingPush: { id: PREV, ...X('failed') } });
     // 正常版 10:05：發出去一次；監控股、掛單表各有一則失敗；換安全版 10:10～10:20；再換回來
     E = mk(full()); E.kv.swing.positions = [P()]; market(E); E.tg = 'fail'; await tick(W, E, '10:05'); E.tg = 'ok'; const before = JSON.stringify([E.kv.swing, E.kv.orders]);
     const failed = E.calls; for (const t of ['10:10', '10:11', '10:20']) await tick(S, E, t);
@@ -130,7 +130,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     // 期限內的舊收盤整理
     E = mk({ swing: { ...base().swing, scan: scan(), scanAt: `${D}T07:00:00.000Z` }, swingPush: { id: D, ...X('failed'), at: at('15:00') } }); await tick(S, E, '15:05'); for (const t of ['15:12', '15:17', '16:02']) await tick(W, E, t);
     ok('還在 6 小時期限內的舊收盤整理：不補送', !E.sent.some(x => /收盤整理/.test(x)), E.sent);
-    await req(E, '/swing/ingest', { body: scan({}, NEXT) }, at('15:00', NEXT)); ok('正例：之後新的收盤整理照常送', E.sent.some(x => /收盤整理/.test(x)), E.sent);
+    await req(E, '/swing/ingest', { body: scan({ made: `${NEXT}T06:50:00.000Z` }, NEXT) }, at('15:00', NEXT)); ok('正例：之後新的收盤整理照常送', E.sent.some(x => /收盤整理/.test(x)), E.sent);
     // 安全版期間碰到第一批，換回來時價格已經回落
     E = mk({ orders: orders({ b1: 94, stop: 90 }) }, fug); E.fugle = F60({ '09:00': 95, '10:00': 89, '11:00': 95 }); E.rows = Q(93, 100, { h: '93', l: '92' }); await tick(W, E, '09:50'); await tick(S, E, '09:55'); E.rows = Q(92, 100, { h: '95', l: '89' }); await tick(S, E, '10:10'); for (const t of ['10:20', '10:25']) await tick(W, E, t);
     ok('停用期間碰到的高點、整點收盤：不補發', !acted(E).length, E.sent);

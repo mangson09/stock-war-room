@@ -131,6 +131,16 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     await x.p.evaluate(([now, t]) => { Date.now = () => now; const D0 = Date; window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }; LIVE = { 9999: { z: 80, bid: false, traded: true, y: 88, u: 96.8, w: 79.2, t } }; render(); }, [ms(hm), t0 && ms(t0)]);
     t = await x.p.innerText(page === 'index.html' ? '#todo' : '#pos-list'); ok(`4 ${page} ${name}`, want.test(t) && !ban.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
   }
+  // 32 號檔：收盤後只看到 13:29 的成交，不能叫收盤價；今天盤中才滿 60 天，沒有可靠的成交價不能叫你賣
+  for (const [name, hm, lv, pos, want, ban] of [
+    ['13:31 只看到 13:29 的成交', '13:31', { t: '13:29' }, { days: 20 }, /還沒看到 13:30 的收盤價|最後成交價在停損線下/, /收盤 80|">收盤在停損線下/], ['正例：13:31 已有 13:30 的成交', '13:31', { t: '13:30' }, { days: 20 }, /收盤 80|收盤在停損線下/, /還沒看到|最後成交價/],
+    ['13:16 滿 60 天但沒有成交時間', '13:16', { t: null, z: 100 }, { days: 60, lastDate: '2026-12-21' }, /先核對/, /今天賣|前賣出/], ['13:16 滿 60 天但只有買價', '13:16', { t: '13:16', z: 100, bid: true }, { days: 59 }, /先核對/, /今天賣|前賣出/], ['13:40 收盤後才看到滿 60 天', '13:40', { t: '13:30', z: 100 }, { days: 59 }, /等收盤整理/, /今天賣|前賣出/],
+    ['正例：13:16 滿 60 天、有新成交', '13:16', { t: '13:16', z: 100 }, { days: 59 }, /今天賣|前賣出/, /先核對/]]) for (const page of ['index.html', 'swing.html']) {
+    const st = state({ cfg: { newBuys: false } }); Object.assign(st.positions[0], { broke: false, lastDate: '2026-12-21', last: 88 }, pos); st.scan.date = '2026-12-21';
+    x = await open(page, st); const ms = h => Date.parse(`2026-12-22T${h}:00+08:00`);
+    await x.p.evaluate(([now, q]) => { Date.now = () => now; const D0 = Date; window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }; LIVE = { 9999: q }; render(); }, [ms(hm), { z: 80, bid: false, traded: true, y: 88, u: 96.8, w: 79.2, ...lv, t: lv.t && ms(lv.t) }]);
+    t = await x.p.innerText(page === 'index.html' ? '#todo' : '#pos-list'); ok(`32 ${page} ${name}`, want.test(t) && !ban.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
+  }
   { const st = state({ cfg: { newBuys: false }, now: Date.now() + 180000, lost: { unsure: 1, failed: 1, void: 2 } }); x = await open('swing.html', st);
     const q = await x.p.evaluate(() => [170000, 183000, 200000].map(d => W.quoteDoubt({ t: Date.now() + d })));
     ok('電腦時鐘慢 3 分鐘：用 Worker 的時間判斷，新成交照用、未來的成交擋下', !/晚/.test(q[0]) && !/晚/.test(q[1]) && /晚/.test(q[2]), q);
@@ -153,9 +163,11 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     for (const k of ['swing', 'orders']) await x.p.click(`#bk-msg button[onclick*="${k}"]`);
     const cp = await x.p.evaluate(() => window.CP), pick = async () => { await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400); return x.p.innerText('#bk-msg'); };
     E.kv.swing = JSON.parse(cp[0]); t = await pick();
-    ok('接真的 Worker：只貼了持倉，畫面說掛單表還不一致', /持倉和交易紀錄 ✅/.test(t) && /掛單表 ❌/.test(t) && !/完全一致/.test(t), t);
+    ok('接真的 Worker：只貼了持倉，畫面說掛單表還不一致', /持倉和交易紀錄 ✅/.test(t) && /掛單表 ❌/.test(t) && !/✅ 現在的資料/.test(t), t);
+    E.kv.orders = { ...JSON.parse(cp[1]), chk: undefined }; t = await pick();
+    ok('接真的 Worker：掛單表內容一樣、但保護標記不見，畫面要你重貼', /保護標記不見/.test(t) && !/✅ 現在的資料/.test(t) && await x.p.locator('#bk-msg button').count() === 1, t);
     E.kv.orders = JSON.parse(cp[1]); t = await pick();
-    ok('接真的 Worker：兩項都貼好才說可以關維護模式', /完全一致/.test(t) && /刪掉 MAINT/.test(t) && await x.p.locator('#bk-msg button').count() === 0, t);
+    ok('接真的 Worker：兩項都貼好才說可以關維護模式', /可以恢復提醒/.test(t) && /刪掉 MAINT/.test(t) && await x.p.locator('#bk-msg button').count() === 0, t);
     delete E.env.MAINT; delete E.kv.safeMode; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
     ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);

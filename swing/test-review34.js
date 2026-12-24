@@ -71,33 +71,11 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     both({ orders: orders({ code: '9001', name: '範例一', b1: 94 }, { date: '2026-12-10' }) }); await rc(E, '13:05'); ok('正例：掛單表過期了，監控那則照原本的規則', acted(E).length === 1, E.sent);
   });
 
-  await sec('2：人工救回', async () => {
-    const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }) };
-    const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j, none = (await call(mk({ swing: src.kv.swing }), '/backup/export')).j, raw = { positions: [P()], closed: [], rev: 'x' };
-    const post = async (E, body) => (await call(E, '/backup/restore', { body })).j || {}, pre = (E, b) => post(E, { backup: b }), start = (E, b) => post(E, { backup: b, start: true });
-    const paste = (E, x, skip) => { for (const k of Object.keys(x || {})) if (k !== skip) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); } };
-    const green = j => (j.fine !== undefined ? j.fine === true : !!(j.match && j.match.swing && j.match.orders && (!j.guard || (j.guard.swing && j.guard.orders)))), M = kv => mk(kv, { MAINT: '維護中' });
-    E = M(cur); paste(E, (await start(E, bk)).rescue); ok('正例：開始救回、貼完，可以恢復', green(await pre(E, bk)), E.kv);
-    for (const p of E.kv.swing.positions) { delete p.chk; delete p.rs; } const keep = JSON.stringify(E.kv.rescue), g0 = E.env.KV.get; E.env.KV.get = async (k, t) => { if (k === 'rescue') throw new Error('讀不到'); return g0(k, t); };
-    r = await pre(E, bk); ok('救回計畫讀不到、保護標記不見：不能說可以恢復，也不給新的內容', !green(r) && !r.rescue && JSON.stringify(E.kv.rescue) === keep, r);
-    delete E.env.MAINT; await tick(W, E, '15:00'); await tick(W, E, '15:01'); ok('這時刪掉維護模式：計畫讀不到就不恢復', !!E.kv.safeMode && !E.kv.resume, E.kv);
-    E.env.KV.get = g0; await tick(W, E, '15:02'); r = await call(E, '/orders', { body: { rows: [] } }, at('15:03')); ok('計畫讀得到、但還沒核完：一樣不恢復，也不收修改，畫面說明原因', !!E.kv.safeMode && !E.kv.resume && r.status === 423 && /救回/.test(r.t), [r.t, E.kv.safeMode]);
-    paste(E, (await pre(E, bk)).rescue); await tick(W, E, '15:05'); await tick(W, E, '15:06'); ok('正例：補貼完，自動恢復', !E.kv.safeMode && !!E.kv.resume && !E.kv.rescue, [E.kv.safeMode, E.kv.rescue]);
-    // 只貼一半就想恢復
-    E = M(cur); paste(E, (await start(E, bk)).rescue, 'orders'); await tick(W, E, '14:59'); delete E.env.MAINT; await tick(W, E, '15:00'); await tick(W, E, '15:02'); ok('只貼一半就刪掉維護模式：不恢復', !!E.kv.safeMode && !E.kv.resume, E.kv.rescue);
-    // 只看差異不能鎖住
-    E = M(cur); r = await pre(E, bk); await tick(W, E, '14:59'); delete E.env.MAINT; await tick(W, E, '15:00'); await tick(W, E, '15:01'); ok('正例：維護模式裡只看差異、沒有開始救回：不留計畫，可以正常恢復', !r.rescue && !E.kv.rescue && !E.kv.safeMode && E.kv.swing.positions[0].shares === 500, [r, E.kv.rescue]);
-    // 換檔：標準檔（沒有掛單表）換成舊格式
-    E = M({ ...cur }); await start(E, none); r = await pre(E, raw); const r2 = await start(E, raw); ok('標準檔換舊格式：不叫你刪掉掛單表', !(r.rescue && 'orders' in r.rescue) && !(r2.rescue && 'orders' in r2.rescue) && !green(r) && !green(r2), [r.rescue, r2.rescue]);
-    E = M({ ...cur }); await start(E, raw); r = await start(E, none); ok('反過來，舊格式換標準檔：第一份還沒完成，不給第二份的內容', !r.rescue && !green(r), r);
-    E = M({ ...cur }); paste(E, (await start(E, raw)).rescue); r = await pre(E, raw); ok('正例：舊格式自己走完，掛單表原封不動', green(r) && E.kv.orders.rows[0].b1 === 96 && !E.kv.orders.chk, [r, E.kv.orders]);
-    r = await start(E, bk); ok('正例：第一份完成後，可以再用第二份', r.rescue && 'orders' in r.rescue, r);
-    E = M({ ...cur, swing: { ...cur.swing, positions: [P()] } }); E.kv.orders = '{壞掉'; r = await pre(E, raw); ok('舊格式、掛單表讀不出來：不能說可以恢復', !green(r) && !(r.rescue && 'orders' in r.rescue), r);
-    // 放棄
-    E = M(cur); const was = JSON.parse(JSON.stringify(E.kv)); paste(E, (await start(E, bk)).rescue, 'orders'); r = await call(E, '/backup/restore', { body: { cancel: true } }); const c1 = r.status; Object.assign(E.kv, { swing: was.swing, orders: was.orders }); r = await call(E, '/backup/restore', { body: { cancel: true } });
-    ok('放棄救回：貼到一半不行，貼回開始前的內容才可以', c1 === 409 && r.status === 200 && !E.kv.rescue, [c1, r.t]);
-    E = M(cur); E.putFail = k => k === 'rescue'; r = await call(E, '/backup/restore', { body: { backup: bk, start: true } }); ok('計畫寫不進去：不給要貼的內容', !(r.j && r.j.rescue), r.t);
-    E = M(cur); await start(E, bk); paste(E, (await pre(E, bk)).rescue); E.kv.swing.rev = 'old'; r = await pre(E, bk); ok('貼完又被舊工作蓋過：不能恢復，再給一次', !green(r) && r.rescue && 'swing' in r.rescue, r);
+  await sec('2：比對備份（寫回已拿掉）', async () => {
+    const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }) }, raw = { positions: [P()], closed: [], rev: 'x' };
+    const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j;
+    E = mk(cur, { MAINT: '維護中' }); r = (await call(E, '/backup/restore', { body: { backup: bk } })).j; await tick(W, E, '14:59'); delete E.env.MAINT; await tick(W, E, '15:00'); await tick(W, E, '15:01'); ok('正例：維護模式裡看過差異：不留任何紀錄，可以正常恢復', r.ok && !r.rescue && !E.kv.rescue && !E.kv.rescueBase && !E.kv.safeMode && !!E.kv.resume && E.kv.swing.positions[0].shares === 500, [r, E.kv.safeMode]);
+    E = mk({ ...cur, swing: { ...cur.swing, positions: [P()] } }); E.kv.orders = '{壞掉'; r = (await call(E, '/backup/restore', { body: { backup: raw } })).j; ok('舊格式、掛單表讀不出來：只說持倉一致，並提醒掛單表讀不出來', r.match.swing && /掛單表/.test(r.note), r);
   });
 
   await sec('3：缺行情交接、當日來源倒退', async () => {

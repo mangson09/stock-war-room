@@ -103,12 +103,10 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     r = await call(E, '/backup/restore', { body: { backup: bk, confirm: true } }); ok('線上覆寫已拿掉：沒開維護模式，要求覆寫會被拒絕', r.status === 409 && E.kv.swing.positions[0].shares === 500, r.t);
     E.env.MAINT = '維護中'; r = await call(E, '/backup/restore', { body: { backup: bk, confirm: true } }); const r2 = await call(E, '/backup/recover', { body: { confirm: true } }); delete E.env.MAINT;
     ok('線上覆寫已拿掉：開了維護模式也一樣，復原入口也關掉', r.status === 409 && r2.status === 404 && E.kv.swing.positions[0].shares === 500 && same(), [r.t, r2.t]);
-    r = await T.rescue(call)(E, bk); ok('手動救回：資料一致，已送過的、用完的補送額度都不動', r.j.match.swing && r.j.match.orders && E.kv.swing.positions[0].shares === 777 && same(), [r.t, E.kv]);
+    r = await T.plant(call)(E, bk); ok('放進待核的舊資料再比對：資料一致，已送過的、用完的補送額度都不動', r.j.match.swing && r.j.match.orders && E.kv.swing.positions[0].shares === 777 && same(), [r.t, E.kv]);
     E.env.MAINT = '維護中'; const w = []; for (const [p, body] of [['/swing/ingest', scan({ positions: [up()] })], ['/swing/edit', { id: 'a', shares: 1 }], ['/orders', { rows: [row({ b1: 1 })] }]]) w.push((await call(E, p, { body })).status);
     ok('維護模式中：掃描、改持倉、存掛單表全部拒收', w.every(x => x === 423), w);
     E.sent = []; market(E); for (const t of ['09:02', '10:05', '13:21']) await tick(W, E, t); ok('維護模式忘了關：不發動作，每天提醒一次', !acted(E).length, E.sent); await tick(W, E, '10:11'); await tick(W, E, '10:16'); ok('維護模式的提醒一天只有一則', E.sent.length === 1 && /維護模式/.test(E.sent[0]), E.sent);
-    E = mk({ swing: base().swing }); const bk0 = (await req(E, '/backup/export')).j; E.kv.orders = orders({ b1: 94 }); r = await T.rescue(call)(E, bk0, undefined, { skip: ['orders'] }); ok('備份沒有掛單表：舊表還沒刪，核對會說不一致', r.first.j.rescue.orders === null && r.j.match.swing && !r.j.match.orders, r.t);
-    r = await T.rescue(call)(E, bk0); ok('刪掉之後才算一致', r.j.match.orders && !E.kv.orders, [r.t, E.kv.orders]);
   });
 
   await sec('正常版 → 安全版 → 正常版', async () => {

@@ -43,51 +43,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
       E = mk({ orders: was }); r = await save(E, R, '10:00', date); ok(`${name}：不存，說明不帶輸入內容`, r.status === 400 && want.test(r.t) && !/ZZ|7788|1,234/.test(r.t) && JSON.stringify(E.kv.orders) === JSON.stringify(was), [r.status, r.t]);
     }
     E = mk({ orders: was }); r = await save(E, Array.from({ length: 20 }, (_, i) => row({ code: String(8001 + i), b1: '94.5', b2: '', keep: '-' })), '10:00'); ok('正例：20 列、文字數字、空白和 -：照存', r.status === 200 && E.kv.orders.rows.length === 20 && E.kv.orders.rows[0].b1 === 94.5 && E.kv.orders.rows[0].b2 === null, r.t);
-    const src = mk({ swing: { positions: [], closed: [] }, orders: table([row({ b1: 94 }), row({ b1: 95 })]) }), bk = (await call(src, '/backup/export')).j; E = mk({}); r = await call(E, '/backup/restore', { body: { backup: bk } }); ok('備份檔裡的掛單表有重複：不能拿來救回', r.status === 400 && /重複/.test(r.t), r.t);
-  });
-
-  const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: table([row({ code: '9999', b1: 96 })]) };
-  const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: table([row({ code: '9999', b1: 94, stop: 90 })]) }), bk = (await call(src, '/backup/export')).j;
-  const src2 = mk({ swing: { ...cur.swing, positions: [P({ shares: 300 })] }, orders: table([row({ code: '9999', b1: 91 })]) }), bk2 = (await call(src2, '/backup/export')).j, raw = { positions: [P()], closed: [], rev: 'x' };
-  const post = (body, hm = '14:50') => call(E, '/backup/restore', { body }, at(hm));
-  const paste = (x, skip) => { for (const k of Object.keys(x || {})) if (k !== skip) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); } };
-  const begin = async (b, skip) => { E = mk(clone(cur), { MAINT: '維護中' }); r = await post({ backup: b, start: true }); paste(r.j.rescue, skip); };
-  const closed = async () => { delete E.env.MAINT; await tick(E, '15:00'); await tick(E, '15:01'); const e = await call(E, '/orders', { body: { rows: [] } }, at('15:02')); return e.status === 423 && (!!E.kv.safeMode || !!E.kv.rescue); };
-  const onRead = f => { const g = E.env.KV.get, c = {}; E.env.KV.get = async (k, t) => { c[k] = (c[k] || 0) + 1; const x = f(k, c[k]); return x === undefined ? g(k, t) : x; }; return () => { E.env.KV.get = g; }; };
-
-  await sec('38-2 救回：讀到一半改變', async () => {
-    for (const [name, m] of [['空的', {}], ['一般維護', { at: 1, why: 'maint' }], ['舊的已救回', { at: 1, why: 'rescued' }]]) {
-      await begin(bk, 'orders'); E.kv.safeMode = m; const p = E.kv.rescue; delete p.want.orders; const back = onRead((k, i) => (k === 'rescue' && i === 1 ? null : undefined)); const c = await closed(); back();
-      ok(`只貼一半、停用記號是${name}、計畫第一次讀到空的，第二次才讀到不完整的：不恢復、不刪計畫`, c && !!E.kv.rescue, [E.kv.safeMode, E.kv.rescue, E.kv.resume]);
-    }
-    for (const [name, f] of [['掛單表 94 又變回 96', () => { E.kv.orders = clone(cur.orders); }], ['計畫內容被換掉', () => { E.kv.rescue = { ...E.kv.rescue, want: {} }; }], ['計畫編號被換掉', () => { E.kv.rescue = { ...E.kv.rescue, id: 'other' }; }]]) for (const at2 of [2, 3]) {
-      await begin(bk); delete E.env.MAINT; let done = false; const back = onRead((k, i) => { if (k === 'rescue' && i === at2 && !done) { done = true; f(); } }); await tick(E, '15:00'); back(); const open = !E.kv.safeMode && !E.kv.rescue;
-      ok(`全部貼完，第 ${at2} 次讀計畫的時候${name}：不恢復`, !open && await closed(), [E.kv.safeMode, E.kv.rescue]);
-    }
-    await begin(bk); delete E.env.MAINT; const del = E.env.KV.delete; E.env.KV.delete = async k => { await del(k); if (k === 'safeMode') { E.kv.orders = clone(cur.orders); E.env.KV.delete = del; } }; await tick(E, '15:00'); ok('刪掉停用記號的那一刻，掛單表被換回去：一直鎖著', (!!E.kv.safeMode || E.kv.rescueBase.state === 'closing') && await closed(), [E.kv.safeMode, E.kv.rescue]);
-    await begin(bk); delete E.env.MAINT; let gone = false; const d2 = E.env.KV.delete; E.env.KV.delete = async k => { await d2(k); if (k === 'safeMode') gone = true; }; const g2 = E.env.KV.get; E.env.KV.get = async (k, t) => { if (gone && k === 'orders') throw new Error('KV GET failed'); return g2(k, t); }; await tick(E, '15:00'); E.env.KV.get = g2; E.env.KV.delete = d2; ok('刪掉記號之後最後一次核對讀不到：一直鎖著，下一分鐘讀得到就恢復', (!!E.kv.safeMode || E.kv.rescueBase.state === 'closing') && !(await closed()) && !!E.kv.resume, [E.kv.safeMode, E.kv.rescue]);
-    await begin(bk); ok('正例：全部貼完、沒有變：恢復', !(await closed()) && !!E.kv.resume && !E.kv.rescue && !E.kv.safeMode, [E.kv.safeMode, E.kv.rescue]);
-  });
-  await sec('38-2 計畫 × 停用記號，每一種組合', async () => {
-    const plans = { 完整: p => p, 不見: () => undefined, 空物件: () => ({}), 壞掉的文字: () => '{壞', 缺want: p => { delete p.want; return p; }, 少一項: p => { delete p.want.orders; return p; }, 改過: p => ({ ...p, at: p.at + 1 }), 別次的編號: p => ({ ...p, id: 'other' }) };
-    const marks = { 完整: m => m, 不見: () => undefined, 空物件: () => ({}), 壞掉的文字: () => '{壞', 維護: () => ({ at: 1, why: 'maint' }), 中斷: () => ({ at: 1, why: 'gap' }), 第一次: () => ({ at: 1, why: 'init' }), 安全版: () => ({ at: 1, why: 'safe' }), 已救回: () => ({ at: 1, why: 'rescued' }), 已放棄: () => ({ at: 1, why: 'cancelled' }), 別次救回: () => ({ at: 1, why: 'rescue', id: 'other' }), 沒編號: () => ({ at: 1, why: 'rescue' }), 數字: () => 5 };
-    const leak = [], stuck = []; let N = 0;
-    for (const half of [true, false]) for (const [a, f] of Object.entries(plans)) for (const [b, g] of Object.entries(marks)) {
-      N++; await begin(bk, half ? 'orders' : ''); for (const [k, x] of [['rescue', f(clone(E.kv.rescue))], ['safeMode', g(clone(E.kv.safeMode))]]) { if (x === undefined) delete E.kv[k]; else E.kv[k] = x; }
-      E.kv.beat = { at: at('14:59') }; const c = await closed(); if (half && !c) leak.push(a + '／' + b); if (!half && a === '完整' && b !== '別次救回' && b !== '沒編號' && c) stuck.push(b);
-    }
-    ok(`共 ${N} 種（只貼一半 104 種）：只貼一半的沒有任何一種會恢復`, !leak.length, leak); ok('正例：全部貼完、計畫完整：停用記號變成一般的樣子還是會恢復', !stuck.length, stuck);
-    await begin(bk, 'orders'); delete E.kv.rescue; delete E.kv.safeMode; r = await call(E, '/orders', { body: { rows: [] } }, at('14:51')); delete E.env.MAINT; E.kv.beat = { at: at('14:51') }; const r2 = await call(E, '/orders', { body: { rows: [] } }, at('14:52')); ok('計畫和記號同時不見：網頁修改一樣拒絕', r.status === 423 && r2.status === 423, [r.t, r2.t]);
-  });
-  await sec('38-2 重做只能用原本那一份', async () => {
-    const broke = async (skip = 'orders', b = bk) => { await begin(b, skip); delete E.kv.rescue.want; };
-    for (const [name, f] of [['另一份備份檔', bk2], ['手動複製的原始資料', raw]]) { await broke(); const k = JSON.stringify([E.kv.rescue, E.kv.safeMode]); r = await post({ backup: f, start: true }); paste(r.j.rescue); ok(`計畫壞掉後改選${name}：只看差異，不能開始，也不恢復`, !r.j.rescue && r.j.fine === false && JSON.stringify([E.kv.rescue, E.kv.safeMode]) === k && await closed(), r.j); }
-    await broke(''); r = await post({ backup: bk }); ok('選原本那一份：先說明，不說可以恢復', r.j.fine === false && r.j.canStart && !r.j.rescue, r.j);
-    r = await post({ backup: bk, start: true }); const both = r.j.rescue && 'swing' in r.j.rescue && 'orders' in r.j.rescue; paste(r.j.rescue); r = await post({ backup: bk }, '14:52'); ok('正例：重做時兩項都要重貼，貼完恢復', both && r.j.fine === true && !(await closed()), [both, r.j]);
-    await broke(); r = await post({ backup: bk, start: true }); E.kv.swing = clone(cur.swing); E.kv.orders = clone(cur.orders); r = await post({ cancel: true }, '14:52'); ok('正例：重做之後貼回最原始的內容，可以放棄', r.status === 200 && !(await closed()), r.t);
-    await begin(raw, 'swing'); E.kv.orders.rows[0].b1 = 111; delete E.kv.rescue.want; r = await post({ backup: raw, start: true }); ok('手動資料、掛單表中途變了、計畫又壞掉：不能把變過的當成原本的', !r.j.rescue && r.j.fine === false && /掛單表變了/.test(r.j.note || '') && await closed(), r.j);
-    await broke(); if (E.kv.rescueBase) delete E.kv.rescueBase.sum; r = await post({ backup: bk, start: true }); ok('計畫和底稿都壞掉：只看差異，請人工核對，不恢復', !r.j.rescue && r.j.fine === false && /人工核對/.test(r.j.note || '') && (await post({ cancel: true })).status === 409 && await closed(), r.j);
-    for (const k of ['rescueBase', 'rescue']) { E = mk(clone(cur), { MAINT: '維護中' }); E.putFail = x => x === k; r = await post({ backup: bk, start: true }); E.putFail = null; const s = r.status; ok(`開始時 ${k} 寫不進去：說明沒有開始，資料沒動過、可以正常恢復`, s === 500 && !(await closed()), [r.t, E.kv.safeMode, E.kv.rescueBase]); }
+    const src = mk({ swing: { positions: [], closed: [] }, orders: table([row({ b1: 94 }), row({ b1: 95 })]) }), bk = (await call(src, '/backup/export')).j; E = mk({}); r = await call(E, '/backup/restore', { body: { backup: bk } }); ok('備份檔裡的掛單表有重複：不能拿來比對', r.status === 400 && /重複/.test(r.t), r.t);
   });
 
   await sec('38-3 沒有可用的行情', async () => {

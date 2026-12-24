@@ -99,7 +99,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
   });
 
   const closed = [P({ id: 'c1', code: '7777', sellDate: '2026-12-01', sellPrice: 120, why: '其他', retPct: 19, R: 2, pnl: 1000 })];
-  const restore = (E, bk, now) => { E.kv.swing.positions = []; delete E.kv.orders; return T.rescue(call)(E, bk, now); };      // 先把現在的資料弄丟，再照步驟救回
+  const restore = (E, bk, now) => { E.kv.swing.positions = []; delete E.kv.orders; return T.plant(call)(E, bk, now); };      // 先把現在的資料弄丟，再放進待核的舊資料
   const base = { swing: { scan: scan({}, PREV), positions: [P()], closed }, orders: orders({ b1: 94, stop: 90 }) };
 
   await sec('必修 4：還原後逐筆核對', async () => {
@@ -135,7 +135,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     ok('預覽：看得到同一筆的股數、停損線被改', /500/.test(r.t) && /777/.test(r.t) && /85/.test(r.t), r.j);
     ok('預覽：看得到掛單表門檻改變、會消失的那筆', /96/.test(r.t) && /5555/.test(r.t), r.j);
     const other = JSON.parse(JSON.stringify(E.kv));
-    // 線上覆寫已拿掉，中斷和退回改由 test-review30.js 的手動救回檢查。這裡留下「掃描途中資料被換掉」
+    // 線上覆寫已拿掉，寫回的功能也拿掉了（見 test-review42.js）。這裡留下「掃描途中資料被換掉」
     E = mk(other); const get = E.env.KV.get; let hit = 0;
     E.env.KV.get = async (k, t) => { const v = await get(k, t); if (k === 'swingFired' && !hit++) { E.env.KV.get = get; const n0 = Date.now(); await restore(E, bk, n0); } return v; };
     await req(E, '/swing/ingest', { body: scan({ positions: [up()] }) });

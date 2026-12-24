@@ -106,19 +106,13 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     await tick(W, E, '10:15'); ok('恢復通知寫「偵測到排程間隔」，不說一定停用過', E.sent.some(x => /已恢復自動提醒/.test(x) && /排程.*間隔/.test(x)), E.sent);
   });
 
-  await sec('四：人工救回', async () => {
-    const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }) }, rescue = T.rescue(call), src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j;
-    const again = async (E, b = bk) => { E.env.MAINT = '維護中'; const x = await call(E, '/backup/restore', { body: { backup: b, start: true } }); return x.j || {}; }, done = j => !!(j.match && j.match.swing && j.match.orders && (!j.guard || j.guard.swing && j.guard.orders) && !j.rescue);
-    E = mk(cur); await rescue(E, bk); ok('正例：照步驟貼完，可以恢復', done(await again(E)), E.kv);
-    for (const [name, f] of [['持倉的先核對標記不見', () => { for (const p of E.kv.swing.positions) { delete p.chk; delete p.rs; delete p.err; } }], ['掛單表的待確認標記不見', () => { delete E.kv.orders.chk; }], ['貼完又被舊工作用同樣內容寫過（版本不同）', () => { E.kv.swing.rev = 'old'; }]]) { E = mk(cur); await rescue(E, bk, undefined, { keep: true }); f(); r = await again(E); ok(`${name}：內容一樣也不能說可以恢復，再給一次要貼的內容`, !done(r) && !!r.rescue, r); }
-    E = mk({ swing: { ...cur.swing, positions: [P()] }, orders: cur.orders }); await rescue(E, bk); r = await again(E); ok('正例：本來就一樣的那一項不用重貼，也不要求標記', done(r) && !E.kv.swing.positions[0].chk, r);
-    const raw = { positions: [P()], closed: [], rev: 'x' };
-    E = mk(cur); E.kv.swing = '{壞掉'; r = await again(E, raw); ok('舊格式只有持倉、現在的持倉讀不出來：不動掛單表', r.rescue && 'swing' in r.rescue && !('orders' in r.rescue) && (!r.diff || !r.diff.orders.gone.length), r);
-    r = await rescue(E, raw); ok('舊格式貼完：掛單表原封不動，可以恢復', done(r.j) && E.kv.orders.rows[0].b1 === 96 && !E.kv.orders.chk, [r.j, E.kv.orders]);
-    E = mk(cur); E.kv.orders = '{壞掉'; r = await again(E, raw); ok('舊格式、掛單表讀不出來：也不叫你刪', r.rescue && !('orders' in r.rescue) && /掛單表/.test(r.note), r);
-    E = mk({ ...cur, orders: src.kv.orders }); E.kv.swing = '{壞掉'; r = await again(E); ok('只有持倉讀不出來：完好的掛單表不用重貼，提醒先留原始內容', r.match.orders && !('orders' in (r.rescue || {})) && /原本的內容/.test(r.note), r);
+  await sec('四：比對備份（寫回已拿掉）', async () => {
+    const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }) }, src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j;
+    const look = async b => (await call(E, '/backup/restore', { body: { backup: b } })).j || {}, raw = { positions: [P()], closed: [], rev: 'x' };
+    E = mk(cur); E.kv.swing = '{壞掉'; r = await look(raw); ok('舊格式只有持倉、現在的持倉讀不出來：不比對掛單表，也不說一致', r.ok && !r.same && !r.match.swing && !r.diff.orders.gone.length && /讀不出來/.test(r.note), r);
+    E = mk(cur); E.kv.orders = '{壞掉'; r = await look(raw); ok('舊格式、掛單表讀不出來：說明掛單表讀不出來', r.ok && !r.same && /掛單表/.test(r.note), r);
+    E = mk({ ...cur, orders: src.kv.orders }); E.kv.swing = '{壞掉'; r = await look(bk); ok('只有持倉讀不出來：完好的掛單表照樣顯示一致，提醒先留原始內容', r.match.orders && !r.match.swing && !r.same && /原本的內容/.test(r.note), r);
     r = await call(E, '/backup/export'); ok('現在的資料壞掉：下載備份會說明怎麼留原始內容，不給空的備份', r.status !== 200 && /Cloudflare/.test(r.t), r.t);
-    E = mk(cur); await rescue(E, bk, at('14:58'), { keep: true }); await tick(W, E, '14:59'); delete E.env.MAINT; await tick(W, E, '15:00'); r = await call(E, '/orders', { body: { date: D, rows: [row({ b1: 94, stop: 90 })] } }, at('15:05')); r = await call(E, '/backup/restore', { body: { backup: bk } }, at('15:06')); ok('正例：恢復之後重新存表，再核對不會誤說沒完成', !E.kv.rescue && r.j.match.orders && (!r.j.guard || r.j.guard.orders), r.j);
   });
 
   await sec('二之 A：核對文字的標題', async () => {

@@ -225,9 +225,9 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const before = JSON.stringify(E.kv);
   r = await req(E, '/backup/restore', { body: { backup: bk } });
   ok('先檢查：只列差異，不改資料', r.j && r.j.preview && r.j.lost === 1 && r.j.after.positions === 1 && JSON.stringify(E.kv) === before, r.j);
-  r = await require('./fake.js').rescue(req)(E, bk);
+  r = await require('./fake.js').plant(req)(E, bk);
   const rp = E.kv.swing.positions[0] || {};
-  ok('還原：持倉、交易紀錄、掛單表都回來，數字一樣', r.j.match.swing && r.j.match.orders && rp.id === 'a' && rp.price === 100 && rp.shares === 777 && rp.stop === 90 && E.kv.swing.closed[0].pnl === 1000 && E.kv.orders.rows[0].stop === 90, E.kv.swing);
+  ok('資料跟備份一樣時：比對顯示一致，數字也一樣', r.j.match.swing && r.j.match.orders && rp.id === 'a' && rp.price === 100 && rp.shares === 777 && rp.stop === 90 && E.kv.swing.closed[0].pnl === 1000 && E.kv.orders.rows[0].stop === 90, E.kv.swing);
   ok('還原不送任何通知、不改收盤名單、不動送出紀錄', E.sent.length === 0 && E.kv.swing.scan.date === D && E.kv.swing.pushed === PREV && !!E.kv.swingFired, E.kv.swingFired);
   E.rows = Q(85); await go(E, at('13:21', '2026-12-23'), () => W.swingIntraday(E.env, at('13:21', '2026-12-23')));
   ok('還原後的停損線：只叫你核對，不叫賣', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);

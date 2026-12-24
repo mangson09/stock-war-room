@@ -5,7 +5,7 @@
 - 舊版主面板已改名為 `holdings.html`（處理帳）。它顯示加權指數、櫃買指數與舊持股在 **15 分 / 1 小時 / 日線** 的 Target Trend 多空狀態，並依「日線定方向、1 小時找進場、15 分微調」給出進場區、停損、停利、避險與倉位建議
 - `tt.js`：Target Trend 計算（與 TradingView「戰情室 Target Trend 多週期通知」同算法）
 - `index.html`：今日戰情（大盤能不能買、今天要做的事、每天流程、處理帳日線狀態）
-- `swing.html`：波段帳・高報酬版（持倉與移動停利、交易紀錄、只供觀察的名單、備份與還原；目前不開新倉）
+- `swing.html`：波段帳・高報酬版（持倉與移動停利、交易紀錄、只供觀察的名單、備份與比對；目前不開新倉）
 - `holdings.html`：處理帳（舊持股 9 檔的 15 分／1 小時／日線 Target Trend，只看減碼與出場）
 - `swing/scan.js`＋`.github/workflows/swing-scan.yml`：每個交易日 14:45 的波段收盤掃描（結果送到 Worker）
 - `picks.html`＋`picks/`＋`.github/workflows/daily-picks.yml`：每日前三名。跟 8:30 盤前掃描同條件＋有大人，選三檔、追蹤 5 個交易日算勝率；當天漲停的另外存檔、頁面不顯示（紙上追蹤，紀錄存在 `picks-data` 分支）

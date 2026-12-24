@@ -53,18 +53,16 @@ const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => 
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* 文字 */ }
   return { status: r.status, j, t, h: r.headers };
 });
-// 照 SETUP.md 的步驟手動救回：開維護模式 → 看差異 → 把畫面給的內容貼進 KV → 再核對一次 → 關維護模式
-//   skip = 這幾個 key 故意不貼（模擬貼到一半）；keep = 不關維護模式
-const rescue = call => async (E, backup, now, { skip = [], keep } = {}) => {
-  E.env.MAINT = '維護中';
-  try {
-    const r = await call(E, '/backup/restore', { body: { backup, start: true } }, now), x = (r.j && r.j.rescue) || {};
-    for (const k of Object.keys(x)) if (!skip.includes(k)) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); }
-    return { first: r, ...(await call(E, '/backup/restore', { body: { backup } }, now)) };
-  } finally { if (!keep) { delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; delete E.kv.rescueBase; } }      // 關維護模式之後，排程會清理、恢復（那一段由 review30、32、34 用排程測）
+// 直接在 KV 放進「從備份來、還沒核對過」的持倉和掛單表（chk: 'restored'），再用備份比對一次。
+//   這一版沒有寫回功能，正常不會出現這種資料；留著是要確認萬一有，持倉和掛單表都只請核對、不叫賣
+const plant = call => async (E, backup, now) => {
+  const { positions, closed, orders } = backup.data, id = 'planted';
+  E.kv.swing = { ...E.kv.swing, positions: positions.map(p => ({ ...p, chk: 'restored', rs: id, err: '從備份還原，等下一次收盤掃描重算停損線' })), closed, rev: id };
+  if (orders) E.kv.orders = { ...orders, chk: 'restored', rs: id }; else delete E.kv.orders;
+  return call(E, '/backup/restore', { body: { backup } }, now);
 };
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { D, PREV, NEXT, at, load, mk, go, caller, rescue, P, Q, F60, WATCH_LIST };
+module.exports = { D, PREV, NEXT, at, load, mk, go, caller, plant, P, Q, F60, WATCH_LIST };

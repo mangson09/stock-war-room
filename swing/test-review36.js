@@ -84,37 +84,6 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     E = mk({ orders: orders({ b1: 96, stop: 90, stopBy: 'close' }) }); E.rows = [ix(), q(97, { l: '95' })]; E.tg = 'fail'; await ow(E, '10:05'); E.tg = 'ok'; E.rows = [ix(), q(88, { h: '88', l: '87', ...T1('13:30') })]; await ow(E, '13:35'); t = E.sent.find(x => /收盤對照/.test(x)) || ''; ok('正例：盤中那則明確沒送到，保留「明天照表賣」', /明天照表賣/.test(t), t);
   });
 
-  await sec('36-2 救回沒有證明完成，就不放行', async () => {
-    const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ code: '9999', name: '測試', b1: 96 }) };
-    const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ code: '9999', name: '測試', b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j, raw = { positions: [P()], closed: [], rev: 'x' };
-    const half = (await call(mk({ swing: src.kv.swing, orders: cur.orders }), '/backup/export')).j;      // 掛單表跟現在一樣：只需要貼持倉
-    const post = async (body, hm = '14:50') => call(E, '/backup/restore', { body }, at(hm)), M = kv => { E = mk(JSON.parse(JSON.stringify(kv)), { MAINT: '維護中' }); };
-    const paste = (x, skip) => { for (const k of Object.keys(x || {})) if (k !== skip) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); } };
-    const begin = async (b, skip) => { M(cur); r = await post({ backup: b, start: true }); paste(r.j.rescue, skip); };
-    // 刪掉維護模式：15:00、15:01 排程，15:02 送修改。回傳有沒有鎖住
-    const locked = async () => { delete E.env.MAINT; await tick(W, E, '15:00'); await tick(W, E, '15:01'); const e = await call(E, '/orders', { body: { rows: [] } }, at('15:02')); return e.status === 423 && !E.kv.resume; };
-    await begin(bk, 'orders'); ok('對照：計畫完整、只貼一半：鎖住', await locked(), E.kv.rescue);
-    const cut = [['缺 want', p => { delete p.want; }], ['只缺 want.orders', p => { delete p.want.orders; }], ['want 是空的', p => { p.want = {}; }], ['缺 was', p => { delete p.was; }], ['缺編號', p => { delete p.id; }], ['被改過一個字', p => { p.at += 1; }], ['整份是空物件', p => { for (const k of Object.keys(p)) delete p[k]; }]];
-    for (const [name, f] of cut) { await begin(bk, 'orders'); f(E.kv.rescue); ok(`只貼一半、計畫${name}：不恢復、不收修改、不刪計畫`, await locked() && !!E.kv.rescue && !!E.kv.safeMode, [E.kv.safeMode, E.kv.rescue, E.kv.resume]); }
-    await begin(bk, 'orders'); let g = E.env.KV.get; E.env.KV.get = async (k, t) => (k === 'rescue' ? null : g(k, t)); ok('只貼一半、計畫暫時讀到空的：不恢復', await locked(), [E.kv.safeMode, E.kv.resume]); E.env.KV.get = g; const e2 = await call(E, '/orders', { body: { rows: [] } }, at('15:03')); ok('計畫又讀得到之後，還是鎖著，而且救得回來', e2.status === 423 && (r = await post({ backup: bk }, '15:04')).j.rescue && (paste(r.j.rescue), true), e2.t); await tick(W, E, '15:05'); await tick(W, E, '15:06'); ok('正例：補貼完，自動恢復，計畫和記號都清掉', !E.kv.safeMode && !E.kv.rescue && !!E.kv.resume, [E.kv.safeMode, E.kv.rescue]);
-    await begin(bk, 'orders'); delete E.env.MAINT; delete E.kv.safeMode; E.kv.beat = { at: at('14:59') }; r = await call(E, '/orders', { body: { rows: [] } }, at('15:00')); ok('計畫完整、停用記號不見：修改照樣拒絕', r.status === 423 && /救回/.test(r.t), r.t);
-    E.rows = Q(80); E.sent = []; E.kv.beat = { at: at('13:20') }; await tick(W, E, '13:21'); ok('同一情況，排程和提醒也鎖住，而且把記號補回來', !E.sent.some(x => /波段・|第一批/.test(x)) && !!E.kv.safeMode && !E.kv.resume, [E.sent, E.kv.safeMode]);
-    await begin(bk, 'orders'); delete E.kv.safeMode; await tick(W, E, '14:55'); g = E.env.KV.get; E.env.KV.get = async (k, t) => (k === 'rescue' ? null : g(k, t)); ok('維護模式中記號不見，補回來的是「救回中」，之後計畫讀到空的也不放行', await locked(), E.kv.safeMode);
-    await begin(half); const inPlan = r.j.rescue && !('orders' in r.j.rescue); E.kv.orders.rows[0].b1 = 111; ok('掛單表一開始相同、不用貼，後來變了：不恢復', inPlan && await locked(), [r.j.rescue, E.kv.rescue]);
-    r = await post({ backup: half }, '15:04'); ok('同一例：畫面會再給掛單表要貼的內容，不說可以恢復', r.j.fine === false && r.j.rescue && 'orders' in r.j.rescue, r.j); paste(r.j.rescue); await tick(W, E, '15:05'); ok('正例：貼回去就恢復', !E.kv.safeMode && !!E.kv.resume, E.kv.safeMode);
-    await begin(half); ok('正例：掛單表沒變，貼完持倉就恢復', !(await locked()) && !!E.kv.resume, [E.kv.safeMode, E.kv.rescue]);
-    await begin(raw); E.kv.orders.rows[0].b1 = 111; r = await post({ backup: raw }); ok('舊格式：救回期間掛單表變了，不說可以恢復，寫明原因', r.j.fine === false && /掛單表變了/.test(r.j.note || ''), r.j); ok('舊格式同一例：排程也不恢復', await locked(), E.kv.safeMode);
-    await begin(raw); const b96 = E.kv.orders.rows[0].b1 === 96 && !E.kv.orders.chk; ok('正例：舊格式走完，掛單表沒動，恢復', !(await locked()) && !!E.kv.resume && b96, E.kv.safeMode);
-    // 計畫壞掉之後怎麼走出來
-    await begin(bk, 'orders'); delete E.kv.rescue.want; r = await post({ backup: bk }); const c = await post({ cancel: true }); ok('計畫壞掉：畫面說明原因、不能放棄、可以重新開始', r.j.fine === false && !r.j.rescue && r.j.canStart && /全部重貼/.test(r.j.note || '') && c.status === 409, [r.j, c.t]);
-    r = await post({ backup: bk, start: true }); ok('重新開始：持倉和掛單表都要重貼（換新編號）', r.j.rescue && 'swing' in r.j.rescue && 'orders' in r.j.rescue, r.j.rescue && Object.keys(r.j.rescue)); const c2 = await post({ cancel: true }); paste(r.j.rescue); ok('重新開始後不能放棄（不知道最早的樣子），貼完就恢復', c2.status === 409 && !(await locked()) && !!E.kv.resume, [c2.t, E.kv.safeMode]);
-    // 正式放棄
-    M(cur); await post({ backup: bk, start: true }); r = await post({ cancel: true }); const mark = JSON.stringify(E.kv.safeMode); ok('正例：正式放棄後可以恢復，資料是原本的', r.status === 200 && !E.kv.rescue && !(await locked()) && E.kv.swing.positions[0].shares === 500, [r.t, mark, E.kv.safeMode]);
-    M(cur); await post({ backup: bk, start: true }); delete E.kv.rescue; ok('計畫被直接刪掉、沒有正式放棄：不恢復', await locked(), E.kv.safeMode);
-    // 恢復到一半斷掉
-    await begin(bk); E.putFail = (k, i, v) => k === 'safeMode' && v === null; await locked(); const stuck = !!E.kv.safeMode && !E.kv.rescue; E.putFail = null; await tick(W, E, '15:03'); ok('核對完、計畫已刪、記號刪不掉：下一分鐘接著做完，不會永遠鎖住', stuck && !E.kv.safeMode, [stuck, E.kv.safeMode]);
-  });
-
   await sec('36-3 休市、開市、不知道', async () => {
     const OLD = [ix('13:30', PREV), q(95, T1('13:30', PREV)), q(95, { c: '9999', ...T1('13:30', PREV) })], mkE = () => { E = mk({ swing: { positions: [P()] }, orders: orders({ code: '9999', name: '測試', stop: 80 }), state: hot() }, WL); E.rows = OLD; };
     const all = async t => { await ow(E, t); await rc(E, t); await intra(E, t); };

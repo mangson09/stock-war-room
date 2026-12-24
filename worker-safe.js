@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24c';
+const VERSION = 'safe-2026-12-24d';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -130,13 +130,24 @@ async function privateData(env) {
 async function dataSum(data) { return [...await sha256(JSON.stringify(data))].map(x => x.toString(16).padStart(2, '0')).join(''); }
 async function makeBackup(env, now) { const data = await privateData(env); return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) }; }
 
+// 個股監控名單（Text 變數 WATCH_LIST）：跟 worker.js 的同名函式一樣，改這裡要一起改
+function watchList(env) {
+  const list = [], bad = [];
+  String(env.WATCH_LIST || '').split(/[,，;；\n]+/).map(x => x.trim()).filter(Boolean).forEach((x, i) => {
+    const m = x.match(/^(\d{4,6}[A-Z]?)\s+([^\s<>&"']{1,12})\s+(上市|上櫃)$/);
+    if (!m || list.some(s => s.code === m[1])) bad.push(i + 1);
+    else list.push({ code: m[1], name: m[2], mkt: m[3] === '上市' ? 'tse' : 'otc' });
+  });
+  return { list, bad };
+}
+
 // 給網頁看的持倉：不給收盤名單（連「站上哪裡恢復買進」都不留），每筆都標「先核對」，賣不賣請自己核對
 async function swingState(env) {
   const s = (await env.KV.get('swing', 'json')) || {};
   return {
     scan: null,
     positions: (s.positions || []).map(p => ({ ...p, expire: false, expireTomorrow: false, chk: 'safe', err: NOTE })),
-    closed: s.closed || [], pushed: null, push: null, locked: false, safe: true, now: Date.now(), rev: 'safe-' + s.rev, ver: VERSION, cfg: { newBuys: false },
+    closed: s.closed || [], pushed: null, push: null, locked: false, safe: true, now: Date.now(), rev: 'safe-' + s.rev, watch: watchList(env), ver: VERSION, cfg: { newBuys: false },
   };
 }
 

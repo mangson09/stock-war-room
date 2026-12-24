@@ -46,8 +46,8 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     ok('5 13:31 才看到收盤跌破：只寫事實，不叫你現在掛單', !acted(E).length && E.sent.length === 1 && /已收盤/.test(E.sent[0]), E.sent);
     E = mk({ swing: { positions: [P({ days: 59 })] } }); E.tg = 'fail'; E.rows = Q(100, 100); await intra(E, '13:29'); E.tg = 'ok'; await intra(E, '13:31'); ok('5 滿 60 天的賣出提醒，13:31 不補送', !acted(E).length, E.sent);
     // 監控股盤中提醒
-    const now0 = at('10:00'), slot = { dSlot: '2026-12-22:pre', dTrend: 1, hTrend: -1, hUpper: 90 }, sym = Object.fromEntries(['TAIEX', 'TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'].map(k => [k, { ...slot, hSlot: '2026-12-22:5', ma60: 1 }]));
-    E = mk({ state: { sym, fired: {} } }); E.rows = [{ ...Q(95)[1], c: '2344' }]; await go(E, at('13:32'), () => W.runCheck(E.env, at('13:32'))); ok('5 監控股「碰到減碼價賣 1/3」收盤後不發', !acted(E).length, E.sent);
+    const now0 = at('10:00'), slot = { dSlot: '2026-12-22:pre', dTrend: 1, hTrend: -1, hUpper: 90 }, sym = Object.fromEntries(['TAIEX', 'TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'].map(k => [k, { ...slot, hSlot: '2026-12-22:5', ma60: 1 }]));
+    E = mk({ state: { sym, fired: {} } }); E.rows = [{ ...Q(95)[1], c: '9001' }]; await go(E, at('13:32'), () => W.runCheck(E.env, at('13:32'))); ok('5 監控股「碰到減碼價賣 1/3」收盤後不發', !acted(E).length, E.sent);
   });
 
   await sec('九個情境之 6～8：還原後的解除條件', async () => {
@@ -76,10 +76,10 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     ok('收盤整理：整份可以再送一次，但不附賣出動作和股數', E.sent.length === 1 && /收盤整理/.test(E.sent[0]) && !ACT.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);
   });
 
-  const base = () => ({ swing: { scan: scan({ hold: [{ code: '2344', name: '華邦電', close: 100, trend: -1, upper: 105, lower: 90 }] }, PREV), scanAt: `${PREV}T07:00:00.000Z`, positions: [P({ broke: true })], closed: [], rev: 'r1' }, orders: orders({ b1: 94, stop: 90 }) });
-  const hotState = () => ({ sym: Object.fromEntries(['TAIEX', 'TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'].map(k => [k, { dSlot: `2026-12-22:pre`, hSlot: '2026-12-22:1', dTrend: -1, hTrend: -1, hUpper: 90, ma60: 1, dSig: 1, hSig: 1 }])), fired: {}, pend: [{ id: 'h:2344:::1', kind: 'h', code: '2344', sig: 1, dir: -1, at: at('10:00'), s: { t: at('09:00'), dir: -1, entry: 90, stop: 95, targets: [1, 2, 3] } }] });
+  const base = () => ({ swing: { scan: scan({ hold: [{ code: '9001', name: '範例一', close: 100, trend: -1, upper: 105, lower: 90 }] }, PREV), scanAt: `${PREV}T07:00:00.000Z`, positions: [P({ broke: true })], closed: [], rev: 'r1' }, orders: orders({ b1: 94, stop: 90 }) });
+  const hotState = () => ({ sym: Object.fromEntries(['TAIEX', 'TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'].map(k => [k, { dSlot: `2026-12-22:pre`, hSlot: '2026-12-22:1', dTrend: -1, hTrend: -1, hUpper: 90, ma60: 1, dSig: 1, hSig: 1 }])), fired: {}, pend: [{ id: 'h:9001:::1', kind: 'h', code: '9001', sig: 1, dir: -1, at: at('10:00'), s: { t: at('09:00'), dir: -1, entry: 90, stop: 95, targets: [1, 2, 3] } }] });
   const radar = () => ({ cur: { v: 1, mode: 'eve', date: PREV, made: `${PREV}T14:00:00.000Z`, score: 0, state: { icon: '🟡', label: '中性', lvl: 'yellow' }, tt: { trend: 1 }, lights: [], A: { swing: 'x', swingHeld: 'x', hold: '賣 1/3' }, triggers: [{ sym: 'TAIEX', op: '>', p: 100, why: '站上 100', dir: 1 }] }, at: `${D}T00:20:00.000Z`, pushed: {} });
-  const market = E => { E.rows = [...Q(95, 100, { h: '96', l: '80' }), { ...Q(95)[1], c: '2344' }]; };
+  const market = E => { E.rows = [...Q(95, 100, { h: '96', l: '80' }), { ...Q(95)[1], c: '9001' }]; };
 
   await sec('鎖定時所有動作出口一起停', async () => {
     const times = ['08:36', '08:41', '09:02', '10:05', '10:11', '13:21', '13:26', '13:32', '15:07', '15:21', '18:00'];
@@ -113,7 +113,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
 
   await sec('正常版 → 安全版 → 正常版', async () => {
     const X = s => ({ status: s, tries: 1, first: at('10:00'), at: at('10:00'), ...(s === 'unknown' ? { unsure: at('10:00'), extra: 1, tries: 2 } : {}) });
-    const full = () => ({ ...base(), state: { ...hotState(), tr: { 'h:2344:::1': X('failed') } }, radar: radar(), swingPush: { id: PREV, ...X('failed') } });
+    const full = () => ({ ...base(), state: { ...hotState(), tr: { 'h:9001:::1': X('failed') } }, radar: radar(), swingPush: { id: PREV, ...X('failed') } });
     // 正常版 10:05：發出去一次；監控股、掛單表各有一則失敗；換安全版 10:10～10:20；再換回來
     E = mk(full()); E.kv.swing.positions = [P()]; market(E); E.tg = 'fail'; await tick(W, E, '10:05'); E.tg = 'ok'; const before = JSON.stringify([E.kv.swing, E.kv.orders]);
     const failed = E.calls; for (const t of ['10:10', '10:11', '10:20']) await tick(S, E, t);
@@ -141,9 +141,9 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
 
   await sec('即時來源回空資料', async () => {
     const bar = (hm, c, d = D) => ({ t: at(hm, d) / 1000, c });
-    E = mk({ state: { sym: Object.fromEntries(['TAIEX', 'TPEx', '2351', '2449', '2472', '6451', '3363', '4991', '2330'].map(k => [k, { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1', ma60: 1 }]).concat([['2344', { dSlot: '2026-12-22:pre' }]])), fired: {} } }, fug); E.fugle = () => []; E.rows = [];
-    E.up = async u => { if (!/2344/.test(decodeURIComponent(u))) throw new Error('x'); const B = [bar('09:00', 88)]; return new Response(JSON.stringify({ chart: { result: [{ timestamp: B.map(x => x.t), indicators: { quote: [{ open: B.map(x => x.c), high: B.map(x => x.c), low: B.map(x => x.c), close: B.map(x => x.c) }] } }] } })); };
-    await go(E, at('10:03'), () => W.runCheck(E.env, at('10:03'))); const a = E.kv.state.sym['2344'].hBar; await go(E, at('10:26'), () => W.runCheck(E.env, at('10:26'))); const b = E.kv.state.sym['2344'].hBar;
+    E = mk({ state: { sym: Object.fromEntries(['TAIEX', 'TPEx', '9002', '9003', '9004', '9005', '9006', '9007', '9008'].map(k => [k, { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1', ma60: 1 }]).concat([['9001', { dSlot: '2026-12-22:pre' }]])), fired: {} } }, fug); E.fugle = () => []; E.rows = [];
+    E.up = async u => { if (!/9001/.test(decodeURIComponent(u))) throw new Error('x'); const B = [bar('09:00', 88)]; return new Response(JSON.stringify({ chart: { result: [{ timestamp: B.map(x => x.t), indicators: { quote: [{ open: B.map(x => x.c), high: B.map(x => x.c), low: B.map(x => x.c), close: B.map(x => x.c) }] } }] } })); };
+    await go(E, at('10:03'), () => W.runCheck(E.env, at('10:03'))); const a = E.kv.state.sym['9001'].hBar; await go(E, at('10:26'), () => W.runCheck(E.env, at('10:26'))); const b = E.kv.state.sym['9001'].hBar;
     ok('10:03 富果回空的：不能把 Yahoo 還沒更新完的那根當成已收完', !a, a); ok('10:26 Yahoo 等滿 25 分鐘：才當作收完', b && b.e === at('10:00') && b.c === 88, b);
   });
 

@@ -209,7 +209,11 @@ function setAllow(on) {
 async function readAllow() {
   const my = ++allowSeq, slow = setTimeout(() => { if (my === allowSeq) setAllow(false); }, 3000);     // 3 秒沒回來先當作不行
   let now = false;
-  try { now = WAR.canBuy(await WAR.api('state')); } catch (e) { /* 讀不到 = 不行 */ }
+  try {
+    const s = await WAR.api('state'), w = ((s.watch || {}).list || []).map(x => x.code);
+    if (my === allowSeq && w.join() !== CORE_WATCH.join()) { CORE_WATCH = w; renderTop(); renderMarketNight(); }
+    now = WAR.canBuy(s);
+  } catch (e) { /* 讀不到 = 不行 */ }
   clearTimeout(slow);
   if (my === allowSeq) setAllow(now);
 }
@@ -517,7 +521,7 @@ function renderTop(errs) {
   }
 }
 // 加入追蹤：① 今日自選（本頁 SOP 卡片）② 戰情室主面板（Target Trend 多空與進出場建議）
-const CORE_WATCH = ['2344', '2351', '2449', '2472', '6451', '3363', '4991'];
+let CORE_WATCH = [];     // 監控名單是私人資料：跟 Worker 拿（要密碼），不寫在公開網頁
 function trackBtns(s, src) {
   const inList = getList().some(x => x.code === s.code);
   const inWatch = CORE_WATCH.includes(s.code) || getExtraStocks().some(x => x.code === s.code);

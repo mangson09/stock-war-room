@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-24-b4';
+const VERSION = '2026-12-24-b5';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -196,21 +196,26 @@ async function fugleCandles(request, url, env, cors) {
 // ══════════════════════════════════════════════
 // 推播設定
 // ══════════════════════════════════════════════
-// 監控名單（跟面板一樣）。指數只看日線，避免太多雜訊。
-const WATCH = [
+// 指數寫在這裡（只看日線，避免太多雜訊）；個股監控名單是私人資料，不寫在公開的程式碼。
+const INDEXES = [
   { code: 'TAIEX', name: '加權指數', yf: '^TWII',  index: true },
   // Yahoo 沒有櫃買指數（^TWOII 會 404），改用元大富櫃50（006201）的日線代替判斷多空
   { code: 'TPEx',  name: '櫃買指數', yf: '006201.TWO', index: true, proxyName: '元大富櫃50' },
-  { code: '2344', name: '華邦電',   yf: '2344.TW',  mis: 'tse_2344.tw' },
-  { code: '2351', name: '順德',     yf: '2351.TW',  mis: 'tse_2351.tw' },
-  { code: '2449', name: '京元電子', yf: '2449.TW',  mis: 'tse_2449.tw' },
-  { code: '2472', name: '立隆電',   yf: '2472.TW',  mis: 'tse_2472.tw' },
-  { code: '6451', name: '訊芯-KY',  yf: '6451.TW',  mis: 'tse_6451.tw' },
-  { code: '3363', name: '上詮',     yf: '3363.TWO', mis: 'otc_3363.tw' },
-  { code: '4991', name: '環宇-KY',  yf: '4991.TWO', mis: 'otc_4991.tw' },
-  { code: '2330', name: '台積電',   yf: '2330.TW',  mis: 'tse_2330.tw' },
 ];
-// 上面的個股都是「處理帳」（舊持股）：不加碼、不開新倉，只提醒減碼價和出場價。
+// 個股監控名單放在 Cloudflare 的 Text 變數 WATCH_LIST，每檔「代號 名稱 上市或上櫃」，用逗號或換行隔開。
+//   看不懂的那一筆不猜，記下是第幾筆（不寫內容）；沒設定或有錯，處理帳頁和 Telegram 都會講。
+// 跟 worker-safe.js 的同名函式一樣，改這裡要一起改
+function watchList(env) {
+  const list = [], bad = [];
+  String(env.WATCH_LIST || '').split(/[,，;；\n]+/).map(x => x.trim()).filter(Boolean).forEach((x, i) => {
+    const m = x.match(/^(\d{4,6}[A-Z]?)\s+([^\s<>&"']{1,12})\s+(上市|上櫃)$/);
+    if (!m || list.some(s => s.code === m[1])) bad.push(i + 1);
+    else list.push({ code: m[1], name: m[2], mkt: m[3] === '上市' ? 'tse' : 'otc' });
+  });
+  return { list, bad };
+}
+const watchStocks = env => watchList(env).list.map(s => ({ ...s, yf: s.code + (s.mkt === 'otc' ? '.TWO' : '.TW'), mis: `${s.mkt}_${s.code}.tw` }));
+// 名單裡的個股都是「處理帳」（舊持股）：不加碼、不開新倉，只提醒減碼價和出場價。
 // 新的波段買進改由「波段帳」（每天收盤掃描）處理，見檔案最後面。
 const DELAY_MIN = 25;   // Yahoo 上市股 K 線約延遲 20 分鐘：1 小時 K 收完 25 分鐘後才當作「確定收盤」
 const DELAY_FUGLE = 2;  // 有設定富果 FUGLE_KEY 時，今天的 1 小時 K 用富果即時資料，收完 2 分鐘就能確認
@@ -385,9 +390,10 @@ function quoteDoubt(t, now) {
   if (Math.min(now, dayStart(now) + CLOSE_MIN * 60000) - t > STALE_MIN * 60000) return `成交價停在 ${fmt(t, true)}，可能不是最新的。`;
   return '';
 }
-async function fetchLive(now0) {
+async function fetchLive(now0, stocks) {
+  if (!stocks.length) return {};
   let now = now0;
-  const ex = WATCH.filter(s => s.mis).map(s => s.mis).join('|');
+  const ex = stocks.map(s => s.mis).join('|');
   const u = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`;
   const r = await fetch(u, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
   const j = await r.json();
@@ -592,6 +598,9 @@ async function runCheck(env, now, opts = {}) {
   const budgetMax = parseInt(env.BUDGET, 10) || 2;
   const state = (await env.KV.get('state', 'json')) || { sym: {}, fired: {} };
   const before = JSON.stringify(state);
+  const W0 = watchList(env), stocks = watchStocks(env), watch = [...INDEXES, ...stocks];
+  // 不在名單裡的就忘掉：之後加回來時當作新的一檔，不會補發中間那段的舊訊號
+  for (const k of Object.keys(state.sym)) if (!watch.some(s => s.code === k)) delete state.sym[k];
   // queue = 還沒送出的訊號（只存「哪一檔、哪一根 K 棒、什麼訊號」，不存文字；送出當下才依目前的限制和資料寫文字）
   // instant = 這一分鐘盤中價格碰到的提醒，不存，下一分鐘條件還在就會再出現
   // 舊版留下、只有文字的不能重新核對，作廢
@@ -641,7 +650,7 @@ async function runCheck(env, now, opts = {}) {
     try { await save(); } catch (e) { log.push('推播紀錄寫不進去：' + e.message); }
   };
 
-  for (const sym of WATCH) {
+  for (const sym of watch) {
     const st = state.sym[sym.code] || (state.sym[sym.code] = {});
     const budgetBefore = budget;
     try {
@@ -702,9 +711,9 @@ async function runCheck(env, now, opts = {}) {
   // 盤中即時價：碰到減碼價／跌破出場價（每檔每種每天只提醒一次）
   if (isMarketOpen(now) && twParts(now).min < CLOSE_MIN) {      // 13:30 收盤後不再發「碰到就賣」這類盤中動作
     try {
-      live = await fetchLive(now);
+      live = await fetchLive(now, stocks);
       const zones = parseZones(env.ZONES);
-      for (const sym of WATCH.filter(s => s.mis)) {
+      for (const sym of stocks) {
         const lv = live[sym.code], st = state.sym[sym.code];
         if (!lv || !st || lv.t <= (state.resumeAt || 0)) continue;      // 停用期間的成交不拿來叫人動作，等恢復後的新成交
         const fire = (type, text) => {
@@ -737,6 +746,11 @@ async function runCheck(env, now, opts = {}) {
     } catch (e) { log.push('即時價：' + e.message); }
   }
 
+  // 監控名單沒設定或有看不懂的：平日開盤前後講一次，不要安靜地沒在盯
+  const T = twParts(now);
+  if ((!stocks.length || W0.bad.length) && T.dow >= 1 && T.dow <= 5 && T.min >= 525 && T.min < CLOSE_MIN && state.fired.watchlist !== today)
+    instant.push({ id: `live:watchlist:${today}`, kind: 'live', code: '', fk: 'watchlist', text: `⚠️【處理帳監控名單${stocks.length ? '有看不懂的' : '沒有設定'}】\n${stocks.length ? `第 ${W0.bad.join('、')} 筆看不懂或重複，這幾筆` : '全部個股'}的翻多翻空、減碼價、出場價現在沒有在盯。\n波段帳停損和掛單表的提醒照常。\n請到 Cloudflare 檢查 WATCH_LIST 變數（格式見 SETUP.md），今天先到券商 App 自己核對。\n${DISCLAIMER}` });
+
   // 清掉舊的「今天已提醒」紀錄
   for (const k of Object.keys(state.fired)) if (state.fired[k] !== today) delete state.fired[k];
 
@@ -764,7 +778,7 @@ function pendWhy(x, state, live, now, slot) {
 // 送出當下才寫文字：用現在的限制、現在的狀態和現在的價格
 function pendText(x, state, live, env, now) {
   if (x.kind === 'live') return x.text;
-  const sym = WATCH.find(w => w.code === x.code), st = state.sym[x.code], lv = live && live[x.code];
+  const sym = [...INDEXES, ...watchStocks(env)].find(w => w.code === x.code), st = state.sym[x.code], lv = live && live[x.code];
   const nowTxt = lv ? `\n現在成交價 ${px(lv.z)}` : '';
   if (x.kind === 'd') return dailyMsg(sym, { sig: x.s }, buyAllowed(env));
   if (x.kind === 'h') return hourMsg(sym, { sig: x.s }, st, twParts(now).min >= CLOSE_MIN).replace(/\n/, nowTxt + '\n');
@@ -1037,7 +1051,7 @@ async function swingRoute(request, url, env, cors) {
   const allow = buyAllowed(env);
   // 不開新倉期間，買進名單只剩「觀察」用的欄位：沒有限價、停損和可以買的標記，瀏覽器裡的舊網頁也叫不出買單
   const seen = sc => (!sc || allow ? sc : { ...sc, buyOk: false, cands: (sc.cands || []).map(c => ({ code: c.code, name: c.name, mkt: c.mkt, close: c.close, rsi2: c.rsi2, rs60: c.rs60, ttLower: c.ttLower, limit: null, stop: null, A: null, riskPct: 0 })) });
-  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: frozenMsg(ice) } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), now: Date.now(), lost: await undelivered(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: frozenMsg(ice) } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
   if (request.method === 'GET' && (route === 'state' || route === '')) return out();
   if (request.method !== 'POST') return res({ error: '不支援' }, 405);
   if (locked) return res({ error: frozenMsg(ice), locked: true }, 423);

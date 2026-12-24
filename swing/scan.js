@@ -37,10 +37,6 @@ const RULE = { rsiMax: 25, initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, cap
 // 回測用的 73 檔核心名單（大型、流動性好）
 const CORE = ['2449', '2330', '2317', '2454', '2303', '2308', '2382', '2412', '2881', '2882', '2891', '2344', '2408', '3037', '2327', '2379', '3034', '2357', '2376', '3231', '2603', '1301', '2002', '2337', '6239', '3008', '2474', '2472', '2301', '2356', '3711', '2324', '1101',
   '6257', '2360', '3017', '2368', '2383', '3044', '2345', '2395', '4938', '2352', '2353', '2409', '3481', '2615', '2609', '2207', '1216', '1303', '1326', '2105', '2886', '2884', '2892', '2801', '9910', '2049', '2404', '3533', '2059', '3661', '2313', '2367', '3706', '2385', '2347', '2451', '3005', '2439', '8046', '6176'];
-// 處理帳（舊持股，不加碼，只看出場）
-const HOLD = [['2344', '華邦電', 'tse'], ['2351', '順德', 'tse'], ['2449', '京元電子', 'tse'], ['2472', '立隆電', 'tse'], ['6451', '訊芯-KY', 'tse'],
-  ['3363', '上詮', 'otc'], ['4991', '環宇-KY', 'otc'], ['2330', '台積電', 'tse']];
-
 // 台股升降單位
 const tick = TT.tick;
 const floorTick = p => { const t = tick(p); return r2(Math.floor(p / t + 1e-9) * t); };
@@ -253,11 +249,13 @@ async function main() {
   const today = ymd(Date.now());
   // 1) 目前的波段持倉（要有密碼；沒有就只算名單）
   let positions = [], lastScan = null, posRead = false;
+  let HOLD = [], holdErr = '沒有讀到監控名單';      // 處理帳（舊持股，只看出場）：名單是私人資料，跟 Worker 拿，不寫在這裡，也不印在公開的執行紀錄
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
       lastScan = j.scan && j.scan.date; posRead = true;
+      if (j.watch) { HOLD = j.watch.list.map(s => [s.code, s.name, s.mkt]); holdErr = !HOLD.length ? '監控名單還沒設定' : j.watch.bad.length ? '監控名單有看不懂的' : ''; }
       if (j.locked) { console.log('Worker 現在停用中或剛恢復，這次不掃描'); process.exitCode = 1; return; }
       // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
       // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
@@ -362,8 +360,9 @@ async function main() {
   const out = {
     v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
     universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size },
-    cands, nearMiss, positions: posUpd, posRead, hold, secs: Math.round((Date.now() - t0) / 1000),
+    cands, nearMiss, positions: posUpd, posRead, hold, ...(holdErr ? { holdErr } : {}), secs: Math.round((Date.now() - t0) / 1000),
   };
+  if (KEY && holdErr) console.log(`處理帳：${holdErr}`);
   console.log(`完成：符合 ${cands.length} 檔（大盤日線${out.buyOk ? '多' : '空'}），${out.secs} 秒`);
   // 執行紀錄是公開的：不印持倉檔數、限價和停損
 

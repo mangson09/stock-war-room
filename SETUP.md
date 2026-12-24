@@ -80,6 +80,12 @@ Cloudflare Workers 免費方案每天可以用 10 萬次。面板盤中每 10 �
 5. **排程**：stock-proxy → Settings → Trigger Events（或 Triggers）→ Add → Cron Triggers，填 `* * * * *`（每分鐘）
 6. 把 Worker 程式碼換成最新的 [`worker.js`](worker.js)，按 Deploy
 
+**處理帳監控名單**：名單是私人資料，不寫在公開的程式碼，改放 Cloudflare。沒設定的話，處理帳的個股不會有人盯（Telegram 平日早上會提醒你）。
+1. Cloudflare → stock-proxy → Settings → Variables and Secrets → Add，類型選 **Text**，名稱 `WATCH_LIST`
+2. 值照「代號 名稱 上市或上櫃」填，每檔用逗號隔開，例如 `9999 範例甲 上市,9998 範例乙 上櫃`（假的，換成你自己的），按 Deploy
+3. 打開處理帳頁，看到每一檔都在、上面沒有 ⚠️ 就成功了
+賣光一檔或新增一檔，改這個變數就好，不用改程式。**不要貼到聊天或 GitHub**。每日備份不包含這份名單，自己電腦留一份。
+
 **選填**：週線減碼區。再加一個 Text 變數 `ZONES`，格式是「代號:下緣-上緣」用逗號隔開，例如
 `9999:155-165,9998:200-205`（假的代號，換成你自己的）
 

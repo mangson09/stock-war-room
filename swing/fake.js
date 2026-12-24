@@ -6,6 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const D = '2026-12-22', PREV = '2026-12-21', NEXT = '2026-12-23', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
 
+// 假的監控名單（代號、名稱都不是真的股票）
+const WATCH_LIST = '一二三四五六七八'.split('').map((n, i) => `900${i + 1} 範例${n} ${i === 5 || i === 6 ? '上櫃' : '上市'}`).join(',');
 async function load(names, file = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js')) {
   const src = fs.readFileSync(file, 'utf8') + `\nexport { ${names.join(', ')} };`;
   return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
@@ -14,7 +16,7 @@ async function load(names, file = process.env.WORKER_FILE || path.join(__dirname
 function mk(kv = {}, more = {}) {
   const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null };
   const text = v => (typeof v === 'string' ? v : JSON.stringify(v));
-  E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', ...more, KV: {
+  E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', WATCH_LIST, ...more, KV: {
     get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(text(E.kv[k])) : text(E.kv[k])),
     put: async (k, v, o = {}) => { E.n[k] = (E.n[k] || 0) + 1; if (E.putFail && E.putFail(k, E.n[k], v)) throw new Error('KV PUT failed: 429'); E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },
     delete: async k => { if (E.putFail && E.putFail(k, 0, null)) throw new Error('KV DELETE failed'); delete E.kv[k]; },
@@ -64,4 +66,4 @@ const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { D, PREV, NEXT, at, load, mk, go, caller, rescue, P, Q, F60 };
+module.exports = { D, PREV, NEXT, at, load, mk, go, caller, rescue, P, Q, F60, WATCH_LIST };

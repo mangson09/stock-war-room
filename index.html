@@ -159,6 +159,7 @@ function render() {
     ${buys.length ? buys.map(x => `<li>${x}</li>`).join('') : `<li>${buyNote}</li>`}
   </ul><div class="actions"><a class="btn" href="swing.html">看名單 →</a></div></div>`}
   <div class="card"><h3>📦 處理帳（舊持股）</h3><ul>
+    ${sc && sc.holdErr ? `<li>⚠ ${W.esc(sc.holdErr)}，下面的處理帳不完整</li>` : ''}
     <li>日線多 ${hLong.length} 檔：${hLong.map(h => W.esc(h.name)).join('、') || '無'}</li>
     <li>日線空 ${hShort.length} 檔：反彈到減碼價分批賣 1/3，不要殺低</li>
     <li class="muted">盤中碰到減碼價、出場價時 Telegram 會提醒</li>

@@ -27,7 +27,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
   await sec('必修 1：限制要貫穿補送的舊文字', async () => {
     const days = []; for (let t = at('09:00', '2025-01-01'); t < at('09:00', '2026-12-23'); t += 86400000) if (![0, 6].includes(new Date(t + 288e5).getUTCDay())) days.push(t);
     const c = days.map((t, i) => (i === days.length - 1 ? 140 : 100 + (i % 2)));
-    const done = Object.fromEntries(['TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'].map(k => [k, { dSlot: '2026-12-22:close', hSlot: '2026-12-22:4', dTrend: 1, hTrend: 1 }]));
+    const done = Object.fromEntries(['TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'].map(k => [k, { dSlot: '2026-12-22:close', hSlot: '2026-12-22:4', dTrend: 1, hTrend: 1 }]));
     E = mk({ state: { fired: {}, sym: { ...done, TAIEX: { ma60: 1, dSig: 1, dTrend: -1 } } } }, { NEW_BUYS: '解除限制' });
     E.up = async u => { if (!u.includes('TWII')) throw new Error('x'); return new Response(JSON.stringify({ chart: { result: [{ timestamp: days.map(t => t / 1000), indicators: { quote: [{ open: c, high: c.map(x => x + 1), low: c.map(x => x - 1), close: c }] } }] } })); };
     E.tg = 'fail'; await go(E, at('14:05'), () => W.runCheck(E.env, at('14:05')));

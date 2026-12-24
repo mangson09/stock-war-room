@@ -6,6 +6,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { WATCH_LIST } = require('./fake.js');
 const FILE = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js');
 const D = '2026-12-22', PREV = '2026-12-21', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
 const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|恢復買進|再進場|進場】|備選|正常風險|加碼買|→ 進場|準備進場/;
@@ -19,7 +20,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   // 假環境：kv 內容、送出的訊息、Telegram 要不要失敗、行情
   function mk(kv = {}, more = {}) {
     const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], tg: 'ok', rows: [], puts: 0, urls: [], ttl: {}, meta: {}, putFail: null };
-    E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', CAPITAL: '1000000', ...more, KV: {
+    E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', CAPITAL: '1000000', WATCH_LIST, ...more, KV: {
       get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(E.kv[k])) : typeof E.kv[k] === 'string' ? E.kv[k] : JSON.stringify(E.kv[k])),
       put: async (k, v, o = {}) => { if (E.putFail && E.putFail.test(k)) throw new Error('KV 429'); E.puts++; E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },
       delete: async k => { delete E.kv[k]; },
@@ -126,22 +127,22 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   E.tg = 'ok'; await ow('13:40'); await ow('13:41');
   ok('收盤總結送失敗：13:35 之後還會補，而且只送一次', E.sent.length === 1 && /收盤對照/.test(E.sent[0]), E.sent);
   // 處理帳日線／1 小時訊號（state.pend）：兩種舊提醒
-  const slotDone = { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1' }, codes = ['TAIEX', 'TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'];
-  const st0 = o => ({ fired: {}, sym: Object.fromEntries(codes.map(c => [c, { ...slotDone, ma60: 1, dTrend: 1, hTrend: 1, dSig: 1, hSig: 5, ...(c === '2344' ? o : {}) }])) });
+  const slotDone = { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1' }, codes = ['TAIEX', 'TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'];
+  const st0 = o => ({ fired: {}, sym: Object.fromEntries(codes.map(c => [c, { ...slotDone, ma60: 1, dTrend: 1, hTrend: 1, dSig: 1, hSig: 5, ...(c === '9001' ? o : {}) }])) });
   const rc = async hm => go(E, at(hm), () => W.runCheck(E.env, at(hm)));
-  E = mk({ state: { ...st0({ hSig: 9, hTrend: 1 }), pend: [{ id: 'x', at: at('10:20'), kind: 'h', code: '2344', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
+  E = mk({ state: { ...st0({ hSig: 9, hTrend: 1 }), pend: [{ id: 'x', at: at('10:20'), kind: 'h', code: '9001', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
   await rc('10:40');
   ok('翻空提醒沒送成功、之後又翻多：作廢', E.sent.length === 0 && !E.kv.state.pend && E.kv.state.void.length === 1, [E.sent, E.kv.state.void]);
-  E = mk({ state: { ...st0({ hSig: 7, hTrend: -1 }), tr: { x: { status: 'failed', tries: 1, first: at('10:26'), at: at('10:26') } }, pend: [{ id: 'x', at: at('10:26'), kind: 'h', code: '2344', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
+  E = mk({ state: { ...st0({ hSig: 7, hTrend: -1 }), tr: { x: { status: 'failed', tries: 1, first: at('10:26'), at: at('10:26') } }, pend: [{ id: 'x', at: at('10:26'), kind: 'h', code: '9001', sig: 7, dir: -1, s: { t: 7, dir: -1, entry: 50, stop: 60, targets: [1, 2, 3] } }] } });
   await rc('10:40');
   ok('訊號還有效：補送並寫明時間', E.sent.length === 1 && /補送：12\/22 10:26/.test(E.sent[0]), E.sent);
   E = mk({ state: { ...st0({}), pend: [{ m: '舊格式', at: at('10:30') }] } });
   await rc('10:40');
   ok('舊格式沒有代號：作廢', E.sent.length === 0, E.sent);
-  E = mk({ state: st0({ dTrend: 1, dLower: 100 }) }); E.rows = [{ c: '2344', z: '99' }]; E.tg = 'fail'; await rc('10:40');
-  E.tg = 'ok'; E.rows = [{ c: '2344', z: '105' }]; await rc('10:41');
+  E = mk({ state: st0({ dTrend: 1, dLower: 100 }) }); E.rows = [{ c: '9001', z: '99' }]; E.tg = 'fail'; await rc('10:40');
+  E.tg = 'ok'; E.rows = [{ c: '9001', z: '105' }]; await rc('10:41');
   ok('盤中跌破沒送成功、價格已回來：不補送', E.sent.length === 0, E.sent);
-  E.rows = [{ c: '2344', z: '98' }]; await rc('10:42'); await rc('10:43');
+  E.rows = [{ c: '9001', z: '98' }]; await rc('10:42'); await rc('10:43');
   ok('之後又跌破：會重新提醒，而且只有一次', E.sent.length === 1 && /現價 98/.test(E.sent[0]), E.sent);
 
   log('── 四、已存好但沒送成功的報告');
@@ -187,7 +188,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const page = { Origin: 'https://mangson09.github.io' }, evil = { Origin: 'https://evil.example' };
   E = mk({ swing: { positions: [P()] }, orders }, { FUGLE_KEY: 'f', MAKE_URL: 'https://make.example/secret', SHEET_URL: 'https://sheet.example/secret' });
   E.up = async () => new Response('{"data":[]}');
-  for (const [p, o] of [['/test', {}], ['/test', { method: 'POST' }], ['/fugle?symbol=2330&tf=5', {}], ['/swing/state', {}], ['/radar/state', {}], ['/orders', {}], ['/backup/export', {}], ['/backup/list', {}], ['/analyze', { method: 'POST' }], ['/alerts', {}]])
+  for (const [p, o] of [['/test', {}], ['/test', { method: 'POST' }], ['/fugle?symbol=9008&tf=5', {}], ['/swing/state', {}], ['/radar/state', {}], ['/orders', {}], ['/backup/export', {}], ['/backup/list', {}], ['/analyze', { method: 'POST' }], ['/alerts', {}]])
     for (const h of [{}, page, { 'X-Key': 'wrong' }]) {
       r = await req(E, p, { ...o, headers: h });
       if (r.status !== 401 || /9999|secret|測試/.test(r.t)) ok(`${p} 沒有正確密碼要擋`, false, [r.status, r.t]);
@@ -197,10 +198,10 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   ok('推播測試：有密碼才送，內容沒有持股、檔數', r.status === 200 && E.sent.length === 1 && !/9999|持倉|風險/.test(E.sent[0]), [r.t, E.sent]);
   r = await req(E, '/version', { headers: {} });
   ok('版本頁：只有版本和是否停用', r.status === 200 && Object.keys(r.j).join() === 'ver,mode', r.t);
-  const Y = '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/2330.TW');
+  const Y = '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/9008.TW');
   ok('行情轉接：陌生來源擋掉', (await req(E, Y, { headers: {} })).status === 403 && (await req(E, Y, { headers: evil })).status === 403);
   ok('行情轉接：自己的網頁、帶密碼的掃描可以用', (await req(E, Y, { headers: page })).status === 200 && (await req(E, Y)).status === 200);
-  ok('行情轉接：允許網站的其他路徑、其他埠擋掉', (await req(E, '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/other'))).status === 403 && (await req(E, '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com:8443/v8/finance/chart/2330.TW'))).status === 403);
+  ok('行情轉接：允許網站的其他路徑、其他埠擋掉', (await req(E, '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/other'))).status === 403 && (await req(E, '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com:8443/v8/finance/chart/9008.TW'))).status === 403);
   ok('跨網站讀取：只允許自己的網頁', (await req(E, '/swing/state', { headers: { ...evil, 'X-Key': 'k' } })).h.get('Access-Control-Allow-Origin') === null && (await req(E, '/swing/state', { headers: { ...page, 'X-Key': 'k' } })).h.get('Access-Control-Allow-Origin') === page.Origin);
   E.urls = []; r = await req(E, '/analyze', { body: { a: 1 } });
   ok('送分析：有密碼才轉接，回覆不含真正網址', r.j.ok && E.urls[0] === 'https://make.example/secret' && !/secret/.test(r.t), r.t);

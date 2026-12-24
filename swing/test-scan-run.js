@@ -52,5 +52,13 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   ok('下一次讀過還原後的持倉才解除', !E.kv.swing.positions[0].chk && E.kv.swing.positions[0].stop > 77, E.kv.swing.positions);
   E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
   ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
+  // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
+  const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
+  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);
+  ok('處理帳：名單跟 Worker 拿，8 檔都有算，執行紀錄沒有代號和名稱', hold().length === 8 && hold().every(h => h.close > 0 && /範例/.test(h.name)) && !E.kv.swing.scan.holdErr && !NAMES.test(r.log), [hold(), r.log]);
+  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '' }); r = await scan(E);
+  ok('處理帳：名單沒設定，掃描照存、寫明沒設定', !hold().length && /還沒設定/.test(E.kv.swing.scan.holdErr) && /還沒設定/.test(r.log), [E.kv.swing.scan, r.log]);
+  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '9001 範例一 上市,亂寫 9002' }); r = await scan(E);
+  ok('處理帳：有一筆看不懂，其他照算並寫明', hold().length === 1 && /看不懂/.test(E.kv.swing.scan.holdErr) && !NAMES.test(r.log), [E.kv.swing.scan.holdErr, r.log]);
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`); process.exit(bad ? 1 : 0);
 })();

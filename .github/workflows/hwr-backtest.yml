@@ -1,4 +1,4 @@
-# 高勝率方法研究（京元電子＋30 檔驗證），結果存回同一分支的 backtest-hwr/output/
+# 高勝率方法研究，結果存回同一分支的 backtest-hwr/output/
 name: 高勝率方法回測
 on:
   workflow_dispatch:

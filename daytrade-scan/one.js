@@ -2,7 +2,7 @@
 // 單檔快速分析：富果即時報價＋今天 5 分 K（隔日衝判讀）＋ Yahoo 日線/1 小時 Target Trend
 const fs = require('fs'), path = require('path');
 const DT = require('../dt.js'), TT = require('../tt.js');
-const KEY = (process.env.FUGLE_KEY || '').trim(), CODE = process.env.CODE || '6277';
+const KEY = (process.env.FUGLE_KEY || '').trim(), CODE = process.env.CODE || '2330';
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36' };
 const fj = async p => (await fetch('https://api.fugle.tw/marketdata/v1.0/stock/' + p, { headers: { 'X-API-KEY': KEY } })).json();
 async function yahoo(sym, interval, range) {

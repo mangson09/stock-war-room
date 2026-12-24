@@ -24,7 +24,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   const T1 = hm => ({ tlong: String(at(hm)) }), fug = { FUGLE_KEY: 'f' }, beat = hm => ({ beat: { at: at(hm) } });
   const twice = async (f, a, b) => { E.tg = 'timeout'; await f(a); const k = E.sent.length; E.tg = 'ok'; await f(b); return E.sent.slice(k); };
   const radar = (o = {}) => ({ cur: { v: 1, mode: 'eve', date: PREV, made: `${PREV}T14:00:00.000Z`, score: 0, state: { icon: '🟠', label: '偏空', lvl: 'orange' }, tt: { trend: 1 }, lights: [], A: { swing: 'x', swingHeld: 'x', hold: '反彈賣 1/3' }, triggers: [{ sym: 'TAIEX', op: '>', p: 100, why: '站上 100', dir: 1 }], ...o }, at: `${PREV}T14:01:00.000Z`, pushed: {} });
-  const names = ['TAIEX', 'TPEx', '2344', '2351', '2449', '2472', '6451', '3363', '4991', '2330'];
+  const names = ['TAIEX', 'TPEx', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008'];
   const hot = () => ({ sym: Object.fromEntries(names.map(k => [k, { dSlot: '2026-12-22:pre', hSlot: '2026-12-22:1', dTrend: -1, hTrend: -1, hUpper: 90, ma60: 1, dSig: 1, hSig: 1 }])), fired: {} });
 
   await sec('三之 1：結果不明之後，每一種訊息都只剩核對', async () => {
@@ -43,7 +43,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     E = mk({ swing: { positions: [P()] } }); E.rows = Q(91); r = await twice(t => intra(E, t), '10:01', '10:05'); pure('波段接近停損', r);
     E = mk({ swing: { positions: [P({ days: 59 })] } }); E.rows = Q(100); r = await twice(t => intra(E, t), '13:16', '13:25'); pure('波段滿 60 天', r);
     for (const [k, v] of [['b1', '第一批'], ['b2', '第二批']]) { E = mk({ orders: orders({ [k]: 94 }) }); E.rows = Q(95, 100, { h: '95', l: '92' }); r = await twice(t => ow(E, t), '10:05', '10:09'); pure('掛單表' + v, r); }
-    E = mk({ state: hot() }); E.rows = [{ ...Q(95)[1], c: '2344' }]; r = await twice(t => go(E, at(t), () => W.runCheck(E.env, at(t))), '10:01', '10:05'); pure('監控股碰到 1 小時翻多價', r);
+    E = mk({ state: hot() }); E.rows = [{ ...Q(95)[1], c: '9001' }]; r = await twice(t => go(E, at(t), () => W.runCheck(E.env, at(t))), '10:01', '10:05'); pure('監控股碰到 1 小時翻多價', r);
     E = mk({ radar: radar() }); E.rows = Q(95); r = await twice(t => go(E, at(t), () => W.radarWatch(E.env, at(t))), '10:05', '10:10'); pure('雷達盤中', r);
     E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); E.tg = 'fail'; await intra(E, '13:21'); E.tg = 'ok'; await intra(E, '13:23'); ok('正例：明確沒送到的，重新判斷後照常提醒', acted(E).length === 1, E.sent);
   });
@@ -86,7 +86,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     // 429 之後等待時發生 change
     const lim = async (E, hm, f, change) => { let k = 0; const calls = []; await go(E, at(hm) + 59000, async () => { const real = globalThis.fetch; globalThis.fetch = async (u, o) => { if (String(u).includes('telegram')) { calls.push(JSON.parse(o.body).text); if (!k++) { await change(E); return new Response('{}', { status: 429 }); } } return real(u, o); }; await f(E.env, at(hm)); }); return calls; };
     const later = () => { Date.now = () => at('13:30'); }, lock = e => { e.kv.safeMode = { at: 1 }; e.kv.restoreLock = { id: 'L' }; };
-    const cases = [['波段', () => { const e = mk({ swing: { positions: [P()] } }); e.rows = Q(85); return e; }, W.swingIntraday], ['掛單表', () => { const e = mk({ orders: orders({ b1: 94 }) }); e.rows = Q(95, 100, { h: '95', l: '92' }); return e; }, W.ordersWatch], ['監控股', () => { const e = mk({ state: hot() }); e.rows = [{ ...Q(95)[1], c: '2344' }]; e.kv.state.sym = Object.fromEntries(names.map(k => [k, { ...e.kv.state.sym[k], hSlot: '2026-12-22:4' }])); return e; }, W.runCheck]];
+    const cases = [['波段', () => { const e = mk({ swing: { positions: [P()] } }); e.rows = Q(85); return e; }, W.swingIntraday], ['掛單表', () => { const e = mk({ orders: orders({ b1: 94 }) }); e.rows = Q(95, 100, { h: '95', l: '92' }); return e; }, W.ordersWatch], ['監控股', () => { const e = mk({ state: hot() }); e.rows = [{ ...Q(95)[1], c: '9001' }]; e.kv.state.sym = Object.fromEntries(names.map(k => [k, { ...e.kv.state.sym[k], hSlot: '2026-12-22:4' }])); return e; }, W.runCheck]];
     for (const [name, make, f] of cases) for (const [why, ch] of [['跨到 13:30', later], ['途中上鎖', lock]]) { E = make(); r = await lim(E, '13:29', f, ch); ok(`${name}：13:29:59 被限流，${why}，第二次不送`, r.length === 1 && !E.sent.length, r); }
     E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); r = await lim(E, '13:25', W.swingIntraday, () => {}); ok('正例：沒上鎖、沒過期限，限流後照常重送', r.length === 2 && acted(E).length === 1, r);
     E = mk({ swing: { positions: [P()] } }); E.rows = Q(85); await lim(E, '13:25', W.swingIntraday, () => { Date.now = () => at('13:45'); }); ok('限流後價格已經過期：不送', !E.sent.length, E.sent);

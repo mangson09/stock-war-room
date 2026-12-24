@@ -10,7 +10,7 @@
  *   H5 不對稱分批停利（1/3 在 1ATR、1/3 在 2ATR、1/3 抱）→ 勝率變高
  * 進場規則不變：日線 TT 多＋RSI(2) 收盤 < 25 → 隔天開盤買
  * 帳戶模擬：每天用收盤價算資產（不是只在賣出時才算），只用現金、不融資
- * 驗證：2005～2014 挑組合，2015～2026 看結果；滑價加倍壓力測試；京元單獨列
+ * 驗證：2005～2014 挑組合，2015～2026 看結果；滑價加倍壓力測試；單一股票另列（環境變數 ONE=代號）
  * 成本：手續費 0.1425%×2＋證交稅 0.3%＋滑價每邊 0.1%（壓力測試 0.25%）
  */
 'use strict';
@@ -452,7 +452,7 @@ async function main() {
     }
     md.push('');
   }
-  // 推薦：前段 Calmar 第一名；壓力測試＋京元
+  // 推薦：前段 Calmar 第一名；壓力測試＋單一股票
   const best = pick[0];
   md.push('## 4. 推薦組合的壓力測試', '', `推薦（前段挑出、沒看後段）：**${lab(best)}**`, '', '| 情境 | 期間 | 年化 | 每月平均 | 賺錢月 | 最大回落 | 最差月 | 勝率 | 每月筆數 |', '|---|---|---|---|---|---|---|---|---|');
   const sz = SIZES[best.sn];
@@ -465,11 +465,11 @@ async function main() {
   const yr = new Map(); for (const x of full.mr) { const y = x.m.slice(0, 4); yr.set(y, (yr.get(y) || 1) * (1 + x.r)); }
   md.push('### 推薦組合逐年', '', '| 年 | 報酬 |', '|---|---|', ...[...yr].map(([y, v]) => `| ${y} | ${sg((v - 1) * 100)}% |`), '');
 
-  // 京元
-  const K = XS.find(X => X.code === '2449');
-  md.push('## 5. 京元電子單獨做（同一套規則）', '', '| 出場 | 部位 | 期間 | 年化 | 每月平均 | 最大回落 | 勝率 | 筆數 |', '|---|---|---|---|---|---|---|---|');
+  // 單一股票
+  const K = XS.find(X => X.code === (process.env.ONE || '2330'));
+  md.push(`## 5. ${K.code} 單獨做（同一套規則）`, '', '| 出場 | 部位 | 期間 | 年化 | 每月平均 | 最大回落 | 勝率 | 筆數 |', '|---|---|---|---|---|---|---|---|');
   for (const key of ['A 一半@1.5ATR、其餘移動3ATR|2.5', best.key, 'B 1/3@1ATR、1/3@2ATR、其餘移動3ATR|3']) {
-    const c = TR[key].filter(T => T.code === '2449');
+    const c = TR[key].filter(T => T.code === K.code);
     for (const [sn, s] of [['單檔用 100% 資金、冒 2%', { risk: 0.02, maxPos: 1, cap: 1 }], ['單檔用 100% 資金、不限風險', { risk: 9, maxPos: 1, cap: 1 }]])
       for (const [pn, a, b] of [['2005～2014', FROM, SPLIT], ['2015～2026', SPLIT, END], ['最近 3 年', R3, END]]) {
         const p = portfolio(c, cal, { ...s, slip: 0.001, from: a, to: b });
@@ -478,7 +478,7 @@ async function main() {
   }
   md.push('');
   const j = K.bars.length - 1;
-  md.push(`京元 ${ymd(K.bars[j].t)} 收 ${K.bars[j].raw}，日線TT ${K.trend[j] > 0 ? '多' : '空'}，RSI2 ${f1(K.rsi2[j])}`, '');
+  md.push(`${K.code} ${ymd(K.bars[j].t)} 收 ${K.bars[j].raw}，日線TT ${K.trend[j] > 0 ? '多' : '空'}，RSI2 ${f1(K.rsi2[j])}`, '');
   // 今天的候選（推薦組合的濾網）
   const lastD = cal[cal.length - 1];
   const today = XS.filter(X => { const k = X.idx.get(lastD); return k != null && X.trend[k] === 1 && X.rsi2[k] < 25; })

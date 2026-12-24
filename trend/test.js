@@ -170,6 +170,9 @@ const T = (d, h) => Date.parse(`${d}T${h}:00+08:00`);
   const y = K.parseYahoo(j, 'h1', T(day, '14:00'), T(day, '13:30')), z = y.bars.get(T(day, '13:00'));
   ok('13:30 收盤撮合併進尾棒，只算一次', y.bars.size === 5 && z.c === 14.5 && z.h === 14.5 && z.l === 13);
   j.chart.result[0].indicators.quote[0].close[2] = null;
+  const part = K.asOf({ tf: 'h1', days: [day], cover: day, evCover: day, bars: K.parseYahoo(j, 'h1', T(day, '14:00'), T(day, '13:30')).bars, lag: 25 }, T(day, '15:00')).pend;
+  ok('說已收完、卻只缺收盤價：不說成完全沒資料，待核原因是只有部分價格', part.why === 'part' && K.hm(part.slot.start) === '11:00');
+  j.chart.result[0].indicators.quote[0].high[2] = j.chart.result[0].indicators.quote[0].low[2] = null;
   const y2 = K.parseYahoo(j, 'h1', T(day, '14:00'), T(day, '13:30')), a = K.asOf({ tf: 'h1', days: [day], cover: day, evCover: day, bars: y2.bars, lag: 25 }, T(day, '15:00'));
   ok('來源回傳空值：不略過，從那一根起待核', a.pend.why === 'gap' && K.hm(a.pend.slot.start) === '11:00' && a.seq.length === 2);
   const a2 = K.asOf({ tf: 'h1', days: [day], cover: day, evCover: day, bars: y2.bars, lag: 25, noTrade: { [T(day, '11:00')]: T(day, '14:00') } }, T(day, '15:00'));
@@ -696,7 +699,7 @@ G('十五、30p 必修項目的補充檢查');
   { // 隨機：最新幾根先壞後好、公告隨機晚到。未來的東西全部拿掉，當時整張卡要逐字相同；警戒消失一定有自己的結案紀錄
     const r = rng(3030), pickOf = a => a[Math.floor(r() * a.length)], T0 = at('09:00'), late = () => T0 + Math.floor(r() * 24) * 5 * 60000;
     const ids = x => { const q = x.sn.code === 'pending' ? x.sn.lastGood : x.sn, v = new Set((x.held || []).map(h => h.k)); if (q) { if (['lost', 'crash', 'reclaimed'].includes(q.code) && q.s > 0) v.add(x.seq[q.t0].start); q.risks.filter(z => z.s > 0).forEach(z => v.add(x.seq[z.t0].start)); } return v; };
-    let back = 0, gone = 0, closed = 0, hurt = 0, lost = 0, ts = 0;
+    let back = 0, gone = 0, closed = 0, hurt = 0, lost = 0, ts = 0, wrong = 0, sure = 0, order = 0, pairs = 0;
     for (let n = 0; n < 200; n++) {
       const mkO = (tf, until) => {
         const o = feed(tf, LEAD(0.5).concat(mk(Array.from({ length: 6 }, () => 100 + Math.round((r() - 0.5) * 16) + 0.2), 0.5)), until), ks = [...o.bars.keys()]; o.checked = {};
@@ -709,7 +712,9 @@ G('十五、30p 必修項目的補充檢查');
         return o;
       };
       const d = mkO('d1', y('13:30')), h = mkO('h1', at('11:00')), evs = {};
-      if (r() < 0.7) { const day = pickOf([Y, T]), prevK = [...d.bars.keys()].filter(k => K.ymdOf(k) < day).pop(), p = [].concat(d.bars.get(prevK)).pop().c; evs[day] = { prev: p, ref: Math.round(p * 90) / 100 }; }
+      // 60 分鐘的昨日收盤跟日線一致，公告的前收才有機會兩邊都對得上；另外三成故意給對不上的前收
+      { const dk = [...d.bars.keys()].pop(), hk = [...h.bars.keys()].filter(k => K.ymdOf(k) === Y).pop(), c = [].concat(d.bars.get(dk)).pop().c; h.bars.set(hk, { ...[].concat(h.bars.get(hk)).pop(), c, h: c + 0.5, l: c - 0.5, arr: y('13:30'), rev: undefined }); delete h.checked[hk]; }
+      if (r() < 0.7) { const day = pickOf([Y, T]), prevK = [...d.bars.keys()].filter(k => K.ymdOf(k) < day).pop(), p = [].concat(d.bars.get(prevK)).pop().c; evs[day] = { prev: r() < 0.3 ? p + 1 : p, ref: Math.round(p * 90) / 100 }; }
       [d, h].forEach(o => { o.events = Object.fromEntries(Object.entries(evs).filter(() => r() < 0.9).map(([k, e]) => [k, { ...e, known: late() }])); });
       const cut = (o, t) => ({ ...o, events: Object.fromEntries(Object.entries(o.events).filter(([, e]) => e.known <= t)), checked: Object.fromEntries(Object.entries(o.checked).filter(([, v]) => v <= t)), bars: new Map([...o.bars].map(([k, v]) => [k, [].concat(v).filter(b => b.arr <= t)]).filter(([, v]) => v.length)) });
       const times = [...new Set([d, h].flatMap(o => [...o.bars.values()].flat().map(b => b.arr).concat(Object.values(o.checked), Object.values(o.events).map(e => e.known))).filter(t => t >= T0))].sort((a, b) => a - b);
@@ -722,16 +727,61 @@ G('十五、30p 必修項目的補充檢查');
             // 沒有任何疑問的新收盤本來就能解除；其他時候都要有同一輪、同一刻的結案紀錄
             const clean = [...o.bars].some(([, v]) => [].concat(v).length === 1 && [].concat(v)[0].arr === t) || [...o.bars].some(([, v]) => [].concat(v).length === 2 && [].concat(v)[1].arr === t && [].concat(v)[0].src == null) || [...o.bars].some(([, v]) => Array.isArray(v) && v.length === 1 && v[0].arr === t);
             if (z.raw[q].done.some(x => x.k === k && x.doneAt === t)) lost++; else if (!clean) gone++; });
+          // 有結案，就一定要有可信的計算真的走過那一輪；換算停住以後的棒不算數
+          z.raw[q].done.filter(x => x.doneAt === t).forEach(x => { sure++; if (!(z.raw[q].last && z.raw[q].last.start >= x.k)) wrong++; });
+          // 沒採用的補件，一定比它保留的那一輪警戒晚：所以公告跟未採用補件同一格時，公告不可能是那一輪的結案原因
+          z.raw[q].held.filter(x => x.kind === 'fill' && !x.checked).forEach(x => x.marks.forEach(m => { pairs++; if (m.slot.start <= x.k) order++; }));
           if (z.raw[q].sn.pending === 'backfill') hurt++;
         });
       }
     }
     ok(`200 組隨機「先壞後好」加公告晚到（${ts} 個時刻，待核補件 ${hurt} 次）：拿掉未來的資料，整張卡逐字相同`, back === 0 && hurt > 50, `${back}/${hurt}`);
+    ok(`同一批：每一筆結案（${sure} 筆），可信計算都真的算到了那一輪`, wrong === 0 && sure > 5, `${wrong}/${sure}`);
+    ok(`同一批：未採用的補件都晚於它保留的那一輪警戒（${pairs} 組）`, order === 0 && pairs > 50, `${order}/${pairs}`);
     ok(`同一批：警戒消失 ${closed} 輪，除了乾淨的新收盤，都有自己的結案紀錄（${lost} 筆）`, gone === 0 && lost > 5, `${gone}/${closed}/${lost}`);
   }
 }
-// ── 十六、不碰正式環境 ──
-G('十六、候選程式的隔離');
+// ── 十六、30r 必修項目 ──
+G('十六、30r 必修項目的補充檢查');
+{
+  const Y = '2026-12-23', T = '2026-12-24', y = h => at(h, Y), lit = x => C.isRisk(x.sn), whole = c => JSON.stringify([c.headline, c.facts, c.chips, c.good, c.bad, c.time, c.price, c.tone, c.risk, c.more]);
+  const v = (c, t, m) => ({ c, h: c + 0.5, l: c - 0.5, arr: t, src: t, ...m });
+  { // 公告換算無效
+    const day = (prev, ref, more) => { const d = feed('d1', LEAD(0.5).concat(mk([91], 0.5)), y('13:30')), h = feed('h1', LEAD(0.5), at('09:00')); d.events = h.events = { [Y]: { prev, ref, known: at('11:05') } }; if (more) more(d); return [at('11:04'), at('11:05')].map(t => C.build({ kind: 'stock', d1: d, h1: h }, t)); };
+    const [a, b] = day(102, 91.8), [, g] = day(101, 90.9);
+    ok('日線，昨天的公告今天才到、前收對不上：主卡警戒仍亮、待核、不結案，寫出原因', a.risk && b.risk && b.pending && !b.raw.d.done.length && !/原失守不成立/.test(whole(b)) && b.facts.some(t => /仍保留/.test(t)) && /公告的前收盤價跟手上的收盤對不上/.test(b.more.basis.d1.join()), b.facts.join());
+    ok('對照，前收對得上：結案一筆，寫公告到齊', !g.risk && g.raw.d.done.length === 1 && /除權息公告這時才到齊，原失守不成立/.test(g.facts.join()), g.facts.join());
+    const [, f] = day(102, 91.8, d => { const k = [...d.bars.keys()][17]; d.bars.set(k, [d.bars.get(k), v(102, at('11:05'), { l: 100.5, trusted: true })]); });
+    ok('昨收後來被官方更正成 102、跟公告對得上：可以結案', !f.risk && f.raw.d.done.length === 1, f.facts.join());
+  }
+  { // 換算無效又有補件：假設重算算不到那一輪時，不可以寫「原失守不成立」
+    const o = feed('d1', LEAD(0.5).concat(mk([99, 98, 98], 0.5)), y('13:30')), ks = [...o.bars.keys()], k = ks[19], e = b => K.slotsOf(K.ymdOf(b), 'd1')[0].end;
+    o.lost = { [k]: e(k) + 60000 }; o.bars.set(k, v(98, at('11:05'), { src: e(k) })); o.events = { [K.ymdOf(ks[18])]: { prev: 150, ref: 140, known: at('11:05') } };
+    const h = feed('h1', LEAD(0.5), at('09:00')); h.events = o.events; const c = C.build({ kind: 'stock', d1: o, h1: h }, at('11:06'));
+    ok('補件和無效公告同時到：警戒亮、不結案，也不說原失守不成立', c.risk && !c.raw.d.done.length && !/原失守不成立/.test(whole(c)), c.facts.join());
+  }
+  { // 公告跟未採用的補件在同一格
+    const go = (known, ref, checked) => { const d = feed('d1', LEAD(0.5), y('13:30')), h = feed('h1', LEAD(0.5).concat(mk([99, 112, 113], 0.5)), at('11:00')), ks = [...h.bars.keys()], k = ks[19], b = h.bars.get(k); h.bars.set(k, [{ ...b, c: 1000 }, { ...b, rev: 1, arr: at('10:30') }]); if (checked) h.checked = { [k]: at('10:50') };
+      d.events = h.events = { [T]: { prev: 99, ref, known: at(known) } }; return [h, k, t => C.build({ kind: 'stock', d1: d, h1: h }, at(t)).raw.h]; };
+    const good = known => { const [h, k, see] = go(known, 90), a = see('10:29'), b = see('10:45'), c = go(known, 90, true)[2]('10:55'); return K.revisions(h, at('10:45')).filter(m => m.slot.start === k).map(m => m.kind).sort().join() .includes('event') && lit(a) && lit(b) && b.sn.pending === 'backfill' && !b.done.length && b.held[0].kind === 'fill' && lit(c) && !c.done.length; };
+    ok('公告和未採用補件同一格（公告早到、同時到、晚到）：保留原因是補件待核，公告不會變成結案原因，核對後警戒仍亮', ['10:20', '10:30', '10:40'].every(good), ['10:20', '10:30', '10:40'].map(t => good(t)).join());
+  }
+  { // 異常留痕
+    const s = K.slotsOf(T, 'h1').pop(), js = rows => ({ chart: { result: [{ meta: {}, timestamp: rows.map(r => r[0]), indicators: { quote: [{ high: rows.map(r => r[1]), low: rows.map(r => r[1]), close: rows.map(r => r[1]) }] } }] } }), p = (rows, src, rg) => K.parseYahoo(js(rows), 'h1', at('13:31'), src || at('13:30'), rg), a = s.start / 1000, z = s.end / 1000;
+    const r = p([[a, null], [z + 1, 111]]); ok('「沒有可用終值」和「收到有疑問的資料」同時記下', r.nulls.includes(s.start) && r.bars.get(s.start).odd === 'slot' && r.bars.get(s.start).hole === true);
+    ok('正常空回、來源沒說收完：都不留疑問', p([[a, null]]).bars.size === 0 && p([[a, null], [z, null]]).bars.size === 0 && p([[z, 111]], at('13:10')).bars.size === 0 && p([[a, null]]).doubt === null);
+    const only = p([[z, 111]]); ok('只有收盤撮合、沒有主筆：留下「只有部分價格」', only.bars.get(s.start).odd === 'part');
+    const base = more => { const o = feed('h1', LEAD(0.5).concat(mk([99, 111], 0.5)), at('13:30')); o.bars.set(s.start, v(111, at('13:35'))); return Object.assign(o, more); }, see = (o, t) => C.diagnose(o, at(t)), D = (from, to, arr = '13:31', src = '13:30') => ({ from, to, arr: at(arr), src: at(src) });
+    const kept = o => { const x = see(o, '13:32'), w = see(o, '13:36'); return x.sn.pending === 'stamp' && lit(x) && w.sn.pending === 'backfill' && lit(w); }, free = o => { const w = see(o, '13:36'); return w.sn.code === 'est' && !lit(w); };
+    ok('整批異常、定不出是哪一根：請求範圍蓋到尾格、或沒寫範圍，補正後要核對', [D(s.start, s.end), D(at('09:00'), s.end), D(null, null)].every(d => kept(base({ doubts: [d] }))));
+    ok('對照：範圍在別的時段、來源沒說收完、異常在可信答案之後才到：照一般首次更新', [D(at('09:00'), at('12:00')), D(null, null, '13:31', '13:10'), D(null, null, '13:36')].every(d => free(base({ doubts: [d] }))));
+    const cut = base({ doubts: [D(null, null, '13:33')] }); ok('還沒收到的整批異常，不影響當下', JSON.stringify(see(cut, '13:32').sn) === JSON.stringify(see(base(), '13:32').sn));
+    const nt = base({ noTrade: { [s.start]: at('13:35') } }); nt.bars.set(s.start, r.bars.get(s.start)); const q = see(nt, '13:36'); ok('異常留痕之後才確認整根無成交：不算「有成交又無成交」的矛盾，但要核對', q.sn.pending === 'backfill' && lit(q), q.sn.pending);
+    const lo = base({ lost: { [s.start]: at('13:40') } }); lo.bars.set(s.start, r.bars.get(s.start)); ok('只有異常留痕、後來確認永久補不到：照缺棒處理，可以另起參考段，原警戒仍亮', see(lo, '13:39').ref === null && see(lo, '13:41').ref !== null && lit(see(lo, '13:41')));
+  }
+}
+// ── 十七、不碰正式環境 ──
+G('十七、候選程式的隔離');
 {
   const fs = require('fs'), path = require('path'), src = fs.readdirSync(__dirname).filter(f => /\.(js|html)$/.test(f) && f !== 'test.js').map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
   ok('沒有連線、通知、讀寫持倉或瀏覽器儲存的程式', !/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|Notification|localStorage|sessionStorage|telegram|warKey|workers\.dev/i.test(src));

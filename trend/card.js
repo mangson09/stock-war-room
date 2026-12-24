@@ -12,7 +12,7 @@
   const TT = node ? require('../tt.js') : root.TT;
 
   const LABEL = { d1: '日線', h1: '60 分鐘', m15: '15 分鐘' };
-  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收不合理', time: '資料的時間互相矛盾', trade: '一份資料說有成交，另一份說沒有成交', mismatch: '日線和 60 分鐘的除權息資料不一致或還沒到齊', factor: '除權息或減資的換算比例還沒核實', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料', backfill: '補件已到，還沒有核對', stamp: '來源有一筆資料的時間無法辨識，整批先不採用', slot: '有一筆資料的時間對不到這根 K 棒，可能少了收盤，這一根先不採用' };
+  const PEND = { gap: '中間有缺少的 K 棒', partial: '只收到還沒收完的版本，沒有收棒後的確認', conflict: '同一根收到兩個不同的版本', bad: '有一根 K 棒的高低收不合理', time: '資料的時間互相矛盾', trade: '一份資料說有成交，另一份說沒有成交', mismatch: '日線和 60 分鐘的除權息資料不一致或還沒到齊', factor: '除權息或減資的換算比例還沒核實（公告內容不完整，或公告的前收盤價跟手上的收盤對不上）', calendar: '交易日曆還沒核對到這一天', events: '除權息資料還沒核對到這一天', warmup: '歷史資料還不夠長', none: '沒有資料', backfill: '補件已到，還沒有核對', stamp: '來源有一筆資料的時間無法辨識，整批先不採用', part: '來源說已經收完，卻只給了部分價格，這一根先不採用', slot: '有一筆資料的時間對不到這根 K 棒，可能少了收盤，這一根先不採用' };
 
   // 站在時間 now、只看當時已到手的資料，算出那一刻的狀態。不管更早說過什麼
   function view(o, now, from) {
@@ -61,8 +61,9 @@
     const marks = K.revisions(o, now, from), fills = marks.filter(m => m.kind === 'fill');
     const memo = new Map();
     if (!marks.length) return { x: view(o, now, from), hold: [], held: [], done: [] };
-    // 站在 t、不看某幾根補件的狀態
-    const see = (t, skip) => { const key = t + '|' + skip.map(f => f.slot.start).sort().join(); if (!memo.has(key)) { const x = view(skip.length ? K.without(o, skip.map(f => ({ k: f.slot.start, at: f.at }))) : o, t, from); memo.set(key, { x, is: alerts(x), end: x.seq.length ? x.seq[x.seq.length - 1].start : -1 }); } return memo.get(key); };
+    // 站在 t、不看某幾根補件的狀態。end 是「真的可信地算到哪一根」，不是輸入排到哪一根：
+    // 換算無效時後面的棒都還排著，但引擎已經停住。沒算到那一輪，就不能說它不成立
+    const see = (t, skip) => { const key = t + '|' + skip.map(f => f.slot.start).sort().join(); if (!memo.has(key)) { const x = view(skip.length ? K.without(o, skip.map(f => ({ k: f.slot.start, at: f.at }))) : o, t, from); memo.set(key, { x, is: alerts(x), end: x.last ? x.last.start : -1 }); } return memo.get(key); };
     const came = t => fills.filter(f => f.at <= t && K.known(o, f.slot, t));
     // 核對只對當時的內容有效：之後那一根又改變，就要重新核對
     const changed = (f, t) => Math.max(...marks.filter(m => m.kind !== 'event' && m.slot.start === f.slot.start && m.at <= t).map(m => m.at));
@@ -97,7 +98,7 @@
       if (e.miss) held.push({ ...e, at: e.miss.at, kind: 'dispute', marks: e.miss.marks, wait: wait.map(tell) });
       else if (wait.length || !c.full.is.has(k)) {
         const m = (wait.length ? wait : later).map(tell);
-        held.push({ ...e, at: Math.max(...m.map(v => v.at)), kind: 'fill', marks: m, checked: wait.length ? null : Math.max(...later.map(f => okAt(f, now))), fate: c.full.is.has(k) ? { rule: 'open' } : fate(c.full.x, k) });
+        held.push({ ...e, at: Math.max(...m.map(v => v.at)), kind: 'fill', marks: m, checked: wait.length ? null : Math.max(...later.map(f => okAt(f, now))), fate: c.full.is.has(k) ? { rule: 'open' } : c.full.end < k ? { rule: 'short' } : fate(c.full.x, k) });
       }
     });
     return { x: c.x, full: c.full.x, hold: c.hold, held, done };
@@ -294,6 +295,7 @@
   function fateText(f, x, kind) {
     if (f.rule === 'void') return '原失守不成立';
     if (f.rule === 'open') return '這一輪警戒仍在';
+    if (f.rule === 'short') return '還算不到這一輪，不能判斷它成不成立';
     const at = b => `${when(b, x.tf, x.now)} 收 ${+b.c.toFixed(2)} ${unitOf(kind)}那根`;
     if (f.rule === 'reversal') return `這一輪會在 ${at(f.bar)}，依「確認反轉為下降」的規則結束，不是修復${f.up ? `；之後 ${at(f.up)}確認轉為上升` : ''}`;
     return `這一輪會在 ${at(f.bar)}，依「${RULES[f.rule]}」的規則解除`;
@@ -427,7 +429,7 @@
     }
     if (d.stale && base) facts.push('上次的日線價位是換算前的舊價格，不能跟現在的價格比。');
     if (d.sn.rebased) facts.push(pend ? `上次結構已換算至${exDay(d)}的除權息尺度，尚未確認${exDay(d)}是否失守。` : `${exDay(d)}除權息或減資，日線價位已換成${exDay(d)}的尺度${tailAt(d)}。`);
-    if (pend && ['conflict', 'trade', 'time', 'stamp', 'slot', 'bad', 'partial'].includes(d.sn.pending) && !d.held.some(h => h.kind === 'dispute' && d.pend && h.marks.some(m => m.slot.start === d.pend.slot.start && m.why === d.sn.pending))) facts.push(`待核原因：${d.pend && d.pend.slot ? `${md(d.pend.slot.end)} ` : ''}${PEND[d.sn.pending]}。`);
+    if (pend && ['conflict', 'trade', 'time', 'stamp', 'slot', 'part', 'bad', 'partial'].includes(d.sn.pending) && !d.held.some(h => h.kind === 'dispute' && d.pend && h.marks.some(m => m.slot.start === d.pend.slot.start && m.why === d.sn.pending))) facts.push(`待核原因：${d.pend && d.pend.slot ? `${md(d.pend.slot.end)} ` : ''}${PEND[d.sn.pending]}。`);
     if (pend && d.ref) facts.push(refText(d.ref, kind));
 
     if (pend || ['none', 'unheld'].includes(d.sn.code)) {

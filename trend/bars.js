@@ -36,10 +36,11 @@
    * final 終值：收棒時間 ≤ src ≤ arr。partial 只是盤中快照，時間過了也不會變終值。
    * stamp 同一批回傳裡有一筆的時間無法辨識，不知道少了哪一根，整批都不能證明完整。
    * slot  有一筆時間讀得懂、卻對不到棒的開始或收盤，可能就是這一根少掉的那筆，只隔離這一根。
+   * part  來源說已經收完，這一根卻只有部分價格（例如有收盤撮合、沒有主筆），湊不出終值。
    * time 時間自相矛盾：沒有收到時間，或涵蓋時間比收到時間還晚。等時鐘走過去也不會變可信。
    */
   function grade(b, s) {
-    if (b.odd) return b.odd === 'slot' ? 'slot' : 'stamp';
+    if (b.odd) return b.odd === 'slot' || b.odd === 'part' ? b.odd : 'stamp';
     if (!num(b.arr) || (b.src != null && (!num(b.src) || b.src > b.arr))) return 'time';
     return b.src != null && b.src >= s.end ? 'final' : 'partial';
   }
@@ -54,18 +55,21 @@
   // 站在時間 t，這一根有沒有唯一可信的答案。結果只看內容，跟資料排列順序無關
   function resolve(o, s, t) {
     const got = list(o.bars.get(s.start)).filter(b => !(b.arr > t) && !goneBy(b, t)), nt = o.noTrade && o.noTrade[s.start];
-    if (num(nt) && nt >= s.end && nt <= t) return got.length ? { why: 'trade' } : { skip: true };   // 說沒成交，卻又有成交資料
+    if (num(nt) && nt >= s.end && nt <= t) return got.some(b => !b.hole) ? { why: 'trade' } : { skip: true };   // 說沒成交，卻又有成交資料。佔位紀錄沒有價格，不算成交
     const fin = got.filter(b => isFinal(b, s));
-    if (!fin.length) return { why: ['time', 'stamp', 'slot'].find(w => got.some(b => grade(b, s) === w)) || (got.length ? 'partial' : 'gap') };
+    if (!fin.length) return { why: ['time', 'stamp', 'slot', 'part'].find(w => got.some(b => grade(b, s) === w)) || (got.length ? 'partial' : 'gap') };
     const top = Math.max(...fin.map(tier)), lv = fin.filter(b => tier(b) === top), best = Math.max(...lv.map(revNo)), g = lv.filter(b => revNo(b) === best);
     if (!g.every(E.validBar)) return { why: 'bad' };
     return g.every(b => same(b, g[0])) ? { bar: g[0], resent: Math.max(...g.map(b => b.arr)) } : { why: 'conflict' };
   }
   // 站在時間 t，這一根是不是已經收到「號稱收完、卻不能採用」的資料：高低收不合理、互相矛盾、時間有問題。
-  // 完全沒有回覆、或只有還沒收完的片段，不算
+  // 完全沒有回覆、整筆空值、或只有還沒收完的片段，不算
   function troubled(o, s, t) {
-    return ['bad', 'conflict', 'trade'].includes(resolve(o, s, t).why) || list(o.bars.get(s.start)).some(b => !(b.arr > t) && num(b.src) && b.src >= s.end && ['time', 'stamp', 'slot'].includes(grade(b, s)));
+    return ['bad', 'conflict', 'trade'].includes(resolve(o, s, t).why) || list(o.bars.get(s.start)).some(b => !(b.arr > t) && num(b.src) && b.src >= s.end && ['time', 'stamp', 'slot', 'part'].includes(grade(b, s))) || doubted(o, s, t);
   }
+  // 整批回傳裡有時間無法辨識的資料，連哪一根都定不出來：只記得「這次請求的範圍、涵蓋到幾點」。
+  // 範圍內、來源說已經收完的每一根都有疑問；沒寫範圍，就當成全部都可能
+  const doubted = (o, s, t) => (o.doubts || []).some(d => num(d.arr) && d.arr <= t && num(d.src) && d.src >= s.end && !(num(d.from) && s.end <= d.from) && !(num(d.to) && s.start >= d.to));
   // 現在這個答案，在哪些時段就已經成立。重送相同內容不會改晚；中間曾經矛盾的時段會被扣掉
   function heldSince(o, s, now, r) {
     const nt = o.noTrade && o.noTrade[s.start], at = [...new Set(list(o.bars.get(s.start)).flatMap(b => [b.arr, b.gone]).concat(nt).filter(t => num(t) && t <= now))].sort((x, y) => x - y), out = [];
@@ -92,7 +96,7 @@
       const s = slotsOf(ymdOf(k), o.tf).find(x => x.start === k);
       if (!s || (from && k <= from.after)) continue;
       const nt = o.noTrade && o.noTrade[k], all = list(o.bars.get(k)), lost = o.lost && o.lost[k];
-      const at = [...new Set(all.flatMap(b => [b.arr, b.gone]).concat(nt).filter(t => num(t) && t <= now))].sort((a, b) => a - b);
+      const at = [...new Set(all.flatMap(b => [b.arr, b.gone]).concat(nt, (o.doubts || []).map(d => d.arr)).filter(t => num(t) && t <= now))].sort((a, b) => a - b);
       let prev = null, had = false, hurt = false;     // hurt：還沒有可信答案以前，收過不能採用的終值
       for (const t of at) {
         const r = resolve(o, s, t), sure = !!(r.bar || r.skip);
@@ -101,7 +105,7 @@
         else if (moved && (had || hurt)) out.push({ at: t, slot: s, kind: 'dispute', why: r.why, skip: r.skip });
         had = had || sure; hurt = hurt || troubled(o, s, t); prev = r;
       }
-      if (at.length) { first = Math.min(first, at[0]); behind.push([s, all]); }
+      if (all.length || nt != null) { first = Math.min(first, at.length ? at[0] : Infinity); behind.push([s, all]); }
     }
     // 兩個週期的公告都算：任何一邊晚到，都會改變當天要不要停下來核對
     (o.turns || turnsOf([o])).forEach(({ day, at }) => {
@@ -146,6 +150,7 @@
    * noTrade  已確認整根沒有成交 {開始時間: 確認時間}，不造棒也不算缺口；確認時間要在收棒之後
    * checked  補件已人工核對 {開始時間: 核對時間，可以是一串}；只對當時的內容有效，之後改值要重新核對。只恢復方向判斷，不解除舊警戒
    * lost     已確認永久補不到 {開始時間: 確認時間}。原紀錄仍停在這裡待核，只允許另起獨立參考
+   * doubts   整批時間異常的紀錄 [{from, to 請求範圍, src 涵蓋到幾點, arr 幾點收到}]，由 parseYahoo 的 doubt 提供
    * clash    不同週期說法不一致的事件日；可以是函式，傳入時間，回傳那一刻看得到的不一致
    * turns    所有相關週期的公告時間 [{day, at}]，沒給就只看自己的
    * lag      收棒後幾分鐘內還沒到算正常
@@ -189,8 +194,9 @@
         if (s.end > now) break;                       // 還沒收完，不用
         const r = resolve(o, s, now);
         if (r.why) {
-          const due = s.end + (o.lag || 0) * MIN, miss = r.why === 'gap' || r.why === 'partial', lost = o.lost && o.lost[s.start];
-          pend = miss && due > now && !laterFinal(o, s, now) && !list(o.bars.get(s.start)).some(b => goneBy(b, now)) ? { why: 'wait', slot: s } : { why: r.why, slot: s };
+          // 只有佔位紀錄（異常留痕、沒有可用的價格）的那一根，跟缺棒一樣可以另外確認永久補不到
+          const got = list(o.bars.get(s.start)).filter(b => !(b.arr > now)), due = s.end + (o.lag || 0) * MIN, none = r.why === 'gap' || r.why === 'partial', miss = none || (got.length > 0 && got.every(b => b.hole)), lost = o.lost && o.lost[s.start];
+          pend = none && doubted(o, s, now) ? { why: 'stamp', slot: s } : none && due > now && !laterFinal(o, s, now) && !list(o.bars.get(s.start)).some(b => goneBy(b, now)) ? { why: 'wait', slot: s } : { why: r.why, slot: s };
           if (miss && pend.why !== 'wait' && num(lost) && lost >= s.end && lost <= now) Object.assign(pend, { lost: Math.max(lost, win[0][0]), lostAt: lost });
           break;
         }
@@ -235,15 +241,18 @@
    * 同一時間重複且內容相同只算一次，內容不同就是衝突，兩筆都留給 asOf 判成待核。
    * 高低收先驗原始型別、範圍和大小關係，才取小數、併尾棒；不合格的留一筆無效紀錄，asOf 會判成高低收不合理，不會被換算成合法數字。
    * 空值不略過：那根沒有可信值，asOf 會看成缺口。
+   * 「沒有可用的終值」和「收到有疑問的資料」是兩件事，可以同時成立：nulls 記前者，後者另外在 bars 留一筆不能採用的佔位紀錄（hole），
+   * 之後的第一個可信答案才知道要核對。整筆空值、又沒有任何異常，是正常的空回，不留。
+   * range 是這次請求的範圍 {from, to}。整批有異常、又定不出是哪一根時，跟 doubt 一起回傳，不猜。
    * Yahoo 只給最後成交時間（trade），不能證明資料已完整涵蓋到收棒，所以 src 要由呼叫的人另外提出證明；沒有就留空，一律不當終值。
    */
-  function parseYahoo(json, tf, fetchedAt, coveredTo) {
+  function parseYahoo(json, tf, fetchedAt, coveredTo, range) {
     const r = json && json.chart && json.chart.result && json.chart.result[0];
     if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
     const q = r.indicators.quote[0], meta = r.meta || {}, trade = num(meta.regularMarketTime) ? meta.regularMarketTime * 1000 : null, src = coveredTo == null ? null : coveredTo;
     const px = v => Math.round(v * 1e4) / 1e4;            // Yahoo 的小數帶有尾差，取到小數四位
     const raw = (h, l, c) => [h, l, c].every(v => num(v) && v > 0) && h >= l && c <= h && c >= l;
-    const read = (h, l, c) => ([h, l, c].some(v => v == null) ? { none: true } : raw(h, l, c) ? { h: px(h), l: px(l), c: px(c) } : { h: NaN, l: NaN, c: NaN });   // 併尾棒後仍是 NaN，不會變合法
+    const read = (h, l, c) => ([h, l, c].some(v => v == null) ? { none: true, some: [h, l, c].some(v => v != null) } : raw(h, l, c) ? { h: px(h), l: px(l), c: px(c) } : { h: NaN, l: NaN, c: NaN });   // 併尾棒後仍是 NaN，不會變合法
     // 時間要是合理範圍內的整數秒（1970–2100）。有一筆無法辨識，就不知道它屬於哪一根，整批都標記 odd，不能當終值
     const okTs = ts => Number.isSafeInteger(ts) && ts > 0 && ts < 4102444800, odd = r.timestamp.filter(ts => !okTs(ts)).length;
     const parts = new Map(), stray = new Set(); let off = 0;
@@ -259,20 +268,27 @@
       if (!to.some(x => same(x, v))) to.push(v);
       parts.set(s.start, p);
     });
-    const out = new Map(), nulls = [];
+    const out = new Map(), nulls = [], covers = k => { const s = slotsOf(ymdOf(k), tf).find(x => x.start === k); return num(src) && src >= s.end; };
+    const hole = (k, why) => out.set(k, { h: NaN, l: NaN, c: NaN, arr: fetchedAt, src, trade, odd: why, hole: true });
     [...parts.keys()].sort((a, b) => a - b).forEach(k => {
       const { main, close } = parts.get(k);
-      if (!main.length || main.concat(close).some(v => v.none)) { nulls.push(k); return; }
+      if (!main.length || main.concat(close).some(v => v.none)) {
+        nulls.push(k);
+        const some = main.concat(close).some(v => !v.none || v.some);       // 有收到價格，只是湊不齊
+        if (covers(k) && (odd || some)) hole(k, odd ? true : stray.has(k) ? 'slot' : 'part');
+        return;
+      }
       const got = [];
       main.forEach(m => (close.length ? close : [m]).forEach(z => got.push({ h: Math.max(m.h, z.h), l: Math.min(m.l, z.l), c: z.c, arr: fetchedAt, src, trade, ...(odd ? { odd: true } : stray.has(k) ? { odd: 'slot' } : {}) })));
       out.set(k, got.length > 1 ? got : got[0]);
     });
-    // 只有對不到時槽的那筆、沒有主筆：也留下紀錄，不能看成完全沒回覆
-    stray.forEach(k => { if (!out.has(k) && !nulls.includes(k)) out.set(k, { h: NaN, l: NaN, c: NaN, arr: fetchedAt, src, trade, odd: odd ? true : 'slot' }); });
+    // 對不到時槽的那筆，不論主筆是沒有還是空值，都要留下紀錄，不能看成完全沒回覆
+    stray.forEach(k => { if (!out.has(k)) hole(k, odd ? true : 'slot'); });
+    const doubt = odd ? { from: range && num(range.from) ? range.from : null, to: range && num(range.to) ? range.to : null, src, arr: fetchedAt } : null;
     const splits = {};
     Object.values((r.events && r.events.splits) || {}).forEach(e => { splits[ymdOf(e.date * 1000)] = { num: e.numerator, den: e.denominator }; });
     const divs = Object.values((r.events && r.events.dividends) || {}).map(e => ymdOf(e.date * 1000));
-    return { bars: out, nulls, splits, divs, odd, off };
+    return { bars: out, nulls, splits, divs, odd, off, doubt };
   }
 
   // 十進位數字 → 整數比，約分。不是有限的正數就回傳 null

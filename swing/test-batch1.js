@@ -19,7 +19,8 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const ok = (name, c, x) => { n++; if (!c) bad++; log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x === undefined ? null : x).slice(0, 700)); };
   // 假環境：kv 內容、送出的訊息、Telegram 要不要失敗、行情
   function mk(kv = {}, more = {}) {
-    const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], tg: 'ok', rows: [], puts: 0, urls: [], ttl: {}, meta: {}, putFail: null };
+    const E = { kv: { beat: { at: 8e15 }, ...JSON.parse(JSON.stringify(kv)) },      // 沒特別指定心跳 = 排程正常
+      sent: [], tg: 'ok', rows: [], puts: 0, urls: [], ttl: {}, meta: {}, putFail: null };
     E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', CAPITAL: '1000000', WATCH_LIST, ...more, KV: {
       get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(E.kv[k])) : typeof E.kv[k] === 'string' ? E.kv[k] : JSON.stringify(E.kv[k])),
       put: async (k, v, o = {}) => { if (E.putFail && E.putFail.test(k)) throw new Error('KV 429'); E.puts++; E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },

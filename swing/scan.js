@@ -42,6 +42,8 @@ const tick = TT.tick;
 const floorTick = p => { const t = tick(p); return r2(Math.floor(p / t + 1e-9) * t); };
 const ceilTick = p => { const t = tick(p); return r2(Math.ceil(p / t - 1e-9) * t); };
 
+// 執行紀錄是公開的：只印錯誤種類。原本的訊息在回覆壞掉時，會帶到內容的片段
+const errKind = e => [(e && e.name) || '錯誤', (String((e && e.message) || '').match(/^HTTP \d{3}/) || [])[0]].filter(Boolean).join(' ');
 async function getJson(url, opt = {}, tries = 3) {
   let last;
   for (let k = 0; k < tries; k++) {
@@ -63,11 +65,11 @@ async function universe() {
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
     for (const r of twse) if (/^[1-9]\d{3}$/.test(r.Code) && num(r.TradeVolume) >= 300e3 && num(r.ClosingPrice) >= 10) list.set(r.Code, { code: r.Code, name: r.Name.trim(), mkt: 'tse' });
-  } catch (e) { console.log('證交所清單失敗', e.message); }
+  } catch (e) { console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
     for (const r of tpex) if (/^[1-9]\d{3}$/.test(r.SecuritiesCompanyCode) && (num(r.TradingShares) || 0) >= 300e3 && num(r.Close) >= 10) list.set(r.SecuritiesCompanyCode, { code: r.SecuritiesCompanyCode, name: r.CompanyName.trim(), mkt: 'otc' });
-  } catch (e) { console.log('櫃買清單失敗', e.message); }
+  } catch (e) { console.log('櫃買清單失敗', errKind(e)); }
   return list;
 }
 
@@ -263,7 +265,7 @@ async function main() {
         const st = j.pushed === today ? '推播平台已接受' : j.push && j.push.id === today ? { failed: '推播失敗，Worker 會補送到上限', unknown: '不確定推播有沒有送到', sending: '推播送出中或紀錄沒寫完' }[j.push.status] || j.push.status : '還沒有推播紀錄';
         console.log(`今天的名單已經存在 Worker（${st}），這次排程不重新計算`); return;
       }
-    } catch (e) { console.log('拿不到持倉：', e.message); }
+    } catch (e) { console.log('拿不到持倉：', errKind(e)); }
   } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
 
   // 2) 大盤
@@ -379,5 +381,5 @@ async function main() {
   }
 }
 
-if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error('掃描失敗', errKind(e)); process.exit(1); });
 module.exports = { main, publicOut, parseDaily, updatePos, ymd, yahooDaily, viaProxy, pool, num };

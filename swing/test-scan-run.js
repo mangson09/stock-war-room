@@ -33,32 +33,32 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
     const code = process.exitCode; process.exitCode = 0;
     return { log: lines.join('\n'), code };
   }
-  let E = mk({ swing: { positions: [pos({ chk: 'stale', err: '舊' })], closed: [], rev: 'r' } }), r = await scan(E);
+  let E = mk({ beat: { at: 8e15 }, swing: { positions: [pos({ chk: 'stale', err: '舊' })], closed: [], rev: 'r' } }), r = await scan(E);
   ok('正常：持倉更新、待核對解除、推播一次', !r.code && /推播平台已接受/.test(r.log) && E.kv.swing.positions[0].lastDate === day(0) && !E.kv.swing.positions[0].chk && E.sent.length === 1, [r, E.kv.swing.positions]);
   ok('公開執行紀錄：沒有持倉代號、名稱、限價', !/9999|測試|限價|777/.test(r.log), r.log);
   r = await scan(E, true);
   ok('已送出：備援排程寫明平台已接受，不重跑', /推播平台已接受/.test(r.log) && E.calls === 0, r);
   for (const [tg, word] of [['fail', /推播失敗/], ['reset', /不確定推播有沒有送到/]]) {
-    E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
+    E = mk({ beat: { at: 8e15 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
     ok(`名單存好但${tg === 'fail' ? '推播失敗' : '結果不明'}：紀錄不會寫「已經送過」`, /已存好/.test(a.log) && !/平台已接受/.test(a.log) && word.test(b.log) && !/已經送過|平台已接受/.test(b.log), [a, b]);
   }
-  E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
   ok('讀不到持倉：每筆標先核對，不會寫「都在停損線上」', E.kv.swing.positions[0].chk === 'stale' && /讀不到持倉/.test(E.kv.swing.positions[0].err) && !/都在停損線上面|正常/.test(E.sent[0]) && /先核對/.test(E.sent[0]), [r, E.kv.swing.positions, E.sent]);
-  E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' } });
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [pos()], closed: [], rev: 'r' } });
   E.mid = async () => { E.kv.swing.positions[0] = { ...E.kv.swing.positions[0], chk: 'restored', rs: 'L2', err: '還原', stop: 77 }; E.kv.swing.rev = 'r2'; };
   r = await scan(E);
   ok('抓行情的途中資料被還原：這次的結果不能解除「先核對」', E.kv.swing.positions[0].chk === 'restored' && E.kv.swing.positions[0].stop === 77, E.kv.swing.positions);
   E.mid = null; r = await scan(E);
   ok('下一次讀過還原後的持倉才解除', !E.kv.swing.positions[0].chk && E.kv.swing.positions[0].stop > 77, E.kv.swing.positions);
-  E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
   ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
   // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
   const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
-  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);
   ok('處理帳：名單跟 Worker 拿，8 檔都有算，執行紀錄沒有代號和名稱', hold().length === 8 && hold().every(h => h.close > 0 && /範例/.test(h.name)) && !E.kv.swing.scan.holdErr && !NAMES.test(r.log), [hold(), r.log]);
-  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '' }); r = await scan(E);
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '' }); r = await scan(E);
   ok('處理帳：名單沒設定，掃描照存、寫明沒設定', !hold().length && /還沒設定/.test(E.kv.swing.scan.holdErr) && /還沒設定/.test(r.log), [E.kv.swing.scan, r.log]);
-  E = mk({ swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '9001 範例一 上市,亂寫 9002' }); r = await scan(E);
+  E = mk({ beat: { at: 8e15 }, swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '9001 範例一 上市,亂寫 9002' }); r = await scan(E);
   ok('處理帳：有一筆看不懂，其他照算並寫明', hold().length === 1 && /看不懂/.test(E.kv.swing.scan.holdErr) && !NAMES.test(r.log), [E.kv.swing.scan.holdErr, r.log]);
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`); process.exit(bad ? 1 : 0);
 })();

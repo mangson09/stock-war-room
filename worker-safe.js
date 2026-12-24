@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24d';
+const VERSION = 'safe-2026-12-24e';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -38,6 +38,12 @@ async function keyOk(request, env) {
   for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
   return d === 0;
 }
+// 執行紀錄只留錯誤種類，不留原本的訊息（可能帶到持倉內容）。跟 worker.js 的同名函式一樣，改這裡要一起改
+function errKind(e) {
+  const m = String((e && e.message) || ''), code = (m.match(/(?:HTTP|failed:) (\d{3})\b/) || [])[1];
+  const at = String((e && e.stack) || '').split('\n').map(l => (l.match(/^\s*at (?:async )?([\w.$]+) \(/) || [])[1]).filter(Boolean).slice(0, 3);
+  return [(e && e.name) || '錯誤', code && 'HTTP ' + code, e && e.unknown && '結果不明', e && e.locked && '停用中或過了期限', at.length && `（${at.join(' < ')}）`].filter(Boolean).join(' ');
+}
 const jsonRes = (cors, o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 // 需要密碼的功能共用：沒設定好或密碼不對就回錯誤，通過回傳 null
 async function guard(request, env, cors, needKv = true) {
@@ -49,78 +55,83 @@ async function guard(request, env, cors, needKv = true) {
 
 export default {
   async fetch(request, env) {
-    const cors = corsOf(request), res = (o, status = 200) => jsonRes(cors, o, status);
-    if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
-    const url = new URL(request.url), path = url.pathname;
-    if (path === '/version') {      // 打開這個網址就能確認：記號寫好了沒。寫好了才可以換回正常版
-      let ok = false;
-      try { await mark(env); ok = !!(await env.KV.get('safeMode')); } catch (e) { /* 寫不進去就回報還沒 */ }
-      return res({ ver: VERSION, mode: ok ? '停用中，記號已寫好' : '停用中，但記號還沒寫好，先不要換回正常版' });
-    }
-    if (/^\/(test|backup|analyze|alerts|fugle|swing|radar|orders)/.test(path)) {
-      const no = await guard(request, env, cors);
-      if (no) return no;
-      if (request.method === 'GET' && (path === '/swing' || path === '/swing/state')) return res(await swingState(env));
-      if (request.method === 'GET' && path === '/orders') { const o = (await env.KV.get('orders', 'json')) || { rows: [] }; return res({ ...o, chk: 'safe' }); }
-      if (request.method === 'GET' && path === '/radar/state') return res({ radar: null, prev: null });
-      if (request.method === 'GET' && path === '/backup/export') {
-        const key = url.searchParams.get('key');
-        if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
-        const b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now());
-        return b ? res(b) : res({ error: '找不到這份備份' }, 404);
-      }
-      if (request.method === 'GET' && path === '/backup/list') return res({ list: (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })) });
-      return res({ error: NOTE, safe: true }, 503);
-    }
-
-    const target = url.searchParams.get('url');
-    if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
-
-    let u;
-    try { u = new URL(target); } catch (e) { return new Response('網址格式錯誤', { status: 400, headers: cors }); }
-    if (u.protocol !== 'https:' || u.port || !Object.hasOwn(ALLOWED, u.hostname) || !u.pathname.startsWith(ALLOWED[u.hostname])) {
-      return new Response('不允許的網站', { status: 403, headers: cors });
-    }
-    // 只給自己的網頁，或帶密碼的 GitHub 掃描用。（Origin 可以被程式假造，所以這只擋一般濫用，不能當成密碼）
-    if (request.method !== 'GET' || !(PAGE_ORIGINS.includes(request.headers.get('Origin')) || await keyOk(request, env))) {
-      return new Response('不允許', { status: 403, headers: cors });
-    }
-
-    const isLive = u.hostname === 'mis.twse.com.tw';
-    const isDaily = ['openapi.twse.com.tw', 'www.tpex.org.tw', 'tw.stock.yahoo.com'].includes(u.hostname);
-    let upstream;
-    try {
-      upstream = await fetch(u.toString(), {
-        headers: {
-          'User-Agent': UA,
-          'Accept': 'application/json,text/html,text/plain,*/*',
-          ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
-        },
-        // 即時價快取 5 秒、K 線快取 60 秒、每日成交資料快取 10 分鐘，減少重複抓取
-        cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
-      });
-    } catch (e) {
-      // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
-      return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
-    }
-
-    const body = await upstream.arrayBuffer();
-    return new Response(body, {
-      status: upstream.status,
-      headers: {
-        ...cors,
-        'Content-Type': upstream.headers.get('Content-Type') || 'application/json; charset=utf-8',
-        'Cache-Control': `public, max-age=${isLive ? 5 : 60}`,
-      },
-    });
+    try { return await handle(request, env); }
+    catch (e) { console.log('網頁請求錯誤', errKind(e)); return jsonRes(corsOf(request), { error: '讀資料時出錯，這次沒有完成。請先用券商 App 核對' }, 500); }
   },
 
   async scheduled(event, env, ctx) {
     // 留下記號：之後換回正常版時，停用之前和停用期間的事件不會補發
-    ctx.waitUntil(mark(env).catch(e => console.log('安全模式記號寫不進去，下一分鐘再試', e.message)));
-    ctx.waitUntil(notice(env, event.scheduledTime || Date.now()).catch(e => console.log('安全模式提醒錯誤', e.message)));
+    ctx.waitUntil(mark(env).catch(e => console.log('安全模式記號寫不進去，下一分鐘再試', errKind(e))));
+    ctx.waitUntil(notice(env, event.scheduledTime || Date.now()).catch(e => console.log('安全模式提醒錯誤', errKind(e))));
   },
 };
+
+async function handle(request, env) {
+  const cors = corsOf(request), res = (o, status = 200) => jsonRes(cors, o, status);
+  if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+  const url = new URL(request.url), path = url.pathname;
+  if (path === '/version') {      // 打開這個網址就能確認：記號寫好了沒。寫好了才可以換回正常版
+    let ok = false;
+    try { await mark(env); ok = !!(await env.KV.get('safeMode')); } catch (e) { /* 寫不進去就回報還沒 */ }
+    return res({ ver: VERSION, mode: ok ? '停用中，記號已寫好' : '停用中，但記號還沒寫好，先不要換回正常版' });
+  }
+  if (/^\/(test|backup|analyze|alerts|fugle|swing|radar|orders)/.test(path)) {
+    const no = await guard(request, env, cors);
+    if (no) return no;
+    if (request.method === 'GET' && (path === '/swing' || path === '/swing/state')) return res(await swingState(env));
+    if (request.method === 'GET' && path === '/orders') { const o = (await env.KV.get('orders', 'json')) || { rows: [] }; return res({ ...o, chk: 'safe' }); }
+    if (request.method === 'GET' && path === '/radar/state') return res({ radar: null, prev: null });
+    if (request.method === 'GET' && path === '/backup/export') {
+      const key = url.searchParams.get('key');
+      if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
+      const b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now());
+      return b ? res(b) : res({ error: '找不到這份備份' }, 404);
+    }
+    if (request.method === 'GET' && path === '/backup/list') return res({ list: (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })) });
+    return res({ error: NOTE, safe: true }, 503);
+  }
+
+  const target = url.searchParams.get('url');
+  if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
+
+  let u;
+  try { u = new URL(target); } catch (e) { return new Response('網址格式錯誤', { status: 400, headers: cors }); }
+  if (u.protocol !== 'https:' || u.port || !Object.hasOwn(ALLOWED, u.hostname) || !u.pathname.startsWith(ALLOWED[u.hostname])) {
+    return new Response('不允許的網站', { status: 403, headers: cors });
+  }
+  // 只給自己的網頁，或帶密碼的 GitHub 掃描用。（Origin 可以被程式假造，所以這只擋一般濫用，不能當成密碼）
+  if (request.method !== 'GET' || !(PAGE_ORIGINS.includes(request.headers.get('Origin')) || await keyOk(request, env))) {
+    return new Response('不允許', { status: 403, headers: cors });
+  }
+
+  const isLive = u.hostname === 'mis.twse.com.tw';
+  const isDaily = ['openapi.twse.com.tw', 'www.tpex.org.tw', 'tw.stock.yahoo.com'].includes(u.hostname);
+  let upstream;
+  try {
+    upstream = await fetch(u.toString(), {
+      headers: {
+        'User-Agent': UA,
+        'Accept': 'application/json,text/html,text/plain,*/*',
+        ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
+      },
+      // 即時價快取 5 秒、K 線快取 60 秒、每日成交資料快取 10 分鐘，減少重複抓取
+      cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
+    });
+  } catch (e) {
+    // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
+    return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
+  }
+
+  const body = await upstream.arrayBuffer();
+  return new Response(body, {
+    status: upstream.status,
+    headers: {
+      ...cors,
+      'Content-Type': upstream.headers.get('Content-Type') || 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${isLive ? 5 : 60}`,
+    },
+  });
+}
 
 async function mark(env) { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now(), why: 'safe' })); }
 async function privateData(env) {

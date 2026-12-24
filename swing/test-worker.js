@@ -19,7 +19,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   const log = console.log, realTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);     // 程式裡「等 1 秒再寫」不用真的等
   let n = 0, bad = 0;
-  const env0 = (swing, kv = { swing }) => ({ kv, BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', KV: { get: async (k, t) => (kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(kv[k])) : kv[k]), put: async (k, v) => { try { kv[k] = JSON.parse(v); } catch (e) { kv[k] = v; } } } });
+  const env0 = (swing, kv = { swing }) => ({ kv: Object.assign(kv, { beat: { at: 8e15 } }),      // 排程正常
+     BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', KV: { get: async (k, t) => (kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(kv[k])) : kv[k]), put: async (k, v) => { try { kv[k] = JSON.parse(v); } catch (e) { kv[k] = v; } } } });
   // seq = [[日期, 時間, 行情（null = 這檔沒資料）, 其他設定]]，每個時間點連跑兩分鐘，檢查會不會重複
   async function run(pos, seq, o = {}) {
     const env = env0({ positions: [].concat(pos) }), sent = [];

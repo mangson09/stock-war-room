@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-24-b6';
+const VERSION = '2026-12-24-b7';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -47,6 +47,13 @@ async function keyOk(request, env) {
   for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
   return d === 0;
 }
+// 執行紀錄只留「哪一步、什麼種類的錯誤」。原本的錯誤訊息可能帶到股票代號，資料壞掉時還會帶到持倉內容的片段
+//   跟 worker-safe.js 的同名函式一樣，改這裡要一起改
+function errKind(e) {
+  const m = String((e && e.message) || ''), code = (m.match(/(?:HTTP|failed:) (\d{3})\b/) || [])[1];
+  const at = String((e && e.stack) || '').split('\n').map(l => (l.match(/^\s*at (?:async )?([\w.$]+) \(/) || [])[1]).filter(Boolean).slice(0, 3);
+  return [(e && e.name) || '錯誤', code && 'HTTP ' + code, e && e.unknown && '結果不明', e && e.locked && '停用中或過了期限', at.length && `（${at.join(' < ')}）`].filter(Boolean).join(' ');
+}
 const jsonRes = (cors, o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 // 需要密碼的功能共用：沒設定好或密碼不對就回錯誤，通過回傳 null
 async function guard(request, env, cors, needKv = true) {
@@ -61,8 +68,15 @@ async function guard(request, env, cors, needKv = true) {
 // 停用記號 safeMode：維護模式、安全退回版、或發現排程中斷過，都會留下。記號還在就視同停用，
 //   要等 resumeFromSafe 把舊事件清完、刪掉記號，提醒和資料接收才一起恢復
 const inMaint = env => env.MAINT === '維護中';
-async function frozen(env) { return inMaint(env) ? { maint: true } : (await env.KV.get('safeMode')) ? { safe: true } : beatGap(await env.KV.get('beat', 'json'), Date.now()) ? { gap: true } : null; }
-const frozenMsg = f => (f.gap ? '排程中斷過，提醒可能沒有在跑。請等 1～2 分鐘再試；一直這樣，就到 Cloudflare 檢查排程' : f.maint ? '維護模式中：資料只能看，所有提醒都停用。要恢復，請到 Cloudflare 刪掉 MAINT 變數' : '剛從停用恢復，正在清掉舊提醒，請等 1～2 分鐘再試');
+//   beat 從來沒有寫過 = 剛裝好、排程還沒跑過第一次檢查，也不收修改（first）。rescue = 人工救回開始了、還沒核對完
+async function frozen(env) {
+  if (inMaint(env)) return { maint: true };
+  const mark = await env.KV.get('safeMode');
+  if (mark) return { safe: true, ...(/"why":"rescue"/.test(mark) ? { rescue: true } : {}) };
+  const b = await env.KV.get('beat', 'json');
+  return !b ? { gap: true, first: true } : beatGap(b, Date.now()) ? { gap: true, at: b.at } : null;
+}
+const frozenMsg = f => (f.rescue ? '人工救回還沒完成，提醒先不恢復。請到波段帳頁「⚙ 設定」選同一份備份檔，把還沒貼好的補完，或按「放棄這次救回」' : f.first ? '新版剛裝好，排程還沒跑過第一次檢查，提醒還沒開始。請等 1～2 分鐘；一直這樣，就到 Cloudflare 檢查排程（Cron Triggers）' : f.gap ? '排程中斷過，提醒可能沒有在跑。請等 1～2 分鐘再試；一直這樣，就到 Cloudflare 檢查排程' + (f.at ? `。最後一次執行是 ${fmt(f.at, true)}` : '') : f.maint ? '維護模式中：資料只能看，所有提醒都停用。要恢復，請到 Cloudflare 刪掉 MAINT 變數' : '剛從停用恢復，正在清掉舊提醒，請等 1～2 分鐘再試');
 
 // 排程心跳：平日 08:30～14:00 每 2 分鐘記一次（一天約 165 次寫入）。中間斷了超過 6 分鐘 = 可能停用過，沒有留下記號也照停用處理
 //   這是補救：6 分鐘以內、收盤後到隔天早上的停用看不出來，所以計畫中的停用還是要確認 /version 顯示「記號已寫好」
@@ -75,8 +89,9 @@ function beatGap(b, now) {
 }
 async function wasStopped(env, now) {
   const p = twParts(now), b = await env.KV.get('beat', 'json'), on = beatOn(p, BEAT_TO);
-  if (beatGap(b, now) || (!b && on && p.min >= BEAT_FROM + 7)) return true;      // 從來沒有心跳（剛裝好新版）也先清一次
-  if (on && !(b && now - b.at < 110000)) await putKV(env, 'beat', JSON.stringify({ at: now })).catch(e => console.log('心跳寫不進去', e.message));
+  if (!b) return 'init';      // 從來沒有心跳 = 剛裝好新版：不管幾點都先清一次，清完才算開始運作
+  if (beatGap(b, now)) return 'gap';
+  if (on && !(b && now - b.at < 110000)) await putKV(env, 'beat', JSON.stringify({ at: now })).catch(e => console.log('心跳寫不進去', errKind(e)));
   return false;
 }
 
@@ -85,92 +100,106 @@ async function everyMinute(env, now, ctx) {
   if (env.KV) {
     let mark = await env.KV.get('safeMode');
     if (inMaint(env)) {
-      if (!mark) await putKV(env, 'safeMode', JSON.stringify({ at: now, why: 'maint' })).catch(e => console.log('停用記號寫不進去，下一分鐘再試', e.message));
+      if (!mark) await putKV(env, 'safeMode', JSON.stringify({ at: now, why: 'maint' })).catch(e => console.log('停用記號寫不進去，下一分鐘再試', errKind(e)));
       return lockWarn(env, now);
     }
-    if (!mark && await wasStopped(env, now)) { await putKV(env, 'safeMode', JSON.stringify({ at: now, why: 'gap' })); mark = true; }
+    const stop = mark ? '' : await wasStopped(env, now);
+    if (stop) { mark = JSON.stringify({ at: now, why: stop }); await putKV(env, 'safeMode', mark); }
     if (mark) {
-      try { await resumeFromSafe(env, now); } catch (e) { console.log('恢復時清理失敗，下一分鐘重做', e.message); await lockWarn(env, now); }
+      try {
+        // 人工救回開始了、還沒核對完：不恢復。計畫讀不出來也一樣（會丟出錯誤）
+        const plan = await env.KV.get('rescue', 'json');
+        if (plan && !(await rescueDone(env, plan))) {
+          if (!/"why":"rescue"/.test(mark)) await putKV(env, 'safeMode', JSON.stringify({ at: now, why: 'rescue' }));
+          return lockWarn(env, now);
+        }
+        await resumeFromSafe(env, now);
+      } catch (e) { console.log('恢復時清理失敗，下一分鐘重做', errKind(e)); await lockWarn(env, now); }
       return;
     }
   }
   const jobs = [['監控股', runCheck], ['波段盤中', swingIntraday], ['波段開盤前', swingMorning], ['波段補跑', swingKick], ['處理帳掛單價', ordersWatch],
     ['雷達補跑', radarKick], ['雷達盯盤', radarWatch], ['報告補送', reportRetry], ['恢復通知', resumeNotice], ['每日備份', backupDaily]];
-  for (const [name, f] of jobs) ctx.waitUntil(f(env, now).catch(e => console.log(name + '錯誤', e && e.stack || e)));
+  for (const [name, f] of jobs) ctx.waitUntil(f(env, now).catch(e => console.log(name + '錯誤', errKind(e))));
 }
 
 export default {
   // ── 1. 網頁來的請求 ──
   async fetch(request, env, ctx) {
-    const cors = corsOf(request);
-    if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
-
-    const url = new URL(request.url);
-    // 線上是哪一版（只回版本，不含任何個人資料）
-    if (url.pathname === '/version') { const f = env.KV ? await frozen(env) : null; return jsonRes(cors, { ver: VERSION, mode: !f ? '正常' : f.maint ? '維護中' : '恢復中' }); }
-    // 推播測試：波段帳頁「⚙ 設定」的按鈕（要密碼）
-    if (url.pathname === '/test') return testPush(request, env, cors);
-    // 私人資料備份與還原（要密碼）
-    if (url.pathname.startsWith('/backup')) return backupApi(request, url, env, cors);
-    // 「送 Claude 分析」和它的紀錄：真正的網址放在 Cloudflare 機密變數，不寫在公開網頁
-    if (url.pathname === '/analyze' || url.pathname === '/alerts') return relayApi(request, url, env, cors);
-    // 富果即時 K 線：API Key 只在這裡加上去，不會出現在網頁或 GitHub
-    if (url.pathname === '/fugle') return fugleCandles(request, url, env, cors);
-    // 波段帳：持倉、收盤名單（要密碼 WAR_KEY）
-    if (url.pathname.startsWith('/swing')) return swingApi(request, url, env, cors);
-    // 總經雷達：綜合燈號＋下一步（要密碼 WAR_KEY）
-    if (url.pathname.startsWith('/radar')) return radarApi(request, url, env, cors);
-    // 處理帳掛單價：每天算好的第一批／第二批／保留線／停損，碰到就推播（要密碼 WAR_KEY）
-    if (url.pathname === '/orders') return ordersApi(request, env, cors);
-
-    const target = url.searchParams.get('url');
-    if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
-
-    let u;
-    try { u = new URL(target); } catch (e) { return new Response('網址格式錯誤', { status: 400, headers: cors }); }
-    if (u.protocol !== 'https:' || u.port || !Object.hasOwn(ALLOWED, u.hostname) || !u.pathname.startsWith(ALLOWED[u.hostname])) {
-      return new Response('不允許的網站', { status: 403, headers: cors });
-    }
-    // 只給自己的網頁，或帶密碼的 GitHub 掃描用。（Origin 可以被程式假造，所以這只擋一般濫用，不能當成密碼）
-    if (request.method !== 'GET' || !(PAGE_ORIGINS.includes(request.headers.get('Origin')) || await keyOk(request, env))) {
-      return new Response('不允許', { status: 403, headers: cors });
-    }
-
-    const isLive = u.hostname === 'mis.twse.com.tw';
-    const isDaily = ['openapi.twse.com.tw', 'www.tpex.org.tw', 'tw.stock.yahoo.com'].includes(u.hostname);
-    let upstream;
-    try {
-      upstream = await fetch(u.toString(), {
-        headers: {
-          'User-Agent': UA,
-          'Accept': 'application/json,text/html,text/plain,*/*',
-          ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
-        },
-        // 即時價快取 5 秒、K 線快取 60 秒、每日成交資料快取 10 分鐘，減少重複抓取
-        cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
-      });
-    } catch (e) {
-      // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
-      return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
-    }
-
-    const body = await upstream.arrayBuffer();
-    return new Response(body, {
-      status: upstream.status,
-      headers: {
-        ...cors,
-        'Content-Type': upstream.headers.get('Content-Type') || 'application/json; charset=utf-8',
-        'Cache-Control': `public, max-age=${isLive ? 5 : 60}`,
-      },
-    });
+    try { return await handle(request, env, ctx); }
+    catch (e) { console.log('網頁請求錯誤', errKind(e)); return jsonRes(corsOf(request), { error: 'Worker 讀寫資料時出錯，這次沒有完成。請等 1 分鐘再試；一直這樣，就先用券商 App 核對' }, 500); }
   },
 
   // ── 2. Cloudflare 排程叫醒（每分鐘；收盤後只是很快看一眼就結束） ──
   async scheduled(event, env, ctx) {
     const now = Math.max(event.scheduledTime || 0, Date.now());      // 排程晚到時，用真正的時間判斷有沒有過期限
-    ctx.waitUntil(everyMinute(env, now, ctx).catch(e => console.log('排程錯誤', e && e.stack || e)));
+    ctx.waitUntil(everyMinute(env, now, ctx).catch(e => console.log('排程錯誤', errKind(e))));
   },
 };
+
+async function handle(request, env, ctx) {
+  const cors = corsOf(request);
+  if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+
+  const url = new URL(request.url);
+  // 線上是哪一版（只回版本，不含任何個人資料）
+  if (url.pathname === '/version') { const f = env.KV ? await frozen(env) : null; return jsonRes(cors, { ver: VERSION, mode: !f ? '正常' : f.maint ? '維護中' : '恢復中' }); }
+  // 推播測試：波段帳頁「⚙ 設定」的按鈕（要密碼）
+  if (url.pathname === '/test') return testPush(request, env, cors);
+  // 私人資料備份與還原（要密碼）
+  if (url.pathname.startsWith('/backup')) return backupApi(request, url, env, cors);
+  // 「送 Claude 分析」和它的紀錄：真正的網址放在 Cloudflare 機密變數，不寫在公開網頁
+  if (url.pathname === '/analyze' || url.pathname === '/alerts') return relayApi(request, url, env, cors);
+  // 富果即時 K 線：API Key 只在這裡加上去，不會出現在網頁或 GitHub
+  if (url.pathname === '/fugle') return fugleCandles(request, url, env, cors);
+  // 波段帳：持倉、收盤名單（要密碼 WAR_KEY）
+  if (url.pathname.startsWith('/swing')) return swingApi(request, url, env, cors);
+  // 總經雷達：綜合燈號＋下一步（要密碼 WAR_KEY）
+  if (url.pathname.startsWith('/radar')) return radarApi(request, url, env, cors);
+  // 處理帳掛單價：每天算好的第一批／第二批／保留線／停損，碰到就推播（要密碼 WAR_KEY）
+  if (url.pathname === '/orders') return ordersApi(request, env, cors);
+
+  const target = url.searchParams.get('url');
+  if (!target) return new Response('戰情室代理運作中 ✅', { headers: { ...cors, ...TEXT } });
+
+  let u;
+  try { u = new URL(target); } catch (e) { return new Response('網址格式錯誤', { status: 400, headers: cors }); }
+  if (u.protocol !== 'https:' || u.port || !Object.hasOwn(ALLOWED, u.hostname) || !u.pathname.startsWith(ALLOWED[u.hostname])) {
+    return new Response('不允許的網站', { status: 403, headers: cors });
+  }
+  // 只給自己的網頁，或帶密碼的 GitHub 掃描用。（Origin 可以被程式假造，所以這只擋一般濫用，不能當成密碼）
+  if (request.method !== 'GET' || !(PAGE_ORIGINS.includes(request.headers.get('Origin')) || await keyOk(request, env))) {
+    return new Response('不允許', { status: 403, headers: cors });
+  }
+
+  const isLive = u.hostname === 'mis.twse.com.tw';
+  const isDaily = ['openapi.twse.com.tw', 'www.tpex.org.tw', 'tw.stock.yahoo.com'].includes(u.hostname);
+  let upstream;
+  try {
+    upstream = await fetch(u.toString(), {
+      headers: {
+        'User-Agent': UA,
+        'Accept': 'application/json,text/html,text/plain,*/*',
+        ...(isLive ? { 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } : {}),
+      },
+      // 即時價快取 5 秒、K 線快取 60 秒、每日成交資料快取 10 分鐘，減少重複抓取
+      cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
+    });
+  } catch (e) {
+    // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
+    return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
+  }
+
+  const body = await upstream.arrayBuffer();
+  return new Response(body, {
+    status: upstream.status,
+    headers: {
+      ...cors,
+      'Content-Type': upstream.headers.get('Content-Type') || 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${isLive ? 5 : 60}`,
+    },
+  });
+}
 
 // ══════════════════════════════════════════════
 // 富果（Fugle）即時 K 線轉接
@@ -396,7 +425,7 @@ function quoteDoubt(t, now) {
   return '';
 }
 // seen（可省略）= 收集「今天有可用行情」的代號，包含剛好這一刻沒成交的；t00 = 大盤今天有行情
-async function fetchLive(now0, stocks, seen = new Set()) {
+async function fetchLive(now0, stocks, seen = new Set(), blank = new Set()) {
   if (!stocks.length) return {};
   let now = now0;
   const ex = [...stocks.map(s => s.mis), 'tse_t00.tw'].join('|');
@@ -412,10 +441,41 @@ async function fetchLive(now0, stocks, seen = new Set()) {
     if (m.c === 't00') { if (t && dayStart(t) === dayStart(now)) seen.add('t00'); continue; }
     if (quoteDoubt(t, now)) { if (t && t <= now + AHEAD && dayStart(t) === dayStart(now)) seen.add('today'); continue; }
     seen.add(m.c);
-    if (z == null) continue;
+    if (z == null) { blank.add(m.c); continue; }
     out[m.c] = { z, h: num(m.h), l: num(m.l), t };
   }
   return out;
+}
+// 今天到底有沒有開盤？整批行情都停在以前的日子時才需要問。
+//   fresh = 這一輪真的看到今天的行情，記在 KV 的 mkt（一天一次），三個檢查共用
+//   'open' = 今天看過行情，或第二個來源（Yahoo 加權指數）說有開盤：現在是來源倒退，要請你核對
+//   'shut' = 兩個來源都說沒開盤（休市），或還沒到 13:20，先不吵。'unknown' = 到 13:25 還是不能確定
+async function yahooOpen(now) {
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=5d', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    const t = ((((await r.json()).chart || {}).result || [])[0] || {}).timestamp || [];
+    return t.length ? todayYmd(t[t.length - 1] * 1000) === todayYmd(now) : null;
+  } catch (e) { return null; }
+}
+async function sourceState(env, now, fresh) {
+  const day = todayYmd(now), min = twParts(now).min, m0 = await env.KV.get('mkt', 'json'), m = m0 && m0.day === day ? m0 : null;
+  const save = open => putKV(env, 'mkt', JSON.stringify({ day, open })).catch(e => console.log('開盤紀錄寫不進去', errKind(e)));
+  if (fresh || (m && m.open)) { if (!m || !m.open) await save(true); return 'open'; }
+  if (m || min < 800) return 'shut';
+  const y = await yahooOpen(now);
+  if (y !== null) { await save(y); return y ? 'open' : 'shut'; }
+  return min >= 805 && min < CLOSE_MIN ? 'unknown' : 'shut';
+}
+const MAYBE_HOLIDAY = '兩個行情來源都查不到今天有沒有開盤，也可能是休市。';
+// 時間是新的、成交價卻一直空白：13:15 起連續 10 分鐘都沒有，才算沒行情（剛好一兩分鐘沒成交是正常的）
+function blankLong(box, today, blank, now) {
+  if (twParts(now).min < 795) return [];
+  if (!box.nz || box.nz.day !== today) box.nz = { day: today, c: {} };
+  const c = box.nz.c;
+  for (const k of Object.keys(c)) if (!blank.includes(k)) delete c[k];
+  for (const k of blank) if (!c[k]) c[k] = now;
+  if (!Object.keys(c).length) delete box.nz;
+  return blank.filter(k => now - c[k] >= 10 * 60000);
 }
 // 送 Telegram。三種結果：平台已接受（正常返回）、明確沒送到（丟錯誤）、不知道有沒有送到（丟錯誤，unknown = true）
 //   明確沒送到裡面只有「太忙」（429）會馬上再試，最多 3 次；逾時、斷線、對方主機錯誤（5xx）都可能其實送到了，不馬上重送
@@ -457,11 +517,34 @@ async function sendAlert(env, text, { until, t } = {}) {
 // 上一則不確定有沒有送到：只補「請核對」。只寫事件、日期、價格和狀態，不寫方向、比例、股數和下單時間，避免同一件事做兩次
 const checkText = (what, lines = [], where = '波段帳頁、處理帳頁') => [`🟡【請先核對】${what}`, '剛才有一則這件事的提醒，可能已經送到，也可能沒有。', '如果已經收到、已經處理過，就不要再做一次。', ...lines,
   `這是最後一次補送。請看${where}，並到券商 App 核對現在的持股、委託和價格，再自己決定。`, DISCLAIMER].join('\n');
-function doubtText(text, now = Date.now()) {
-  const head = text.split('\n')[0].split('｜').slice(0, 2).join('｜').replace(/^\S*?【/, '【').replace(/ 1\/3】/, '】').replace(/・(短線出場|出場訊號)】/, '】')
+// 標題拿掉動作用字，只留事實
+const plainHead = h => h.replace(/^\S*?【/, '【').replace(/ 1\/3】/, '】').replace(/・(短線出場|出場訊號)】/, '】')
     .replace('反彈減碼點', '1 小時翻多').replace('碰到減碼價', '碰到 1 小時翻多價').replace('週線減碼區', '週線壓力區').replace('日線出場價', '日線翻空價').replace('開盤前掛單', '開盤前提醒')
     .replace(/【[^】]*(賣|買|減碼|加碼|出場|1\/3|動作)[^】]*】/, '【價格提醒】');      // 以後新增的標題忘了換，也不會帶出動作
+function doubtText(text, now = Date.now()) {
+  const head = plainHead(text.split('\n')[0].split('｜').slice(0, 2).join('｜'));
   return checkText(`${fmt(now)} ${head}`);
+}
+// ── 同一個部位的出場動作，一天只叫你做一次 ──
+//   每個原因（滿 60 天、跌破停損、整點停損、到價）各有自己的紀錄，但要不要「叫你賣」一起看：
+//   同一天已經叫過、或可能已經送到過的，後面的新風險照樣告訴你，改成「先核對」，不再叫你掛一次。
+//   只有明確沒送到的（failed，或停用時作廢而且沒有 unsure），才可以重新叫你做
+const maybeSent = r => !!r && (!!r.unsure || !['failed', 'void'].includes(r.status));
+function asked(fired, today, re) {
+  return Object.keys(fired).some(k => fired[k] === today && re.test(k)) || Object.entries((fired.tr && fired.tr.day === today && fired.tr.k) || {}).some(([k, r]) => re.test(k) && maybeSent(r));
+}
+const swingAsked = (fired, today, id) => asked(fired, today, new RegExp(`^${id}:(close|exp)$`));
+async function askedToday(env, P) { const f = (await env.KV.get('swingFired', 'json')) || {}, d = todayYmd(Date.now()); return P.filter(p => swingAsked(f, d, p.id)).map(p => p.id); }
+const NO_DOUBLE = '先看券商 App：今天已經掛過、還在等成交的單，不要重複掛。';
+// 有效的掛單表裡有哪些股票：這些股票要不要賣，只由掛單表那邊講。監控名單的提醒只留事實，免得兩邊各叫你賣一次
+async function tableCodes(env, now) {
+  const o = await env.KV.get('orders', 'json').catch(() => null);
+  if (!o || !o.rows || o.chk || (Date.parse(todayYmd(now)) - Date.parse(o.date)) / 86400000 > ORDERS_MAX_AGE_DAYS) return new Set();
+  return new Set(o.rows.filter(r => r.b1 || r.b2 || r.stop).map(r => r.code));
+}
+function viaTable(text) {
+  const [h, ...L] = text.split('\n');
+  return [plainHead(h), ...L.filter(x => x !== DISCLAIMER && !/賣|買|1\/3|減碼|加碼|出場|動作/.test(x)), '這檔在掛單表裡，要不要處理以掛單表的提醒為準，不要因為這則另外再做一次。', DISCLAIMER].join('\n');
 }
 // 寫 KV：同一個 key 一秒只能寫一次，太密就先等；失敗再試一次，還是不行就丟出錯誤
 const lastPut = new Map();
@@ -521,7 +604,7 @@ function missGroups(head, codes, done) {
 function firedToday(fired, today) {
   const out = {};
   for (const k of Object.keys(fired || {})) if (fired[k] === today) out[k] = today;
-  for (const k of ['tr', 'exr', 'void', 'base', 'bar', 'risk']) if (fired && fired[k] && fired[k].day === today) out[k] = fired[k];
+  for (const k of ['tr', 'exr', 'void', 'base', 'bar', 'risk', 'nz']) if (fired && fired[k] && fired[k].day === today) out[k] = fired[k];
   if (fired && fired.pend && fired.pend.msgs) out.void = { day: today, list: Object.keys(fired.pend.msgs).map(k => ({ k, why: '舊版程式留下的提醒，無法重新核對' })).slice(-10) };
   return out;
 }
@@ -541,13 +624,13 @@ async function deliver(env, kvKey, fired, items, today, opt = {}) {
   if (go.length) {
     for (const [k] of go) tr[k] = tryBegin(tr[k], now);
     fired.tr = { day: today, k: tr };
-    try { await putKV(env, kvKey, JSON.stringify(fired)); } catch (e) { console.log('送出紀錄寫不進去，這一分鐘先不送', e.message); return; }
+    try { await putKV(env, kvKey, JSON.stringify(fired)); } catch (e) { console.log('送出紀錄寫不進去，這一分鐘先不送', errKind(e)); return; }
     for (const [k, text, m, was] of go) {
       try { await (tr[k].extra ? sendAlert(env, m.doubt || doubtText(text, now)) : sendAlert(env, tryHead(tr[k]) + text, m)); tryEnd(tr[k]); fired[k] = today; }
-      catch (e) { if (!e.locked) tryEnd(tr[k], e); else if (was) tr[k] = was; else delete tr[k]; console.log(e.message); }     // 停用中、過期限 = 沒有試，次數不算
+      catch (e) { if (!e.locked) tryEnd(tr[k], e); else if (was) tr[k] = was; else delete tr[k]; console.log('推播沒有成功', errKind(e)); }     // 停用中、過期限 = 沒有試，次數不算
     }
   } else if (JSON.stringify(fired) === before) return;
-  try { await putKV(env, kvKey, JSON.stringify(fired)); } catch (e) { console.log('推播紀錄寫不進去', e.message); }
+  try { await putKV(env, kvKey, JSON.stringify(fired)); } catch (e) { console.log('推播紀錄寫不進去', errKind(e)); }
 }
 
 // 收盤報告、雷達報告、早上提醒：「已算好存起來」和「已送出」分開記，key = swingPush、radarPush、morningPush
@@ -560,8 +643,8 @@ async function pushReport(env, key, id, makeText, { until = Infinity, force = fa
   if (pushing.has(key)) return { sent: false, status: 'wait' };
   pushing.add(key);
   try {
-    // 停用之前就算好、恢復之後才第一次送到的：資料照存，報告作廢（隔天開盤前提醒會照存好的資料講）
-    const rs = made === undefined || force ? null : await env.KV.get('resume', 'json');
+    // 停用之前就算好、恢復之後才第一次送到的：資料照存，報告作廢（強制重送也一樣）（隔天開盤前提醒會照存好的資料講）
+    const rs = made === undefined ? null : await env.KV.get('resume', 'json');
     if (rs && !(made > rs.at)) {
       const o = await env.KV.get(key, 'json');
       if (o && o.id === id) return { sent: false, status: o.status === 'sent' ? 'done' : 'void' };
@@ -579,7 +662,7 @@ async function pushReport(env, key, id, makeText, { until = Infinity, force = fa
       if (e.locked) { await putKV(env, key, JSON.stringify(old || { id: '' })); return { sent: false, status: 'locked' }; }
       tryEnd(rec, e); error = e.message;
     }
-    try { await putKV(env, key, JSON.stringify({ id, ...rec })); } catch (e) { console.log('推播紀錄寫不進去', e.message); }
+    try { await putKV(env, key, JSON.stringify({ id, ...rec })); } catch (e) { console.log('推播紀錄寫不進去', errKind(e)); }
     return { sent: !error, status: rec.status, error };
   } finally { pushing.delete(key); }
 }
@@ -604,7 +687,7 @@ async function reportRetry(env, now) {
   const age = iso => now - Date.parse(iso || 0), due = iso => age(iso) > 3 * 60000 && age(iso) < 6 * 3600000;
   const s = await swingLoad(env);
   if (s.scan && due(s.scanAt) && s.legacyPushed !== s.scan.date)
-    await pushReport(env, 'swingPush', s.scan.date, doubt => swingReport(env, s, doubt), { until: swingUntil(s), made: Date.parse(s.scan.made) });
+    await pushReport(env, 'swingPush', s.scan.date, async doubt => swingReport(env, s, doubt, await askedOn(env, s)), { until: swingUntil(s), made: Date.parse(s.scan.made) });
   const R = (await env.KV.get('radar', 'json')) || {}, c = R.cur;
   if (c && due(R.at) && (R.pushed || {})[c.date + ':' + c.mode] !== true)
     await pushReport(env, 'radarPush', c.date + ':' + c.mode, doubt => radarReport(env, c, doubt), { until: radarUntil(R), made: Date.parse(c.made) });
@@ -642,8 +725,9 @@ async function runCheck(env, now, opts = {}) {
   // 從安全退回版換回來：停用期間收完的 K 棒只記狀態，不補發
   const old = end => end <= (state.resumeAt || 0);
   const sigOf = ({ t, dir, entry, stop, targets }) => ({ t, dir, entry, stop, targets });
-  let live = null;
-  const seen = new Set();
+  const nth = sym => (sym.index ? sym.name : `監控名單第 ${stocks.findIndex(s => s.code === sym.code) + 1} 檔`);      // 執行紀錄不寫是哪一檔
+  let live = null, down = false;
+  const seen = new Set(), blank = new Set();
   const today = dateKey(now), useFugle = !!env.FUGLE_KEY;
   const hSlot = today + ':' + confirmed60Count(now, useFugle ? DELAY_FUGLE : DELAY_MIN);
   const dSlot = today + ':' + (twParts(now).min >= DAILY_CLOSE_MIN ? 'close' : 'pre');
@@ -671,15 +755,17 @@ async function runCheck(env, now, opts = {}) {
     const was = new Map(go.map(x => [x.id, tr[x.id]]));
     for (const x of go) tr[x.id] = tryBegin(tr[x.id], now);
     await save();
+    const table = go.length ? await tableCodes(env, now) : new Set();
     for (const x of go) {
       try {
-        const text = pendText(x, state, live, env, now);
+        let text = pendText(x, state, live, env, now);
+        if (x.code && table.has(x.code)) text = viaTable(text);
         const lim = { until: x.kind === 'd' || (x.kind === 'h' && now >= closeAt(now)) ? undefined : closeAt(now), t: (x.kind === 'live' && x.code) || x.kind === 'tg' ? ((live || {})[x.code] || {}).t : undefined };
         await (tr[x.id].extra ? sendAlert(env, doubtText(text, now)) : sendAlert(env, tryHead(tr[x.id]) + text, lim)); tryEnd(tr[x.id]);
         if (x.kind === 'live') state.fired[x.fk] = today; else queue = queue.filter(q => q !== x);
-      } catch (e) { if (!e.locked) tryEnd(tr[x.id], e); else if (was.get(x.id)) tr[x.id] = was.get(x.id); else delete tr[x.id]; log.push(e.message); }
+      } catch (e) { if (!e.locked) tryEnd(tr[x.id], e); else if (was.get(x.id)) tr[x.id] = was.get(x.id); else delete tr[x.id]; log.push('推播沒有成功 ' + errKind(e)); }
     }
-    try { await save(); } catch (e) { log.push('推播紀錄寫不進去：' + e.message); }
+    try { await save(); } catch (e) { log.push('推播紀錄寫不進去：' + errKind(e)); }
   };
 
   for (const sym of watch) {
@@ -718,7 +804,7 @@ async function runCheck(env, now, opts = {}) {
           try {
             const td = await fetchFugle60(env, sym.code);
             if (td.length) { const first = td[0].t; bars = bars.filter(b => b.t < first).concat(td.map(b => ({ ...b, fast: 1 }))); slow = false; }     // 回空的就當作沒有，不能縮短等待
-          } catch (e) { log.push(`${sym.name} 富果：${e.message}（這次改用 Yahoo）`); }
+          } catch (e) { log.push(`${nth(sym)} 富果：${errKind(e)}（這次改用 Yahoo）`); }
         }
         const done = confirmedOnly(bars, false, now), lastBar = done[done.length - 1];
         // 改用 Yahoo、最新一根還沒確認：10 分鐘後再查一次，不要等到下一個整點（最後一根沒有下一個整點）
@@ -735,15 +821,15 @@ async function runCheck(env, now, opts = {}) {
           }
         } else st.hSlot = slot;
       }
-    } catch (e) { log.push(`${sym.name}：${e.message}`); }
-    if (budget !== budgetBefore) { try { await save(); } catch (e) { log.push('暫存失敗：' + e.message); } }
+    } catch (e) { log.push(`${nth(sym)}：${errKind(e)}`); }
+    if (budget !== budgetBefore) { try { await save(); } catch (e) { log.push('暫存失敗：' + errKind(e)); } }
   }
 
   // （舊的「盤勢燈號」推播已拿掉：波段帳只看加權指數日線 Target Trend，大盤翻多／翻空時會另外通知）
   // 盤中即時價：碰到減碼價／跌破出場價（每檔每種每天只提醒一次）
   if (isMarketOpen(now) && twParts(now).min < CLOSE_MIN) {      // 13:30 收盤後不再發「碰到就賣」這類盤中動作
     try {
-      live = await fetchLive(now, stocks, seen);
+      live = await fetchLive(now, stocks, seen, blank);
       const zones = parseZones(env.ZONES);
       for (const sym of stocks) {
         const lv = live[sym.code], st = state.sym[sym.code];
@@ -775,17 +861,15 @@ async function runCheck(env, now, opts = {}) {
           add({ kind: 'tg', code: sym.code, tf, k, sig: st[tf + 'TgT'], p: tg[k] });
         }
       }
-    } catch (e) { log.push('即時價：' + e.message); seen.add('t00'); }
-    // 13:20 起：監控股沒有今天可用的行情，彙整一則待核。大盤和其他股票今天都沒行情 = 休市，不吵
-    if (twParts(now).min >= 800 && seen.size) {
+    } catch (e) { log.push('即時價：' + errKind(e)); down = true; }
+    // 13:20 起：監控股沒有今天可用的行情，彙整一則待核。確定休市才不吵
+    const src = !stocks.length ? 'shut' : down ? 'open' : await sourceState(env, now, seen.size > 0), long = blankLong(state, today, [...blank], now);
+    if (twParts(now).min >= 800 && src !== 'shut') {
       const done = [...Object.keys(state.fired).filter(k => state.fired[k] === today), ...Object.keys(tr).filter(k => k.endsWith(':' + today)).map(k => k.slice(5, -today.length - 1))];
-      let miss = stocks.map(s => s.code).filter(c => !seen.has(c));
-      if (miss.length) {      // 有效的掛單表裡的，那邊會自己提醒，不重複
-        const o = await env.KV.get('orders', 'json').catch(() => null);
-        if (o && o.rows && !o.chk && (Date.parse(todayYmd(now)) - Date.parse(o.date)) / 86400000 <= ORDERS_MAX_AGE_DAYS) miss = miss.filter(c => !o.rows.some(r => r.code === c));
-      }
+      let miss = stocks.map(s => s.code).filter(c => !seen.has(c) || long.includes(c));
+      if (miss.length) { const T = await tableCodes(env, now); miss = miss.filter(c => !T.has(c)); }      // 有效的掛單表裡的，那邊會自己提醒，不重複
       for (const [fk, codes] of missGroups('noq', miss, done))
-        instant.push({ id: `live:${fk}:${today}`, kind: 'live', code: '', fk, text: `🟡【處理帳・監控行情待核】到 13:20，這幾檔監控股沒有今天可用的行情：${codes.map(c => `${stocks.find(s => s.code === c).name} ${c}`).join('、')}\n今天盤中有沒有碰到翻多價、翻空價，不能確認，不代表沒有碰到。請到券商 App 核對。\n${DISCLAIMER}` });
+        instant.push({ id: `live:${fk}:${today}`, kind: 'live', code: '', fk, text: `🟡【處理帳・監控行情待核】到 13:20，這幾檔監控股沒有今天可用的行情：${codes.map(c => `${stocks.find(s => s.code === c).name} ${c}${long.includes(c) ? '（10 分鐘以上沒有成交價）' : ''}`).join('、')}\n${src === 'unknown' ? MAYBE_HOLIDAY + '\n' : ''}今天盤中有沒有碰到翻多價、翻空價，不能確認，不代表沒有碰到。請到券商 App 核對。\n${DISCLAIMER}` });
     }
   }
 
@@ -980,6 +1064,18 @@ async function backupApi(request, url, env, cors) {
   let b, D;
   try { b = await request.json(); } catch (e) { return jsonRes(cors, { error: '資料格式錯誤' }, 400); }
   if (b.confirm) return jsonRes(cors, { error: NO_ONLINE }, 409);
+  // 救回計畫（KV 的 rescue）：讀不到、從來沒開始、已經開始，三種要分清楚。讀不到就什麼都不判斷，也不蓋掉它
+  let plan0;
+  try { plan0 = await env.KV.get('rescue', 'json'); }
+  catch (e) { return jsonRes(cors, { error: '讀不到這次救回的紀錄，不能判斷貼好了沒有。先不要恢復提醒，也不要刪掉 MAINT 變數，等 1 分鐘再選一次檔案' }, 500); }
+  if (b.cancel) {      // 放棄：現在的資料要跟開始救回之前一樣（沒貼過，或已經貼回去）才可以
+    if (plan0) {
+      const w = await rescueWas(env);
+      if (w.swing !== plan0.was.swing || w.orders !== plan0.was.orders) return jsonRes(cors, { error: '現在的資料跟開始救回之前不一樣。先把當初留下的原始內容貼回 Cloudflare 的 KV，等 1 分鐘再按一次；或把這次救回貼完' }, 409);
+      await env.KV.delete('rescue');
+    }
+    return jsonRes(cors, { ok: true, cancelled: true });
+  }
   // 持倉和掛單表分開讀：一份壞掉，不能把另一份也當成沒有
   const bad = {}, read = async k => { try { return await env.KV.get(k, 'json'); } catch (e) { bad[k] = true; return null; } };
   const s = (await read('swing')) || {}, o0 = await read('orders');
@@ -1004,22 +1100,55 @@ async function backupApi(request, url, env, cors) {
     diff: { positions: diffRows(C.positions, D.positions, 'id', FIELDS), closed: diffRows(C.closed, D.closed, 'id', FIELDS),
       orders: diffRows((C.orders || { rows: [] }).rows, (O || { rows: [] }).rows, 'code', O_FIELDS), unsold: D.positions.filter(x => has(C.closed, x)).map(x => `${x.name} ${x.code}`) } };
   // match = 內容跟備份逐欄一樣（「先核對」標記和存表時間不算）
-  const part = (d, k) => { try { const x = cleanBackup({ app: 'war-room-backup', v: 1, data: { ...d, ...(k === 'orders' ? { positions: [], closed: [] } : { orders: null }) } }); return JSON.stringify(k === 'orders' ? x.orders && [x.orders.date, x.orders.rows] : [x.positions, x.closed]); } catch (e) { return 'bad'; } };
-  const match = { swing: !bad.swing && part(C, 'swing') === part(D, 'swing'), orders: raw || (!bad.orders && part(C, 'orders') === part(D, 'orders')) };
+  const match = { swing: !bad.swing && partOf(C, 'swing') === partOf(D, 'swing'), orders: raw || (!bad.orders && partOf(C, 'orders') === partOf(D, 'orders')) };
   // guard = 這次救回要貼的項目，是不是真的貼上、保護標記也在。內容一樣但標記不見，舊價位會直接變成提醒，不能說可以恢復
-  //   要貼哪幾項、編號是什麼，記在 KV 的 rescue（不含持股內容），恢復提醒時刪掉
-  const plan0 = inMaint(env) ? await read('rescue') : null, plan = plan0 && plan0.sum === sum ? plan0 : { sum, id: crypto.randomUUID() };
-  const kept = { swing: !plan.swing || (s.rev === plan.id && C.positions.every(p => p.chk === 'restored' && p.rs === plan.id)),
-    orders: !plan.orders || (D.orders ? !!C.orders && C.orders.chk === 'restored' && C.orders.rs === plan.id : !o0 && !bad.orders) };
-  const need = { swing: !match.swing || !kept.swing, orders: !match.orders || !kept.orders };
-  if (!inMaint(env) || !(need.swing || need.orders)) return jsonRes(cors, { ok: true, preview: true, maint: inMaint(env), match, guard: kept, raw, ...diff });
-  const next = { ...plan, swing: !!plan.swing || need.swing, orders: !!plan.orders || need.orders };
-  if (JSON.stringify(next) !== JSON.stringify(plan0)) await putKV(env, 'rescue', JSON.stringify(next));
+  const base = { ok: true, preview: true, maint: inMaint(env) || !!plan0, match, raw, ...diff }, sure = !bad.swing && !bad.orders;      // 有一份讀不出來，就不能說可以恢復
+  const same = plan0 && plan0.sum === sum && !!plan0.raw === raw, done0 = plan0 ? await rescueParts(plan0, bad.swing ? null : s, bad.orders ? undefined : o0) : null;
+  if (plan0 && !same && !(done0.swing && done0.orders)) return jsonRes(cors, { ...base, busy: true, fine: false });      // 另一份還沒做完，不能換檔
+  let plan = same ? plan0 : null;
+  const kept = plan ? done0 : { swing: true, orders: true };
+  const need = { swing: !match.swing || !kept.swing, orders: !raw && (!match.orders || !kept.orders) };      // 舊格式沒有掛單表：任何情況都不碰
+  if (!(need.swing || need.orders)) return jsonRes(cors, { ...base, guard: kept, started: !!plan, fine: sure });
+  if (!base.maint || (!plan && !b.start)) return jsonRes(cors, { ...base, guard: kept, canStart: base.maint, fine: false });      // 只看差異，不留任何紀錄
+  // 真的開始：記下編號、要貼哪幾項、貼好應該是什麼樣子（都是檢查碼，不含持股），還有開始之前的樣子。沒核對完就不會恢復提醒
+  const want = { ...((plan || {}).want || {}), ...(need.swing ? { swing: await dataSum(partOf(D, 'swing')) } : {}), ...(need.orders ? { orders: D.orders ? await dataSum(partOf(D, 'orders')) : null } : {}) };
+  const next = { ...(plan || { sum, raw, id: crypto.randomUUID(), at: now, was: await rescueWas(env) }), want };
+  if (JSON.stringify(next) !== JSON.stringify(plan0)) {
+    try {
+      if (!(await env.KV.get('safeMode'))) await putKV(env, 'safeMode', JSON.stringify({ at: now, why: 'rescue' }));      // 先鎖住，再開始
+      await putKV(env, 'rescue', JSON.stringify(next));
+    } catch (e) { return jsonRes(cors, { error: '救回紀錄寫不進去，還不能開始。先不要貼任何東西，等 1 分鐘再試' }, 500); }
+  }
+  plan = next;
   // 要貼到 KV 的內容。持倉停在「先核對」，等下一次收盤掃描重算；掛單表也停用，要到處理帳頁看過、重新存一次。通知的送出紀錄完全不動
   const err = `從 ${fmt(Date.parse(b.backup.at) || now, true)} 的備份還原，等下一次收盤掃描重算停損線`;
-  return jsonRes(cors, { ok: true, preview: true, maint: true, match, guard: kept, raw, ...diff, rescue: {
+  return jsonRes(cors, { ...base, guard: kept, started: true, fine: false, rescue: {
     ...(need.swing ? { swing: JSON.stringify({ ...s, positions: D.positions.map(p => ({ ...p, chk: 'restored', rs: plan.id, err })), closed: D.closed, rev: plan.id, updated: new Date(now).toISOString() }) } : {}),
     ...(need.orders ? { orders: D.orders ? JSON.stringify({ ...D.orders, chk: 'restored', rs: plan.id }) : null } : {}) } });
+}
+// 一份資料裡「持倉和交易紀錄」或「掛單表」的內容，用來比對
+function partOf(d, k) {
+  try {
+    const x = cleanBackup({ app: 'war-room-backup', v: 1, data: k === 'orders' ? { positions: [], closed: [], orders: d.orders } : { positions: d.positions, closed: d.closed, orders: null } });
+    return JSON.stringify(k === 'orders' ? x.orders && [x.orders.date, x.orders.rows] : [x.positions, x.closed]);
+  } catch (e) { return 'bad'; }
+}
+// 計畫裡要貼的每一項：內容對、編號對、保護標記都在，才算貼好。s = null、o = undefined 代表讀不出來
+async function rescueParts(plan, s, o) {
+  const w = plan.want || {}, C = s && { positions: s.positions || [], closed: s.closed || [] };
+  return {
+    swing: !('swing' in w) || (!!C && s.rev === plan.id && C.positions.every(p => p.chk === 'restored' && p.rs === plan.id) && await dataSum(partOf(C, 'swing')) === w.swing),
+    orders: !('orders' in w) || (o !== undefined && (w.orders === null ? !o : !!o && o.chk === 'restored' && o.rs === plan.id && await dataSum(partOf({ orders: o }, 'orders')) === w.orders)),
+  };
+}
+async function rescueDone(env, plan) {
+  const r = await rescueParts(plan, await env.KV.get('swing', 'json'), await env.KV.get('orders', 'json'));
+  return r.swing && r.orders;
+}
+// 開始救回之前的樣子（檢查碼）。資料壞掉的就用整段文字算
+async function rescueWas(env) {
+  const f = async (k, pick) => { const t = await env.KV.get(k); if (t == null) return 'none'; try { return await dataSum(pick(JSON.parse(t))); } catch (e) { return 'raw' + await dataSum(t); } };
+  return { swing: await f('swing', s => [s.positions || [], s.closed || [], s.rev || '']), orders: await f('orders', o => o) };
 }
 
 // ══════════════════════════════════════════════
@@ -1108,7 +1237,7 @@ async function swingRoute(request, url, env, cors) {
   const allow = buyAllowed(env);
   // 不開新倉期間，買進名單只剩「觀察」用的欄位：沒有限價、停損和可以買的標記，瀏覽器裡的舊網頁也叫不出買單
   const seen = sc => (!sc || allow ? sc : { ...sc, buyOk: false, cands: (sc.cands || []).map(c => ({ code: c.code, name: c.name, mkt: c.mkt, close: c.close, rsi2: c.rsi2, rs60: c.rs60, ttLower: c.ttLower, limit: null, stop: null, A: null, riskPct: 0 })) });
-  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: frozenMsg(ice) } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: frozenMsg(ice) } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: ice ? frozenMsg(ice) : '', beatAt: ((await env.KV.get('beat', 'json')) || {}).at || null, asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
   if (request.method === 'GET' && (route === 'state' || route === '')) return out();
   if (request.method !== 'POST') return res({ error: '不支援' }, 405);
   if (locked) return res({ error: frozenMsg(ice), locked: true }, 423);
@@ -1141,6 +1270,9 @@ async function swingRoute(request, url, env, cors) {
       if (p.chk && scan.date !== okDay) { hold(p, p.chk, `這次掃描的資料只到 ${scan.date}，不能確認是最新的收盤，繼續待核（連假期間會多等幾天）`); continue; }
       // 原本正常的也一樣：帶來新的一天、卻不是最近收完的那天，不能寫成「明天要賣」。休市日重算同一天的不受影響
       if (!p.chk && !(p.lastDate >= scan.date) && scan.date !== lastDone(Date.now())) { hold(p, 'stale', `這次掃描的資料只到 ${scan.date}，不能確認是最新的收盤，停損線等下一次掃描重算`); continue; }
+      // 同一天的資料重算：最近收完的那天可以更正。更早的（例如今天收盤後才送到昨天的）內容一樣就沒事，不一樣就先核對
+      if (!p.chk && p.lastDate === scan.date && scan.date !== lastDone(Date.now())
+        && [['last'], ['stop'], ['hiClose'], ['days'], ['adj', 1], ['sf', 1], ['skip', 0], ['expire', false], ['expireTomorrow', false], ['trailOn', false]].some(([k, d]) => (p[k] ?? d) !== (u[k] ?? d))) { hold(p, 'stale', `${scan.date} 的資料重算之後跟原本不一樣，也不是最近一次收盤，停損線等下一次掃描重算`); continue; }
       delete p.err; delete p.chk; delete p.rs;
       // 盤中證交所已看到今天除權息，但 Yahoo 的還原價還沒更新（比例跟上次一樣）→ 這裡先換算，免得誤判跌破停損
       const x = exr && exr.day === scan.date && exr.ids[u.id];
@@ -1157,7 +1289,7 @@ async function swingRoute(request, url, env, cors) {
     const force = url.searchParams.get('force') === '1';
     if (!env.BOT_TOKEN || !env.CHAT_ID) return pushRes(res, { status: 'off' });
     if (!force && s.pushed === scan.date) return pushRes(res, { status: 'done' });
-    return pushRes(res, await pushReport(env, 'swingPush', scan.date, doubt => swingReport(env, s, doubt), { force, until: swingUntil(s), made: Date.parse(scan.made) }));
+    return pushRes(res, await pushReport(env, 'swingPush', scan.date, async doubt => swingReport(env, s, doubt, await askedOn(env, s)), { force, until: swingUntil(s), made: Date.parse(scan.made) }));
   }
   if (route === 'buy') {             // 網頁按「已買」
     const price = parseFloat(b.price), shares = parseInt(b.shares, 10), A = parseFloat(b.A) || null;
@@ -1222,7 +1354,9 @@ function swingChkLines(P) {
 }
 
 // 收盤後推播：明天的買進名單＋持倉的新停損線＋要賣的
-function swingReport(env, s, doubt) {
+// 掃描那一天，盤中已經叫過（或可能叫過）賣出的持倉
+async function askedOn(env, s) { const f = (await env.KV.get('swingFired', 'json')) || {}; return s.positions.filter(p => swingAsked(f, s.scan.date, p.id)).map(p => p.id); }
+function swingReport(env, s, doubt, did = []) {
   const sc = s.scan, m = sc.market, P = s.positions;
   if (doubt) {      // 前一份不確定有沒有送到：只列要核對的事實
     const at = (t, f, x) => { const R = P.filter(f); return R.length ? [`${t}：`, ...R.map(p => `・${p.name} ${p.code}${x(p)}`)] : []; }, ok = p => !swingChk(p), v = p => ` 收 ${px(p.last)}｜停損線 ${px(p.stop)}`;
@@ -1235,10 +1369,15 @@ function swingReport(env, s, doubt) {
   if (!allow) L.push(`🚫 ${NO_BUY}`, `大盤 加權 ${px(m.close, true)}：日線${m.trend === 1 || sc.buyOk ? '多' : '空'}（只當觀察）`);
   else L.push(sc.buyOk ? `大盤 加權 ${px(m.close, true)}：日線多 ✅ 可以買` : `大盤 加權 ${px(m.close, true)}：日線空 ⛔ 今天不買（只處理持股）\n日線收盤站上 ${px(m.upper, true)} 才轉多`);
   // 要賣的先講
-  const sell = P.filter(p => !swingChk(p) && (p.broke || p.expire)), soon = P.filter(p => !swingChk(p) && !p.broke && !p.expire && p.expireTomorrow);
+  const out = P.filter(p => !swingChk(p) && (p.broke || p.expire)), sell = out.filter(p => !did.includes(p.id)), dup = out.filter(p => did.includes(p.id)), soon = P.filter(p => !swingChk(p) && !p.broke && !p.expire && p.expireTomorrow);
   if (sell.length) {
     L.push('', '🔴 明天要賣・全部賣（09:00 前掛零股限價，參考今天收盤）：');
     for (const p of sell) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}｜${swingShares(p)}`);
+  }
+  if (dup.length) {
+    L.push('', '🟠 今天盤中已經提醒過，先到券商 App 核對成交：');
+    for (const p of dup) L.push(`・${p.name} ${p.code} 收 ${px(p.last)}｜${p.broke ? `收盤跌破停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`}`);
+    L.push('已經成交的，到波段帳頁按「已賣」。還在等成交的單，不要重複掛。', '確定今天沒有處理的，明天開盤前的提醒會再列一次。');
   }
   L.push(...swingChkLines(P));
   if (soon.length) { L.push('', '⏰ 下一個有成交的交易日滿 60 天（當天 13:20 前賣出）：'); for (const p of soon) L.push(`・${p.name} ${p.code}`); }
@@ -1301,7 +1440,7 @@ async function resumeFromSafe(env, now) {
     if (id && (same ? r.status !== 'sent' : had)) await put(k, same ? voidTry(r, now) : { tries: 0, first: now, at: now, id, status: 'void', voidAt: now });
   }
   await put('beat', { at: now });
-  if (await env.KV.get('rescue')) await env.KV.delete('rescue');      // 救回的核對紀錄只在維護模式裡有用
+  if (await env.KV.get('rescue')) await env.KV.delete('rescue');      // 已經核對完，計畫用不到了
   await env.KV.delete('safeMode');
 }
 async function resumeNotice(env, now) {
@@ -1311,7 +1450,7 @@ async function resumeNotice(env, now) {
   await pushReport(env, 'resumePush', String(r.at), async () => {
     const P = ((await env.KV.get('swing', 'json')) || {}).positions || [], bad = P.filter(p => swingChk(p) || p.broke || p.expire);
     const why = p => (swingChk(p) ? '停損線還不能用' : p.broke ? `${fmt(Date.parse(p.lastDate))} 收 ${px(p.last)}，低於停損線 ${px(p.stop)}` : `持有滿 ${SW.maxDays} 天`);
-    return `🔁【戰情室・已恢復自動提醒】${r.why === 'gap' ? '偵測到排程有一段間隔沒有跑（也可能是剛裝好新版），照停用處理。' : '剛從停用恢復。'}\n停用之前沒送成功的提醒已經作廢，停用期間的價格也不會補發。\n${bad.length ? `這幾檔波段持倉要先核對：\n${bad.map(p => `・${p.name} ${p.code}：${why(p)}`).join('\n')}\n` : ''}請現在到波段帳頁、處理帳頁和券商 App 核對一次持股、停損和委託。\n${buyAllowed(env) ? '' : NO_BUY + '。\n'}${DISCLAIMER}`;
+    return `🔁【戰情室・已恢復自動提醒】${r.why === 'init' ? '新版第一次執行，已經檢查過一遍。' : r.why === 'gap' ? '偵測到排程有一段間隔沒有跑，照停用處理。' : '剛從停用恢復。'}\n停用之前沒送成功的提醒已經作廢，停用期間的價格也不會補發。\n${bad.length ? `這幾檔波段持倉要先核對：\n${bad.map(p => `・${p.name} ${p.code}：${why(p)}`).join('\n')}\n` : ''}請現在到波段帳頁、處理帳頁和券商 App 核對一次持股、停損和委託。\n${buyAllowed(env) ? '' : NO_BUY + '。\n'}${DISCLAIMER}`;
   }, { until: r.at + 3600000 });
 }
 // 早上 08:35：提醒掛單（照昨天收盤名單：要賣的、要買的）
@@ -1342,7 +1481,7 @@ async function swingMorning(env, now) {
   const list = buyAllowed(env) && sc.buyOk ? (sc.cands || []).filter(c => !P.some(x => x.code === c.code)).slice(0, free) : [];
   if (!sell.length && !list.length && !chk.length) return;
   const L = ['⏰【波段帳・開盤前掛單】09:00 第一次撮合（零股限價）'];
-  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${swingShares(x)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); }
+  if (sell.length) { L.push('', '🔴 賣出（全部賣，不分批）：'); for (const x of sell) L.push(`・${x.name} ${x.code} ${swingShares(x)}｜${x.broke ? `昨收 ${px(x.last)} 跌破停損線 ${px(x.stop)}` : '滿 60 天'}｜限價可掛昨收 ${px(x.last)}`); L.push('昨天已經成交，或已經掛好預約單的，不要再掛一次；成交的請到波段帳頁按「已賣」。'); }
   L.push(...chk);
   if (list.length) {
     L.push('', '🟢 買進（照昨天收盤名單）：');
@@ -1365,7 +1504,7 @@ async function prevTradeDay(now) {
     const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=1mo', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
     const ts = (await r.json()).chart.result[0].timestamp.map(x => todayYmd(x * 1000)).filter(d => d < today);
     if (ts.length) return ts[ts.length - 1];
-  } catch (e) { console.log('查不到上一個交易日，改用上一個平日', e.message); }
+  } catch (e) { console.log('查不到上一個交易日，改用上一個平日', errKind(e)); }
   return todayYmd(t);
 }
 
@@ -1386,11 +1525,7 @@ async function swingKick(env, now) {
   k[stage] = today;
   await env.KV.put('swingKick', JSON.stringify(k));
   // 休市日：GitHub 掃到的日 K 不是今天 → 不會推播，這裡也不吵你（大盤今天沒開，就沒有今天的 1 小時狀態）
-  try {
-    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=5d', { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    const t = ((((await r.json()).chart || {}).result || [])[0] || {}).timestamp || [];
-    if (t.length && todayYmd(t[t.length - 1] * 1000) !== today) return;
-  } catch (e) { /* 查不到就照常補跑 */ }
+  if (await yahooOpen(now) === false) return;      // 查不到就照常補跑
   let ok = false, why = '';
   if (stage === 'kick' && env.GH_TOKEN) {
     try {
@@ -1484,7 +1619,7 @@ async function hourClose(env, code, end, now, state) {
   const st = (state.sym || {})[code];
   if (st && st.hBar && st.hBar.e === end) return st.hBar.c;
   if (!env.FUGLE_KEY || now < end + DELAY_FUGLE * 60000) return null;
-  try { const b = (await fetchFugle60(env, code)).find(b => barEnd60(b.t) === end); return b ? b.c : null; } catch (e) { console.log('富果 1 小時 K', e.message); return null; }
+  try { const b = (await fetchFugle60(env, code)).find(b => barEnd60(b.t) === end); return b ? b.c : null; } catch (e) { console.log('富果 1 小時 K', errKind(e)); return null; }
 }
 async function ordersWatch(env, now) {
   const T = twParts(now);
@@ -1503,7 +1638,7 @@ async function ordersWatch(env, now) {
   try {
     const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
     Q = (await r.json()).msgArray || [];
-  } catch (e) { console.log('掛單表行情抓不到', e.message); }
+  } catch (e) { console.log('掛單表行情抓不到', errKind(e)); }
   const rt = Math.max(now, Date.now()), it = tradeAt(Q.find(m => m.c === 't00') || {});
   const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
   const live = {};
@@ -1512,8 +1647,9 @@ async function ordersWatch(env, now) {
     if (m.c === 't00' || !t || dayStart(t) !== dayStart(now) || t > rt + AHEAD) continue;      // 沒有時間、不是今天、時間在未來：當作沒有行情
     live[m.c] = { z: num(m.z), h: num(m.h), l: num(m.l), y: num(m.y), t };     // z 只放真的成交價；沒成交就是 null，不用買價、開盤價代替
   }
-  // 大盤停在以前的日子，個股今天也都沒成交 = 休市，不吵你。只要有一檔今天有成交，就不能只憑大盤說休市
-  if (it && dayStart(it) !== dayStart(now) && !Object.keys(live).length) return;
+  // 大盤停在以前的日子，個股今天也都沒成交 = 休市，不吵你。只要有一檔今天有成交，或另一個來源說今天有開盤，就不能說休市
+  const src = Q.length ? await sourceState(env, now, Object.keys(live).length > 0 || (!!it && dayStart(it) === dayStart(now))) : 'open';
+  if (it && dayStart(it) !== dayStart(now) && !Object.keys(live).length && src === 'shut') return;
   const msgs = [], fire = (k, text, m) => { if (fired[k] !== today) msgs.push([k, text, m]); };
   const tbl = `（${o.date.slice(5).replace('-', '/')} 的掛單表）`, closed = min >= 812, shut = min >= CLOSE_MIN;      // closed 13:32 後：今天收盤價；shut 13:30 後：不再發「現在掛單」
   const say = v => (v == null ? '現在沒有成交價' : `現價 ${px(v)}`);
@@ -1549,6 +1685,9 @@ async function ordersWatch(env, now) {
   const need = o.rows.filter(r => r.stopBy === '1h' && risky.has(r.code) && !((fired.bar || {}).c || {})[r.code]).map(r => r.code);
   const turn = need.length > 3 ? [0, 1, 2].map(i => need[(min * 3 + i) % need.length]) : need;
 
+  // 整點停損今天已經叫過（或可能叫過）的：原則是每次 1/3、一天一次，後面的整點和到價都改成先核對
+  const tried = k => maybeSent(((fired.tr || {}).k || {})[k]), stopAsked = c => asked(fired, today, new RegExp(`^${c}:h\\d+:`));
+  const long = blankLong(fired, today, o.rows.filter(r => live[r.code] && live[r.code].z == null).map(r => r.code), now);
   for (const row of o.rows) {
     const lv = live[row.code] || {}, b0 = base[row.code] || {}, bad = lv.t ? quoteDoubt(lv.t, rt) : '沒有今天的行情。';
     const head = `${row.name} ${row.code} ${say(lv.z)}${bad && lv.z != null ? `（${fmt(lv.t, true)} 的成交）` : ''}`;
@@ -1560,6 +1699,7 @@ async function ordersWatch(env, now) {
       const p = row[b], k = `${row.code}:${b}:${p}`;
       if (!hitUp(p) || fired[k] === today) return;
       if (bad) fire(`${row.code}:${b}q:${p}`, `🟡【處理帳・到價待核】${row.name} ${row.code} 今天曾到${n} ${px(p)}\n${bad}\n不能確定現在的價格。請到券商 App 核對這檔的價格和委託，再自己決定。\n${tbl}\n${DISCLAIMER}`, { ev: lv.t });
+      else if (stopAsked(row.code) && !tried(k)) fire(`${row.code}:${b}r:${p}`, `🟡【處理帳・到價，請先核對】${head}\n今天曾到${n} ${px(p)}。\n今天前面已經有一則這檔碰到停損的提醒（可能已經送到），這則只是告訴你新的狀況。\n請先到券商 App 核對委託、成交和剩下的持股。已經處理過，就不要再做一次。\n${tbl}\n${DISCLAIMER}`, { ev: lv.t });
       else fire(k, text, act);
     };
     batch('b1', '第一批', `🟠【處理帳・到第一批 1/3】${head}\n今天最高 ${px(lv.h ?? lv.z)} 已到第一批 ${px(row.b1)}。\n動作：有掛限價單的話應該已成交（到元大 App 確認）；還沒掛的現在掛 ${px(row.b1)} 賣 1/3。${row.b2 ? `下一批 ${px(row.b2)}。` : ''}\n${tbl}\n${DISCLAIMER}`);
@@ -1577,18 +1717,20 @@ async function ordersWatch(env, now) {
       seen++; c = await hourClose(env, row.code, endMs, now, state);
       if (c != null) fired.bar.c[row.code] = c;
     }
-    if (c != null && c < row.stop)
-      fire(k, `🔴【處理帳・1 小時收盤跌破停損】${row.name} ${row.code}\n${hh} 收完的那根 1 小時 K 收在 ${px(c)}（已收完的 K 棒），低於停損 ${px(row.stop)}。\n${lv.z == null || bad ? `${lv.z == null ? '現在沒有成交價' : bad.replace('。', '')}，請先到券商 App 核對，再自己決定。` : lv.z >= row.stop ? `現在成交價 ${px(lv.z)}，已經回到停損價上面。先不要照跌破處理，看下一個整點收盤。` : `現在成交價 ${px(lv.z)}，還在停損價下面，停損成立。\n動作：照出場表處理剩下的持股（原則每次賣 1/3，不要一天全賣）。`}\n${tbl}\n${DISCLAIMER}`, lv.z == null || bad ? { ev: endMs } : { ...act, until: Math.min(endMs + 3600000, closeAt(now)) });
+    if (c != null && c < row.stop && stopAsked(row.code) && !tried(k))
+      fire(`${row.code}:h${end}r:${row.stop}`, `🟠【處理帳・又一個整點收在停損價下面，請先核對】${row.name} ${row.code}\n${hh} 收完的那根 1 小時 K 收在 ${px(c)}，低於停損 ${px(row.stop)}。${say(lv.z)}。\n今天前面已經有一則這檔碰到停損的提醒（可能已經送到），這則只是告訴你新的狀況。\n請先到券商 App 核對委託、成交和剩下的持股。已經處理過，就不要再做一次。\n${tbl}\n${DISCLAIMER}`, { ev: endMs });
+    else if (c != null && c < row.stop)
+      fire(k, `🔴【處理帳・1 小時收盤跌破停損】${row.name} ${row.code}\n${hh} 收完的那根 1 小時 K 收在 ${px(c)}（已收完的 K 棒），低於停損 ${px(row.stop)}。\n${lv.z == null || bad ? `${lv.z == null ? '現在沒有成交價' : bad.replace('。', '')}，請先到券商 App 核對，再自己決定。` : lv.z >= row.stop ? `現在成交價 ${px(lv.z)}，已經回到停損價上面。先不要照跌破處理，看下一個整點收盤。` : `現在成交價 ${px(lv.z)}，還在停損價下面，停損成立。\n動作：照出場表處理剩下的持股（原則每次賣 1/3，不要一天全賣）。${asked(fired, today, new RegExp(`^${row.code}:b[12]:`)) ? '今天前面提醒過的那一批，先核對成交了沒有。' : ''}${NO_DOUBLE}`}\n${tbl}\n${DISCLAIMER}`, lv.z == null || bad ? { ev: endMs } : { ...act, until: Math.min(endMs + 3600000, closeAt(now)) });
     else if (c == null && min >= end + (env.FUGLE_KEY || (state && !(state.sym || {})[row.code]) ? 10 : end === 780 ? 20 : 40) && (lv.z == null || bad || lv.z < row.stop))
       fire(`${row.code}:hq${end}:${row.stop}`, `🟡【處理帳・整點收盤待核】${head}\n查不到 ${hh} 那根 1 小時 K 的收盤價，不能確定有沒有跌破停損 ${px(row.stop)}。\n請到券商 App 看 1 小時 K 線，不要只看現價就賣。\n${tbl}\n${DISCLAIMER}`, { ev: endMs });
   }
   // 13:20 還是沒有可用的行情：整理成一則待核。沒資料不等於沒跌破
   if (min >= 800 && !shut) {
-    const N = o.rows.filter(r => { const v = live[r.code]; return (!v || quoteDoubt(v.t, rt) || v.l == null || v.h == null) && ![...msgs.map(x => x[0]), ...Object.keys(fired)].some(k => k.startsWith(`${r.code}:hq780:`)); });
-    const why = r => (!live[r.code] ? '沒有今天的行情' : quoteDoubt(live[r.code].t, rt).replace('。', '') || '最高或最低價是空白') + ((fired.risk || { c: {} }).c[r.code] ? '（今天稍早碰過停損價）' : '');
+    const N = o.rows.filter(r => { const v = live[r.code]; return (!v || quoteDoubt(v.t, rt) || v.l == null || v.h == null || long.includes(r.code)) && ![...msgs.map(x => x[0]), ...Object.keys(fired)].some(k => k.startsWith(`${r.code}:hq780:`)); });
+    const why = r => (!live[r.code] ? '沒有今天的行情' : quoteDoubt(live[r.code].t, rt).replace('。', '') || (long.includes(r.code) ? '10 分鐘以上沒有成交價' : '最高或最低價是空白')) + ((fired.risk || { c: {} }).c[r.code] ? '（今天稍早碰過停損價）' : '');
     for (const [k, codes] of missGroups('noq', N.map(r => r.code), [...Object.keys(fired), ...Object.keys((fired.tr && fired.tr.k) || {})])) {
       const L = codes.map(c => N.find(r => r.code === c)).map(r => `・${r.name} ${r.code}：${why(r)}`);
-      fire(k, `🟡【處理帳・行情待核】到 ${fmt(now, true).slice(-5)}，這幾檔沒有可用的行情：\n${L.join('\n')}\n不能確認有沒有碰到停損價，不代表沒有跌破。請到券商 App 核對。\n${tbl}\n${DISCLAIMER}`, { ev: rt, doubt: checkText(`${fmt(now)} 處理帳行情待核`, L, '處理帳頁') });
+      fire(k, `🟡【處理帳・行情待核】到 ${fmt(now, true).slice(-5)}，這幾檔沒有可用的行情：\n${L.join('\n')}\n${src === 'unknown' ? MAYBE_HOLIDAY + '\n' : ''}不能確認有沒有碰到停損價，不代表沒有跌破。請到券商 App 核對。\n${tbl}\n${DISCLAIMER}`, { ev: rt, doubt: checkText(`${fmt(now)} 處理帳行情待核`, L, '處理帳頁') });
     }
   }
   // 收盤總結（一則）：成交時間要到 13:30 才算收盤價，不然寫待核
@@ -1610,7 +1752,7 @@ async function ordersWatch(env, now) {
   await deliver(env, 'ordersFired', fired, msgs, today, { before, now, why: k => {
     if (k.startsWith('noq')) return shut ? '已經收盤' : '行情已經恢復';
     const [code, kind, p] = k.split(':'), row = o.rows.find(r => r.code === code);
-    if (/^h\d/.test(kind) && kind !== 'h' + end) return '已經過了那個整點的期限';
+    if (/^h\d/.test(kind) && kind.replace(/r$/, '') !== 'h' + end) return '已經過了那個整點的期限';
     if (!row || ![row.b1, row.b2, row.stop].some(x => String(x) === p)) return '掛單表已經沒有這個價位';
     if (shut) return '已經收盤，過了可以動作的時間';
     return !live[code] && !closed ? 'hold' : '條件已經不成立';
@@ -1632,12 +1774,14 @@ async function swingIntraday(env, now) {
   try {
     const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
     rows = (await r.json()).msgArray || [];
-  } catch (e) { console.log('波段盤中行情抓不到', e.message); }
+  } catch (e) { console.log('波段盤中行情抓不到', errKind(e)); }
   const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
   const isToday = m => !tradeAt(m) || dayStart(tradeAt(m)) === dayStart(now);
   const idx = rows.find(m => m.c === 't00');
   // 大盤停在以前的日子，持倉今天也都沒有成交時間 = 休市（或 09:00 剛開盤還沒更新），不吵你。有一檔今天有成交，就不能只憑大盤說休市
-  if (idx && !isToday(idx) && !rows.some(m => m.c !== 't00' && tradeAt(m) && isToday(m))) return;
+  //   但是今天看過行情、後來整批倒退，或另一個來源說今天有開盤，就要請你核對，不能當成休市
+  const old = !!idx && !isToday(idx) && !rows.some(m => m.c !== 't00' && tradeAt(m) && isToday(m)), src = rows.length ? await sourceState(env, now, rows.some(m => tradeAt(m) && isToday(m))) : 'open';
+  if (old && src === 'shut') return;
   const live = {};
   for (const m of rows) {
     if (m.c === 't00' || !isToday(m)) continue;
@@ -1647,6 +1791,7 @@ async function swingIntraday(env, now) {
   const rt = Math.max(now, Date.now()), back = ((await env.KV.get('resume', 'json')) || {}).at || 0;
   const fired = firedToday(await env.KV.get('swingFired', 'json'), today), before = JSON.stringify(fired);
   const msgs = [];
+  const tried = k => maybeSent(((fired.tr || {}).k || {})[k]);      // 這一則自己可能送到過：走自己的「最後一次核對」
   const known = k => fired[k] === today;       // 真的送出去過才算；沒送成功的下面會重新判斷
   const fire = (k, text, m) => { if (fired[k] !== today) msgs.push([k, text, m]); };
   // 同一個原因一天只在風險變高時再提醒：0 只是待核 → 1 低於舊停損線 → 2 13:20 還在線下。風險下降不重發；換了原因算新事件
@@ -1654,8 +1799,8 @@ async function swingIntraday(env, now) {
     for (let k = lv + 1; k <= 2; k++) if (known(`${key}:${k}`)) return;
     fire(`${key}:${lv}`, text, m);
   };
-  if (!Object.keys(live).length && !idx) {
-    if (late) fire('batch', `⚪【波段・行情抓不到】到 13:20 整批行情都抓不到，今天無法檢查 ${P.length} 檔持倉的停損。請到券商 App 自己看一下。\n${DISCLAIMER}`, { ev: rt });
+  if (old || (!Object.keys(live).length && !idx)) {
+    if (late && !shut) fire('batch', `⚪【波段・行情抓不到】到 13:20 整批行情都${old ? '停在以前的日子' : '抓不到'}，今天無法檢查 ${P.length} 檔持倉的停損。${src === 'unknown' ? MAYBE_HOLIDAY : ''}請到券商 App 自己看一下。\n${DISCLAIMER}`, { ev: rt });
     return deliver(env, 'swingFired', fired, msgs, today, { before, now, why: () => 'hold' });
   }
   for (const p0 of P) {
@@ -1699,10 +1844,14 @@ async function swingIntraday(env, now) {
         fire(p.id + ':after', `🟡【波段・今天已收盤】${p.name} ${p.code} ${C.soft.length ? '最後看到的成交價' : '收盤'} ${px(z)}，低於停損線 ${px(p.stop)}\n現在不用掛盤中單。${C.soft.length ? C.soft.join('') : ''}收盤掃描確認之後，會在收盤整理列出要不要處理。\n今天如果已經賣掉，請到波段帳頁按「已賣」。\n${DISCLAIMER}`, { ev: lv.t });
       continue;
     }
-    if (late && under)
-      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n${due ? `今天也滿 ${SW.maxDays} 天。\n` : ''}動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${DISCLAIMER}`, act);
+    // 今天已經叫過（或可能叫過）處理這筆：新的狀況照樣講，但不再叫你掛一次
+    const did = swingAsked(fired, today, p.id), again = (k, t, why) => fire(p.id + k, `🟠【波段・${t}，請先核對】${p.name} ${p.code} 現價 ${px(z)}｜停損線 ${px(p.stop)}\n${why}今天前面已經有一則這筆持倉的提醒（可能已經送到），這則只是告訴你新的狀況。\n請先到券商 App 核對委託、成交和剩下的持股。已經掛單或處理過，就不要再做一次。\n${DISCLAIMER}`, { ev: lv.t });
+    if (late && under && did && !known(p.id + ':close') && !tried(p.id + ':close')) again(':close2', '又跌破停損線', '');
+    else if (!(late && under) && due && did && !known(p.id + ':close') && !known(p.id + ':exp') && !tried(p.id + ':exp')) again(':exp2', `持有滿 ${SW.maxDays} 天`, '現價已經回到停損線上面。');
+    else if (late && under)
+      fire(p.id + ':close', `🔴【波段・預估收盤跌破停損】${head}\n${due ? `今天也滿 ${SW.maxDays} 天。\n` : ''}動作：現在就掛零股限價賣出「全部」（波段帳不分批；可掛現價或低一檔）。零股 13:30 收盤，沒有收盤集合競價。\n沒賣掉的話，13:40～14:30 改掛盤後零股。\n${NO_DOUBLE}\n${DISCLAIMER}`, act);
     else if (due && !known(p.id + ':close'))
-      fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：${min < 805 ? '13:25' : '13:30'} 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${DISCLAIMER}`, min < 805 ? { ...act, until: dayStart(now) + 805 * 60000 } : act);
+      fire(p.id + ':exp', `⏰【波段・今天滿 ${SW.maxDays} 天】${head}\n動作：${min < 805 ? '13:25' : '13:30'} 前掛零股限價賣出（零股沒有收盤集合競價，13:30 就收了）。\n${NO_DOUBLE}\n${DISCLAIMER}`, min < 805 ? { ...act, until: dayStart(now) + 805 * 60000 } : act);
     else if (!late && near)
       fire(p.id + ':near', `🟠【波段・接近停損線】${head}\n${under ? '已經在停損線下面，' : '距離停損線不到 2%，'}但規則是看收盤：先不用賣，13:20 會再確認一次。\n${DISCLAIMER}`, { ev: lv.t, until: dayStart(now) + 800 * 60000 });
   }

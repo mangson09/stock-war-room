@@ -329,23 +329,34 @@ function bkDiff(r) {
   return L.length ? `<b>逐筆差異：</b><br>${L.join('<br>')}<br>` : '跟現在的資料完全一樣。<br>';
 }
 // 只檢查、列差異、準備要貼的內容。真的覆寫由你自己到 Cloudflare 貼上，網頁和 Worker 都不會直接改
-let BK = null;
+let BK = null, BKF = null;
 async function bkCheck(inp) {
-  const f = inp.files[0]; inp.value = ''; BK = null;
+  const f = inp.files[0]; inp.value = ''; BK = null; BKF = null;
   if (!f) return;
+  try { BKF = JSON.parse(await f.text()); } catch (e) { $('bk-msg').textContent = '⚠ 這不是備份檔'; return; }
+  await bkShow();
+}
+async function bkCancel() {
+  try { await W.call('/backup/restore', { cancel: true }); BK = null; $('bk-msg').textContent = '✅ 已放棄這次救回，資料維持現在的樣子。確認過持股和掛單表之後，才到 Cloudflare 刪掉 MAINT 變數。'; } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
+}
+async function bkShow(start) {
+  BK = null;
   try {
-    let backup; try { backup = JSON.parse(await f.text()); } catch (e) { throw new Error('這不是備份檔'); }
-    const r = await W.call('/backup/restore', { backup });
+    const r = await W.call('/backup/restore', { backup: BKF, ...(start ? { start: true } : {}) });
     const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
     const m = r.match || {}, g = r.guard || {}, safe = k => m[k] && g[k] !== false;
     const yes = k => (safe(k) ? (k === 'orders' && r.raw ? '不在這份檔案裡，不用動' : '✅ 跟備份一致') : m[k] ? '❌ 內容一樣，但「先核對」的保護標記不見了，要重貼' : '❌ 還不一致');
     let how;
-    if (safe('swing') && safe('orders')) how = `<b>✅ 現在的資料跟這份備份一致${r.maint ? '，保護標記也在' : ''}。</b>${r.maint ? '可以恢復提醒：到 Cloudflare 刪掉 MAINT 變數。' : '不用還原。'}`;
+    const quit = r.started || r.busy ? '<br>不想做了：先把開始之前留下的原始內容貼回去（還沒貼過就不用），再按 <button class="btn" onclick="bkCancel()">放棄這次救回</button>' : '';
+    if (r.fine === true) how = `<b>✅ 現在的資料跟這份備份一致${r.started ? '，保護標記也在' : ''}。</b>${r.started ? '可以恢復提醒：到 Cloudflare 刪掉 MAINT 變數。' : r.maint ? '沒有正在進行的救回，不用貼任何東西。如果你剛剛才按過「開始救回」，請等 1 分鐘再選一次。' : '不用還原。'}`;
+    else if (r.busy) how = `<b>⚠ 另一份備份的救回還沒完成，不能換檔。</b>請選原本那一份檔案，把它貼完。這份只顯示差異，沒有改任何資料。${quit}`;
     else if (r.rescue) {
       BK = r.rescue;
-      const one = (k, n) => (!(k in BK) ? '' : BK[k] == null ? `<br>・key「${k}」（${n}）：這份備份沒有${n}，請在 KV 把這個 key 刪掉` : `<br>・key「${k}」（${n}）：<button class="btn" onclick="bkCopy('${k}', this)">複製要貼的內容</button>`);
-      how = `核對：持倉和交易紀錄 ${yes('swing')}，掛單表 ${yes('orders')}<br><b>要救回的話：</b><br>1. 先按上面「下載備份到這台電腦」，留一份現在的資料。<br>2. 打開 Cloudflare 的 KV「war-room-state」，把下面的內容貼上存檔：${one('swing', '持倉')}${one('orders', '掛單表')}<br>3. 等 1 分鐘，回來再選一次同一份備份檔。顯示「可以恢復提醒」，才刪掉 MAINT 變數。還有 ❌ 就保持維護模式，重貼那一項；重貼還是不行，就不要恢復，先用券商 App 自己核對。`;
-    } else how = '<b>⚠ 現在只能看差異，沒有改任何資料。</b>真的要救回時，先到 Cloudflare 加變數 MAINT，值填「維護中」，等 2 分鐘，再回來選一次檔案，這裡會列出步驟。';
+      const one = (k, n) => (!(k in BK) || (k === 'orders' && r.raw) ? '' : BK[k] == null ? `<br>・key「${k}」（${n}）：這份備份沒有${n}，請在 KV 把這個 key 刪掉` : `<br>・key「${k}」（${n}）：<button class="btn" onclick="bkCopy('${k}', this)">複製要貼的內容</button>`);
+      how = `核對：持倉和交易紀錄 ${yes('swing')}，掛單表 ${yes('orders')}<br><b>要救回的話：</b><br>1. 先按上面「下載備份到這台電腦」，留一份現在的資料。<br>2. 打開 Cloudflare 的 KV「war-room-state」，把下面的內容貼上存檔：${one('swing', '持倉')}${one('orders', '掛單表')}<br>3. 等 1 分鐘，回來再選一次同一份備份檔。顯示「可以恢復提醒」，才刪掉 MAINT 變數。還有 ❌ 就保持維護模式，重貼那一項；重貼還是不行，就不要恢復，先用券商 App 自己核對。${quit}`;
+    } else if (r.canStart) how = '<b>⚠ 現在只是看差異，沒有改任何資料。</b>差異看過沒問題、也已經下載一份現在的資料，再按 <button class="btn" onclick="bkShow(true)">開始救回</button>。按了之後，要全部貼完或放棄，提醒才會恢復。';
+    else if (safe('swing') && safe('orders')) how = '<b>⚠ 有一份資料讀不出來，先不要恢復提醒。</b>請照上面的說明處理。';
+    else how = '<b>⚠ 現在只能看差異，沒有改任何資料。</b>真的要救回時，先到 Cloudflare 加變數 MAINT，值填「維護中」，等 2 分鐘，再回來選一次檔案，這裡會列出步驟。';
     $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉：${r.diff ? r.diff.unsold.map(W.esc).join('、') : ''}<br>` : ''}${bkDiff(r)}${how}`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }

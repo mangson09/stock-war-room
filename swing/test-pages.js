@@ -141,6 +141,11 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     await x.p.evaluate(([now, q]) => { Date.now = () => now; const D0 = Date; window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }; LIVE = { 9999: q }; render(); }, [ms(hm), { z: 80, bid: false, traded: true, y: 88, u: 96.8, w: 79.2, ...lv, t: lv.t && ms(lv.t) }]);
     t = await x.p.innerText(page === 'index.html' ? '#todo' : '#pos-list'); ok(`32 ${page} ${name}`, want.test(t) && !ban.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
   }
+  // 34 號檔：今天已經叫過賣出、排程還沒跑過
+  for (const page of ['index.html', 'swing.html']) {
+    x = await open(page, state({ cfg: { newBuys: false }, asked: ['a'] })); t = await x.p.innerText('#status'); ok(`34 ${page}：今天已經提醒過賣出，畫面先請你核對委託`, /今天已經提醒過處理 範例甲/.test(t) && /不要再掛/.test(t) && !x.errs.length, t); await x.ctx.close();
+    x = await open(page, state({ cfg: { newBuys: false }, locked: true, gap: true, why: '排程還沒跑過第一次檢查' })); t = await x.p.innerText('#status'); ok(`34 ${page}：排程還沒跑過，畫面寫出原因`, /還沒跑過第一次檢查/.test(t), t); await x.ctx.close();
+  }
   { const st = state({ cfg: { newBuys: false }, now: Date.now() + 180000, lost: { unsure: 1, failed: 1, void: 2 } }); x = await open('swing.html', st);
     const q = await x.p.evaluate(() => [170000, 183000, 200000].map(d => W.quoteDoubt({ t: Date.now() + d })));
     ok('電腦時鐘慢 3 分鐘：用 Worker 的時間判斷，新成交照用、未來的成交擋下', !/晚/.test(q[0]) && !/晚/.test(q[1]) && /晚/.test(q[2]), q);
@@ -159,16 +164,20 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     t = await x.p.innerText('#bk-msg');
     ok('接真的 Worker：還原前逐欄列出差異', /股數 500 變成 777/.test(t) && /停損線 95 變成 90/.test(t) && /第一批 19 變成 20/.test(t), t);
     if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/diff.png` });
+    ok('接真的 Worker：只看差異時沒有要貼的內容，也沒有留下救回紀錄', !E.kv.rescue && await x.p.locator('#bk-msg button').count() === 1 && /只是看差異/.test(t), t);
+    await x.p.click('#bk-msg button:has-text("開始救回")'); await x.p.waitForTimeout(400);
     await x.p.evaluate(() => { window.CP = []; navigator.clipboard.writeText = async v => { window.CP.push(v); }; });
     for (const k of ['swing', 'orders']) await x.p.click(`#bk-msg button[onclick*="${k}"]`);
     const cp = await x.p.evaluate(() => window.CP), pick = async () => { await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400); return x.p.innerText('#bk-msg'); };
     E.kv.swing = JSON.parse(cp[0]); t = await pick();
     ok('接真的 Worker：只貼了持倉，畫面說掛單表還不一致', /持倉和交易紀錄 ✅/.test(t) && /掛單表 ❌/.test(t) && !/✅ 現在的資料/.test(t), t);
     E.kv.orders = { ...JSON.parse(cp[1]), chk: undefined }; t = await pick();
-    ok('接真的 Worker：掛單表內容一樣、但保護標記不見，畫面要你重貼', /保護標記不見/.test(t) && !/✅ 現在的資料/.test(t) && await x.p.locator('#bk-msg button').count() === 1, t);
+    ok('接真的 Worker：掛單表內容一樣、但保護標記不見，畫面要你重貼', /保護標記不見/.test(t) && !/✅ 現在的資料/.test(t) && await x.p.locator('#bk-msg button').count() === 2, t);
     E.kv.orders = JSON.parse(cp[1]); t = await pick();
     ok('接真的 Worker：兩項都貼好才說可以關維護模式', /可以恢復提醒/.test(t) && /刪掉 MAINT/.test(t) && await x.p.locator('#bk-msg button').count() === 0, t);
-    delete E.env.MAINT; delete E.kv.safeMode; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
+    { const g = E.env.KV.get; E.env.KV.get = async (k, m) => { if (k === 'rescue') throw new Error('x'); return g(k, m); }; t = await pick(); E.env.KV.get = g; ok('接真的 Worker：救回紀錄讀不到，不會亮可以恢復', /讀不到這次救回的紀錄/.test(t) && !/✅/.test(t), t); }
+    { const f2 = await d2.path() + '.raw.json'; fs.writeFileSync(f2, JSON.stringify({ positions: E.kv.swing.positions.map(({ chk, rs, err, ...p }) => ({ ...p, shares: 1 })), closed: [] })); const keep = E.kv.orders; E.kv.orders = null; await x.p.setInputFiles('#settings input[type=file]', f2); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg'); E.kv.orders = keep; ok('接真的 Worker：還沒完成就換另一份檔案，不給要貼的內容，也不叫你刪', /不能換檔/.test(t) && !/刪掉/.test(t) && !/複製要貼的內容/.test(t), t); }
+    delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
     ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
     ok('接真的 Worker：還原後讀取失敗，舊持倉不留在畫面', !/測試 9999|@ 100/.test(await x.p.innerText('#pos-list')) && await x.p.locator('#pos-list form').count() === 0, await x.p.innerText('#pos-list'));

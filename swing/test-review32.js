@@ -86,7 +86,7 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     r = await ing({ posRead: false, positions: [up({ last: 80 })] }, D, at('15:00'), {}); ok('讀持倉失敗、卻帶著更新：不採用，先核對', r.chk === 'stale' && !acted(E).length, [r, E.sent]);
     r = await ing({ positions: [up({ last: 80 })] }, D, at('15:00'), {}); ok('正例：今天的掃描照常更新', !r.chk && r.broke && acted(E).length === 1, [r, E.sent]);
     r = await ing({ positions: [up({ last: 80, lastDate: PREV })] }, PREV, at('08:50'), { lastDate: '2026-12-18' }); ok('正例：早上補跑、算的是上一個交易日，照常更新', !r.chk && r.lastDate === PREV, r);
-    r = await ing({ positions: [up({ lastDate: PREV, days: 10 })] }, PREV, at('15:00'), { lastDate: PREV }); ok('正例：休市日重算同一天的資料，不會變成先核對', !r.chk, r);
+    r = await ing({ positions: [up({ lastDate: PREV, days: 10 })] }, PREV, at('15:00'), { lastDate: PREV, last: 95 }); ok('正例：休市日重算同一天的資料，不會變成先核對', !r.chk, r);
   });
 
   await sec('四：停用、心跳、晚到的報告', async () => {
@@ -94,12 +94,12 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
     await tick(W, E, '15:00'); r = await call(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: [up({ last: 80 })] }) }, at('15:01')); const a = acted(E).length; await tick(W, E, '15:07');
     ok('14:50 算好、15:00 恢復、15:01 才第一次送到：資料照存，不發舊報告', a === 0 && !acted(E).length && E.kv.swing.scan.date === D && r.j.saved, [r.t, E.sent]);
     await call(E, '/swing/ingest', { body: scan({ made: `${D}T07:02:00.000Z`, positions: [up({ last: 80 })] }) }, at('15:10')); ok('正例：恢復之後 15:02 新算的，照送一次', acted(E).length === 1, E.sent);
-    const gap = async (last, now) => { E = mk({ swing: { positions: [P()] }, ...(last ? beat(last) : {}) }); E.rows = Q(95); await tick(W, E, now); return !!E.kv.resume; };
+    const gap = async (last, now) => { E = mk({ swing: { positions: [P()] }, ...(last ? beat(last) : { beat: null }) }); E.rows = Q(95); await tick(W, E, now); return !!E.kv.resume; };
     ok('完全沒有心跳、10:12 第一次執行：照停用處理', await gap(null, '10:12'), E.kv);
     ok('心跳停在 13:32、13:59 才再執行：照停用處理', await gap('13:32', '13:59'), E.kv);
     ok('10:00 到 10:07：照停用處理', await gap('10:00', '10:07'), E.kv);
     ok('正例：10:00 到 10:06 還算正常', !(await gap('10:00', '10:06')), E.kv);
-    ok('正例：早上 08:31 剛開始、收盤後 15:00 沒有心跳：不算停用', !(await gap(null, '08:31')) && !(await gap(null, '15:00')), E.kv);
+    ok('正例：昨天 14:00 停下來，今天 08:31 剛開始：不算停用', await (async () => { E = mk({ swing: { positions: [P()] }, beat: { at: at('14:00', PREV) } }); await tick(W, E, '08:31'); return !E.kv.resume; })(), E.kv);
     E = mk({ swing: { positions: [P()], closed: [], rev: 'r' }, orders: orders({ b1: 94 }), radar: {}, ...beat('10:00') }); const w = []; for (const [p, body] of [['/swing/edit', { id: 'a', shares: 1 }], ['/orders', { rows: [] }], ['/radar/ingest', { date: D, mode: 'morn' }]]) w.push((await call(E, p, { body }, at('10:12'))).status);
     r = await call(E, '/swing/state', {}, at('10:12')); ok('排程停了 12 分鐘、請求比排程先到：不收，畫面說提醒沒有在跑', w.every(x => x === 423) && r.j.locked && E.kv.swing.positions[0].shares === 777, [w, r.j]);
     await tick(W, E, '10:13'); r = await call(E, '/swing/edit', { body: { id: 'a', shares: 5 } }, at('10:14')); ok('正例：排程跑過、清完之後照常可以改', r.status === 200 && E.kv.swing.positions[0].shares === 5, r.t);
@@ -108,9 +108,9 @@ const T = require('./fake.js'), { D, PREV, at, mk, go, P, Q, F60 } = T;
 
   await sec('四：人工救回', async () => {
     const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }) }, rescue = T.rescue(call), src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j;
-    const again = async (E, b = bk) => { E.env.MAINT = '維護中'; const x = await call(E, '/backup/restore', { body: { backup: b } }); return x.j || {}; }, done = j => !!(j.match && j.match.swing && j.match.orders && (!j.guard || j.guard.swing && j.guard.orders) && !j.rescue);
+    const again = async (E, b = bk) => { E.env.MAINT = '維護中'; const x = await call(E, '/backup/restore', { body: { backup: b, start: true } }); return x.j || {}; }, done = j => !!(j.match && j.match.swing && j.match.orders && (!j.guard || j.guard.swing && j.guard.orders) && !j.rescue);
     E = mk(cur); await rescue(E, bk); ok('正例：照步驟貼完，可以恢復', done(await again(E)), E.kv);
-    for (const [name, f] of [['持倉的先核對標記不見', () => { for (const p of E.kv.swing.positions) { delete p.chk; delete p.rs; delete p.err; } }], ['掛單表的待確認標記不見', () => { delete E.kv.orders.chk; }], ['貼完又被舊工作用同樣內容寫過（版本不同）', () => { E.kv.swing.rev = 'old'; }]]) { E = mk(cur); await rescue(E, bk); f(); r = await again(E); ok(`${name}：內容一樣也不能說可以恢復，再給一次要貼的內容`, !done(r) && !!r.rescue, r); }
+    for (const [name, f] of [['持倉的先核對標記不見', () => { for (const p of E.kv.swing.positions) { delete p.chk; delete p.rs; delete p.err; } }], ['掛單表的待確認標記不見', () => { delete E.kv.orders.chk; }], ['貼完又被舊工作用同樣內容寫過（版本不同）', () => { E.kv.swing.rev = 'old'; }]]) { E = mk(cur); await rescue(E, bk, undefined, { keep: true }); f(); r = await again(E); ok(`${name}：內容一樣也不能說可以恢復，再給一次要貼的內容`, !done(r) && !!r.rescue, r); }
     E = mk({ swing: { ...cur.swing, positions: [P()] }, orders: cur.orders }); await rescue(E, bk); r = await again(E); ok('正例：本來就一樣的那一項不用重貼，也不要求標記', done(r) && !E.kv.swing.positions[0].chk, r);
     const raw = { positions: [P()], closed: [], rev: 'x' };
     E = mk(cur); E.kv.swing = '{壞掉'; r = await again(E, raw); ok('舊格式只有持倉、現在的持倉讀不出來：不動掛單表', r.rescue && 'swing' in r.rescue && !('orders' in r.rescue) && (!r.diff || !r.diff.orders.gone.length), r);

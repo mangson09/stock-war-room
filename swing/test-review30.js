@@ -110,7 +110,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
       ok(tg === 'fail' ? '停用前明確沒送到的：沒有新成交不補發，有新成交就重新提醒' : '停用前可能送到過的：恢復後有新成交，也只給一次核對', mid === 0 && acted(E).filter(x => /跌破停損/.test(x)).length === want && (want || E.sent.filter(x => /可能已經送到/.test(x) && /跌破/.test(x)).length === 1), [mid, E.sent]);
     }
     // 沒有留下記號
-    E = mk({ swing: { positions: [P()] }, orders: orders({ b1: 94 }) }); E.rows = Q(95); E.tg = 'fail'; for (const t of ['10:00', '10:01']) await tick(W, E, t); E.tg = 'ok'; E.sent = []; E.rows = Q(95, 100, T1('10:12')); await tick(W, E, '10:15'); await tick(W, E, '10:16');
+    E = mk({ swing: { positions: [P()] }, orders: orders({ b1: 94 }), ...beat('09:59') }); E.rows = Q(95); E.tg = 'fail'; for (const t of ['10:00', '10:01']) await tick(W, E, t); E.tg = 'ok'; E.sent = []; E.rows = Q(95, 100, T1('10:12')); await tick(W, E, '10:15'); await tick(W, E, '10:16');
     ok('停用十幾分鐘、沒有留下記號：照停用處理，舊事件不補發，也有恢復通知', !acted(E).length && E.sent.some(x => /已恢復/.test(x)), E.sent);
     E = mk({ swing: { positions: [P()] }, ...beat('09:59') }); E.rows = Q(95); for (let m = 0; m < 30; m++) await tick(W, E, '10:' + String(m).padStart(2, '0')); ok('正例：排程正常時，不會誤判成停用過', !E.sent.length && !E.kv.resume, E.sent);
     ok('心跳每 2 分鐘才寫一次', E.n.beat >= 14 && E.n.beat <= 16, E.n);

@@ -26,7 +26,7 @@ const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', 
   let E = mk({ state: sym('9001') }, { WATCH_LIST: '9001 範例一 上市' }); E.rows = [{ ...Q(95)[1], c: '9001' }]; await run(E, '10:30');
   ok('名單裡的股票：碰到減碼價照樣推播，只問名單裡的代號', E.sent.length === 1 && /碰到減碼價】範例一 9001/.test(E.sent[0]) && E.urls.some(u => /ex_ch=tse_9001\.tw%7Ctse_t00\.tw&/.test(u)), [E.sent, E.urls]);
   for (const [name, list, want] of [['沒有這個變數', undefined, /沒有設定】\n全部個股/], ['有一筆看不懂', '9001 範例一 上市,寫錯了', /有看不懂的】\n第 2 筆/]]) {
-    E = mk({ state: sym('9001') }, { WATCH_LIST: list }); E.rows = [];
+    E = mk({ state: sym('9001') }, { WATCH_LIST: list }); E.rows = [{ ...Q(80)[1], c: '9001' }];
     await run(E, '08:44'); const early = E.sent.length; for (const t of ['08:45', '08:46', '10:30', '13:29', '13:31']) await run(E, t);
     ok(`${name}：平日 08:45 起講一次，一天只有一次，不印內容`, !early && E.sent.length === 1 && want.test(E.sent[0]) && !/寫錯了/.test(E.sent[0]), E.sent);
   }

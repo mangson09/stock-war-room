@@ -14,7 +14,7 @@ async function load(names, file = process.env.WORKER_FILE || path.join(__dirname
 }
 // 假 KV：putFail(key, 第幾次寫這個 key, 內容) 回傳 true 就當作寫入失敗
 function mk(kv = {}, more = {}) {
-  const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null };
+  const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null, autoBeat: !('beat' in kv) };
   const text = v => (typeof v === 'string' ? v : JSON.stringify(v));
   E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', WATCH_LIST, ...more, KV: {
     get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(text(E.kv[k])) : text(E.kv[k])),
@@ -26,6 +26,7 @@ function mk(kv = {}, more = {}) {
 const RealNow = Date.now, realTimeout = globalThis.setTimeout, log = console.log;
 // 在指定時間跑 fn。E.tg = ok／fail（明確失敗）／timeout（其實送到了，但沒收到回覆），也可以給陣列，每次呼叫用一個
 async function go(E, now, fn) {
+  if (E.autoBeat && !E.n.beat && !(E.env.MAINT || E.kv.safeMode)) E.kv.beat = { at: now };      // 沒特別指定心跳 = 排程正常（要測「沒跑過」就給 beat: null）
   Date.now = () => now;
   globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);
   globalThis.fetch = async (u, o = {}) => {
@@ -57,10 +58,10 @@ const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => 
 const rescue = call => async (E, backup, now, { skip = [], keep } = {}) => {
   E.env.MAINT = '維護中';
   try {
-    const r = await call(E, '/backup/restore', { body: { backup } }, now), x = (r.j && r.j.rescue) || {};
+    const r = await call(E, '/backup/restore', { body: { backup, start: true } }, now), x = (r.j && r.j.rescue) || {};
     for (const k of Object.keys(x)) if (!skip.includes(k)) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); }
     return { first: r, ...(await call(E, '/backup/restore', { body: { backup } }, now)) };
-  } finally { if (!keep) delete E.env.MAINT; }
+  } finally { if (!keep) { delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; } }      // 關維護模式之後，排程會清理、恢復（那一段由 review30、32、34 用排程測）
 };
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];

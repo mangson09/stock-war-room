@@ -195,6 +195,8 @@
     const L = [], pu = s && s.push, sc = s && s.scan, lost = (s && s.lost) || {};
     if (pu && sc && pu.id === sc.date && pu.status !== 'sent')
       L.push(`${md(sc.date)} 的收盤整理${pu.status === 'void' ? '因為停用過，已經作廢、不會補送' : pu.unsure || pu.status !== 'failed' ? '可能已經送到，也可能沒有' + (pu.extra ? '，已停止補送' : '') : '沒有推播成功'}，請直接看波段帳頁。`);
+    const did = ((s && s.positions) || []).filter(p => ((s && s.asked) || []).includes(p.id));
+    if (did.length) L.push(`今天已經提醒過處理 ${did.map(p => esc(p.name)).join('、')}。先到券商 App 核對委託和成交，已經掛過就不要再掛。`);
     if (lost.unsure) L.push(`今天有 ${lost.unsure} 則提醒不確定有沒有送到，請直接看持倉、掛單表和券商 App。`);
     if (lost.void) L.push(`今天有 ${lost.void} 則停用之前沒送成功的提醒已經作廢，不會補送，請直接看持倉、掛單表和券商 App。`);
     if (lost.failed) L.push(`今天有 ${lost.failed} 則提醒沒有送成功，請直接看持倉、掛單表和券商 App。`);
@@ -204,6 +206,7 @@
   function stopNote(s) {
     const t = s.safe ? '戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，資料只能看和下載備份。請自己用券商 App 核對價格和停損。'
       : s.maint ? '維護模式中：資料只能看，自動提醒全部停用。要恢復，請到 Cloudflare 刪掉 MAINT 變數。'
+      : s.why && (s.gap || s.locked) ? esc(s.why) + '。這段時間請自己看券商 App。'
       : s.gap ? '排程中斷過，提醒可能沒有在跑。請等 1～2 分鐘再按重新整理；一直這樣，就到 Cloudflare 檢查排程，這段時間請自己看券商 App。'
       : s.locked ? '剛從停用恢復，正在清掉舊提醒，1～2 分鐘內不會有停損提醒。' : '';
     return t ? `<div class="notice err">⚠ ${t}</div>` : '';

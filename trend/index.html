@@ -18,6 +18,7 @@
   .pick button[aria-pressed=true] { border-color: var(--accent); background: rgba(59,130,246,.18); color: #fff; }
   .pick button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .lab { font-size: 14px; color: var(--text2); }
+  .swipe { display: none; }
   .main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   .box { background: var(--card); border: 1px solid var(--border2); border-radius: 12px; padding: 18px; min-width: 0; }
   .box.t-risk { border-color: var(--red); } .box.t-wait { border-color: var(--yellow); }
@@ -53,6 +54,7 @@
   .pass { color: #5eead4; font-weight: 700; white-space: nowrap !important; } .nope { color: #fca5a5; font-weight: 700; white-space: nowrap !important; }
   .foot { margin-top: 24px; font-size: 13px; color: var(--text2); }
   @media (max-width: 760px) {
+    .swipe { display: inline; }
     .main, .cols { grid-template-columns: minmax(0, 1fr); }
     .head { font-size: 21px; } .box { padding: 16px; } .chart svg { height: 260px; }
     .pick { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 2px 16px 6px; } .pick button { flex: none; }
@@ -67,9 +69,9 @@
     <h1>多週期趨勢診斷</h1>
     <div class="fake">候選版，還沒上線。這一頁全部是<b>假資料</b>，沒有連到任何行情，也不是任何一檔股票。</div>
   </div>
-  <p class="lab" id="lab">選一種行情，看卡片怎麼說</p>
+  <p class="lab" id="lab">選一種行情，看卡片怎麼說<span class="swipe">（左右滑動看更多）</span></p>
   <div class="pick" id="pick" role="group" aria-labelledby="lab"></div>
-  <p class="lab" id="lab2">資料有狀況時，看卡片怎麼停下來</p>
+  <p class="lab" id="lab2">資料有狀況時，看卡片怎麼停下來<span class="swipe">（左右滑動看更多）</span></p>
   <div class="pick" id="pick2" role="group" aria-labelledby="lab2"></div>
   <div class="main">
     <section class="box" id="card" aria-live="polite"></section>
@@ -153,7 +155,7 @@
     svg.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
   }
 
-  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gaptwo', 'gapref', 'before', 'dispute', 'backfill', 'h1risk', 'exfirst'].includes(s.id);
+  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gaptwo', 'gapref', 'before', 'dispute', 'backfill', 'h1risk', 'exfirst', 'settled', 'refpause', 'h1check', 'exlate', 'oddts'].includes(s.id);
   [['pick', s => !isData(s)], ['pick2', isData]].forEach(([id, f]) => {
     $(id).innerHTML = TDEMO.SCENES.filter(f).map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
     $(id).onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };

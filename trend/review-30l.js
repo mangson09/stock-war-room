@@ -36,7 +36,7 @@ console.log('【B1 舊棒後來出現矛盾、撤回、補件，舊警戒不得�
   const fill = o => o.bars.set(start('2026-10-28'), { c: 98, h: 98.5, l: 97.5, arr: NOW, src: close('2026-10-28') });
   const p = card(gapped(fill), NOW - 1), q = card(gapped(fill));
   ok('B1', '補件以前回看：維持原本的待核和警戒', p.risk && p.pending && !/補件/.test(text(p)));
-  ok('B1', '11:05 補回 10/28：警戒保留，寫「補件已到，待核對」、何時得知、重算後哪一根依哪條規則會解除', q.risk && /補件已到，待核對/.test(text(q)) && /11:05/.test(text(q)) && /重算/.test(text(q)) && /規則/.test(text(q)), brief(q));
+  ok('B1', '11:05 補回 10/28：警戒保留，寫「補件已到，待核對」、何時得知、重算後哪一根依哪條規則會解除', q.risk && /補件已到，待核對/.test(text(q)) && /11:05/.test(text(q)) && /重算/.test(all(q)) && /規則/.test(all(q)), brief(q));
   const nt = card(gapped(o => { o.noTrade[start('2026-10-28')] = NOW; }));
   ok('B1', '晚到的「整根無成交」確認：同樣不可憑它消警', nt.risk && /待核對/.test(text(nt)), brief(nt));
 }

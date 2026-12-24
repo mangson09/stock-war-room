@@ -183,11 +183,11 @@ G('六、缺棒、晚到的資料不改寫當時的結論');
 {
   const { inp } = D.build(D.SCENES.find(s => s.id === 'reversal')), days = inp.d1.days, miss = K.slotsOf(days[days.length - 9], 'd1')[0].start;
   const bars = new Map(inp.d1.bars), arr = T(days[days.length - 4], '20:00'); bars.set(miss, { ...bars.get(miss), arr });
-  const at = (b, i) => C.diagnose({ ...inp.d1, bars: b }, T(days[days.length - i], '14:30'));
+  const at = (b, i, checked = { [miss]: arr }) => C.diagnose({ ...inp.d1, bars: b, checked }, T(days[days.length - i], '14:30'));
   const during = at(bars, 7), before = at(bars, 10), healed = at(bars, 3), clean = at(inp.d1.bars, 3);
   ok('缺棒期間待核，並保留缺口前最後的判斷', during.sn.code === 'pending' && eq(key(during.sn.lastGood), key(before.sn)));
   ok('缺棒期間沒有新的事件', during.snaps.length === before.snaps.length);
-  ok('補齊後依原順序重算，跟從沒缺過的結果一樣', eq(key(healed.sn), key(clean.sn)));
+  ok('補齊並核對後依原順序重算，跟從沒缺過的結果一樣；沒有核對就仍待核', eq(key(healed.sn), key(clean.sn)) && at(bars, 3, {}).sn.pending === 'backfill');
   ok('補齊後回頭問「當時」的結論，仍然是待核', at(bars, 7).sn.code === 'pending');
   const i = healed.seq.findIndex(x => x.start === miss);
   ok('補到的棒和它後面的棒，得知時間都標成補到的時間', healed.seq[i].known === arr && healed.seq[i + 1].known === arr && healed.seq[i - 1].known < arr);
@@ -494,7 +494,7 @@ G('十三、30l 必修項目的補充檢查');
   // 補件
   const fill = (o, a) => o.bars.set(k28, { c: 98, h: 98.5, l: 97.5, arr: NOW, src: cl('2026-10-28'), ...a }), p = dg(fill);
   ok('補件：狀態停在補件以前，另附重算結果；重算結果跟整段準時到齊完全相同', p.sn.pending === 'backfill' && p.sn.lastGood.code === 'lost' && p.redo.seq.length === PATH.length && eq(key(p.redo.sn), key(E.run(PATH, { fixedA: 2 }).pop())));
-  ok('補件說明寫出：哪一根、幾點得知、重算後哪一根依哪條規則結束', /12\/24 11:05 收到 10\/28 的資料/.test(text(card(make(fill)))) && /如果採用補件重算.*收 [\d.]+ 元那根.*確認反轉為下降.*收 [\d.]+ 元那根確認轉為上升/.test(text(card(make(fill)))), text(card(make(fill))));
+  ok('補件說明寫出：哪一根、幾點得知、重算後哪一根依哪條規則結束', /12\/24 11:05 收到 10\/28 的資料/.test(text(card(make(fill)))) && /如果採用補件重算.*收 [\d.]+ 元那根.*確認反轉為下降.*收 [\d.]+ 元那根確認轉為上升/.test(card(make(fill)).more.basis.d1.join('\n')), text(card(make(fill))));
   const chk = o => { fill(o); o.checked = { [k28]: at('11:10') }; };
   ok('補件核對完成：方向改用重算結果，舊警戒仍不自動解除；核對以前回看不變', dg(chk, at('11:10') - 1).sn.pending === 'backfill' && dg(chk, at('11:10')).sn.code === 'est' && C.isRisk(dg(chk, at('11:10')).sn));
   ok('核對時間寫錯（早於到手、文字）：不算核對', [NOW - 1, '1', null].every(t => dg(o => { fill(o); o.checked = { [k28]: t }; }).sn.pending === 'backfill'));
@@ -527,7 +527,7 @@ G('十三、30l 必修項目的補充檢查');
     ok('60 分鐘第一天就是事件日：任一邊漏記都停下；兩邊齊備界線 89.8', stop(go({}, ev, ev)) && stop(go(ev, {}, ev)) && full.bad.price === 89.8 && !full.bad.note);
     ok('60 分鐘前一天就開始：任一邊漏記一樣停下', stop(go({}, ev, ev, [Y, T])) && stop(go(ev, {}, ev, [Y, T])));
     const no15 = go(ev, ev, {}); ok('只有 15 分鐘漏記：15 分鐘停下，主卡一字不變', no15.more.m15 === null && eq([no15.headline, no15.facts, no15.good, no15.bad, no15.chips], [full.headline, full.facts, full.good, full.bad, full.chips]));
-    const D = a => ({ days: a[0], events: a[1] }), e = (r) => ({ [Y]: { prev: 100, ref: r } }), cl2 = (a, b) => K.eventClash(D(a), D(b)).size, L1 = ['2026-12-01', T];
+    const D = a => ({ days: a[0], events: a[1] }), e = (r) => ({ [Y]: { prev: 100, ref: r, known: 0 } }), cl2 = (a, b) => K.eventClash(D(a), D(b), NOW).size, L1 = ['2026-12-01', T];
     ok('較短週期開始以前的事件：它沒記是正常的；有記卻不同就是不一致；換邊結果相同', [[[L1, e(90)], [[T], {}], 0], [[L1, e(90)], [[T], e(95)], 1], [[L1, {}], [[T], e(95)], 1], [[[Y, T], e(90)], [[Y, T], {}], 0]].every(([a, b, n]) => cl2(a, b) === n && cl2(b, a) === n));
   }
   { // Yahoo 入口：原始值先驗
@@ -562,8 +562,93 @@ G('十三、30l 必修項目的補充檢查');
     ok('同一批：把之後才到的資料整個拿掉，當時的畫面完全相同', back === 0, `${back}`);
   }
 }
-// ── 十四、不碰正式環境 ──
-G('十四、候選程式的隔離');
+// ── 十四、30n 必修項目 ──
+G('十四、30n 必修項目的補充檢查');
+{
+  const Y = '2026-12-23', T = '2026-12-24', y = h => at(h, Y), text = c => c.facts.join('\n'), whole = c => JSON.stringify([c.headline, c.facts, c.chips, c.good, c.bad, c.time, c.price, c.risk, c.more]);
+  const PATH = [...LEAD(0.5), ...mk([99, 98, 98, ...Array(20).fill(104)], 0.5), ...LEAD(0.5), ...mk([112, 114], 0.5)];
+  const make = f => { const o = feed('d1', PATH, y('13:30')), ks = [...o.bars.keys()]; o.a = ks[18]; o.b = ks[20]; o.bars.delete(o.b); o.lost = { [o.b]: o.b + 280 * 60000 }; f(o); return o; };
+  const end = k => k + 270 * 60000, A = (o, c, m) => ({ c, h: Math.max(99.5, c + 0.5), l: 98.5, arr: end(o.a), src: end(o.a), ...m }), Bk = (o, t, m) => ({ c: 98, h: 98.5, l: 97.5, arr: at(t), src: end(o.b), ...m });
+  const card = (o, h) => C.build({ kind: 'stock', d1: o, h1: feed('h1', LEAD(0.5), at('11:00')) }, at(h)), dg = (f, h) => C.diagnose(make(f), at(h));
+  // 爭議和補件的先後順序全部排列：警戒身分、未核清單、依據、文字一起驗
+  const orders = [];
+  for (const c of ['11:05', '11:07', '11:10']) for (const f of ['11:04', '11:05', '11:07', '11:12', '11:15', '11:18']) for (const kind of ['bar', 'skip', 'badfirst']) orders.push([c, f, kind]);
+  const wrong = orders.filter(([c, f, kind]) => {
+    const o = make(o => {
+      o.bars.set(o.a, [A(o, 99), A(o, 111, { arr: at(c), gone: at('11:15') })]);
+      if (kind === 'skip') o.noTrade[o.b] = at(f); else o.bars.set(o.b, kind === 'bar' ? Bk(o, f) : [Bk(o, '11:01', { c: 1000 }), Bk(o, f, { rev: 1 })]);
+    }), z = card(o, '11:20'), d = z.raw.d;
+    return !(z.risk && z.pending && !z.good && !z.bad && d.held.length === 1 && d.held[0].k === o.a && d.held[0].kind === 'fill' && eq(d.held[0].marks.map(m => m.slot.start), [o.b]) && d.held[0].marks[0].at === at(f) && d.done.length === 0 && /補件已到，待核對：12\/24/.test(text(z)) && /10\/26 跌破重要低點的警戒先保留/.test(text(z)));
+  });
+  ok(`爭議、補件、壞棒更正、無成交確認交錯 ${orders.length} 種時間：都只剩同一輪 10/26 警戒、同一筆 10/28 未核補件，沒有任何結案`, wrong.length === 0, JSON.stringify(wrong.slice(0, 3)));
+  {
+    const f = o => { o.bars.set(o.a, [A(o, 99), A(o, 111, { arr: at('11:05'), gone: at('11:15') })]); o.bars.set(o.b, Bk(o, '11:10')); }, mid = card(make(f), '11:12');
+    ok('爭議還沒結束、補件已到：兩件事都寫在主卡', /原失守資料有爭議/.test(text(mid)) && /補件已到，待核對：12\/24 11:10 收到 10\/28/.test(text(mid)), text(mid));
+    // 官方改成 111，真的推翻 10/26；但 10/27 收 98 仍是失守，而且不能趁機被補件蓋掉
+    const over = dg(o => { o.bars.set(o.a, [A(o, 99), A(o, 111, { trusted: true, arr: at('11:15') })]); o.bars.set(o.b, Bk(o, '11:10')); }, '11:20');
+    ok('官方推翻 10/26 的同時有未核補件：10/26 標示更正，改由 10/27 那根接著亮警戒，補件仍不採用', over.done.length === 1 && over.done[0].fate.rule === 'void' && over.done[0].k !== over.held[0].k && K.ymdOf(over.held[0].k) === '2026-10-27' && over.sn.pending === 'backfill');
+    const over2 = dg(o => { o.bars.set(o.a, [A(o, 99), A(o, 111, { trusted: true, arr: at('11:15') })]); o.bars.set(o.b, Bk(o, '11:10')); o.checked = { [o.b]: at('11:12') }; }, '11:20');
+    ok('同上但補件先核對過：方向恢復，10/27 的警戒仍亮', over2.sn.code !== 'pending' && over2.held.length === 1 && K.ymdOf(over2.held[0].k) === '2026-10-27');
+  }
+  { // 核對綁定內容
+    const f = (v, c) => o => { o.bars.set(o.b, [Bk(o, '11:10'), ...v(o)]); o.checked = { [o.b]: c }; }, rev = o => [Bk(o, '11:15', { c: 110, h: 111, rev: 1 })], N = at('11:12');
+    ok('核對後改值：重開待核，寫明要重新核對；11:18 再核一次才恢復；11:14 回看不變', (g => dg(g, '11:14').sn.code === 'est' && dg(g, '11:15').sn.pending === 'backfill' && dg(g, '11:17').held[0].marks[0].again && dg(g, '11:18').sn.code !== 'pending' && C.isRisk(dg(g, '11:18').sn))(f(rev, [N, at('11:18')])) && /跟先前核對的內容不同，要重新核對/.test(text(card(make(f(rev, N)), '11:20'))));
+    ok('核對後補件被撤回：退回補件以前；換成矛盾：待核，警戒都亮', (x => x.sn.pending === 'gap' && C.isRisk(x.sn))(dg(o => { o.bars.set(o.b, Bk(o, '11:10', { gone: at('11:15') })); o.checked = { [o.b]: N }; }, '11:16')) && (x => x.sn.code === 'pending' && C.isRisk(x.sn))(dg(f(o => [Bk(o, '11:15', { c: 97.8 })], N), '11:16')));
+  }
+  { // 無成交時槽
+    const go = (nt, trade) => { const o = feed('d1', [...LEAD(0.5), ...mk([99, 111, 112], 0.5)], y('13:30')), [, b, c] = [...o.bars.keys()].slice(18); o.bars.get(b).arr = at('11:05'); if (trade) o.bars.get(c).arr = at('11:04'), o.bars.get(c).src = null; else o.bars.delete(c); o.noTrade[c] = nt; return C.diagnose(o, at('11:06')); };
+    ok('後一格的無成交確認比補件早到才算數；同時或更晚到、或收棒前就確認，都不算', go(y('13:30')).held.length === 1 && go(at('11:05')).held.length === 0 && go(at('11:06')).held.length === 0 && go(y('13:29')).held.length === 0);
+  }
+  { // 主缺口補件與參考段
+    const tail = v => { const o = feed('d1', [...PATH.slice(0, -2), ...mk(v, 0.5)], y('13:30')), k = [...o.bars.keys()][20]; o.lost = { [k]: end(k) + 600000 }; o.bars.set(k, { c: 98, h: 98.5, l: 97.5, arr: at('11:10'), src: end(k) }); return o; };
+    const a = card(tail([99, 98]), '11:10'), b = card(tail([112, 114]), '11:10');
+    ok('參考段失守紀錄：有失守才留一行，只在展開層；沒有失守就不寫', a.more.basis.d1.some(t => /補件前參考段 12\/22 曾失守，現暫停採用/.test(t)) && !/補件前參考段/.test(text(a)) && !/補件前參考段/.test(whole(b)));
+  }
+  { // 事件可知時間，兩個方向
+    const ev = k => ({ [T]: { prev: 101, ref: 90.9, known: k } }), go = (a, b) => { const d = feed('d1', LEAD(0.5), y('13:30')), h = feed('h1', mk([91, 93], 0.5), at('11:00')); h.days = [T]; d.events = a; h.events = b; return C.build({ kind: 'stock', d1: d, h1: h }, at('11:05')); }, k = at('09:00');
+    ok('任一邊的公告 11:05 還不知道、空白、文字：都待核；剛好 11:05 才知道就可用', [at('11:05') + 1, null, undefined, '1', NaN].every(v => [go(ev(k), ev(v)), go(ev(v), ev(k))].every(c => c.pending && !c.bad)) && [go(ev(k), ev(at('11:05'))), go(ev(at('11:05')), ev(k))].every(c => c.bad.price === 89.8));
+    ok('60 分鐘端拿掉未來才知道的事件，整張卡逐字相同', whole(go(ev(k), {})) === whole(go(ev(k), ev(at('11:15')))));
+  }
+  { // Yahoo 時間欄
+    const s = K.slotsOf(T, 'h1').pop(), js = ts => ({ chart: { result: [{ meta: {}, timestamp: ts, indicators: { quote: [{ high: [99.5, 101], low: [98.5, 101], close: [99, 101] }] } }] } }), N = at('13:30'), a = s.start / 1000, b = s.end / 1000;
+    ok('時間欄型別或範圍不對：整批標記，不丟例外，也不能當終值', [String(b), 1e14, null, undefined, NaN, Infinity, -b, b + 0.5, 0, {}, true].every(t => { const r = K.parseYahoo(js([a, t]), 'h1', N, N); return r.odd === 1 && [...r.bars.values()].every(v => v.odd); }) && K.parseYahoo(js([a, b]), 'h1', N, N).odd === 0);
+    const o = feed('h1', LEAD(0.5).concat(mk([101], 0.5)), N), good = o.bars.get(s.start), bad = K.parseYahoo(js([a, 'x']), 'h1', N, N).bars.get(s.start);
+    ok('同一格原本已有可信版本：異常批次不影響它', C.diagnose({ ...o, bars: new Map(o.bars).set(s.start, [good, bad]) }, N).sn.code === 'est');
+    const c = C.build({ kind: 'stock', d1: feed('d1', LEAD(0.5), y('13:30')), h1: { ...o, bars: new Map(o.bars).set(s.start, bad) } }, N + 60000);
+    ok('異常批次：60 分鐘待核，展開層寫出原因', c.chips.h1[0] === '待核' && c.more.basis.h1.some(t => /時間無法辨識，整批先不採用/.test(t)), c.more.basis.h1[0]);
+  }
+  { // 隨機交錯：每一輪警戒逐一認人。出題的人自己知道哪幾筆是補件，所以可以獨立算出「完全不用補件」的答案
+    const r = rng(777), pickOf = a => a[Math.floor(r() * a.length)], T0 = at('09:00'); let gone = 0, base = 0, back = 0, risky = 0, closed = 0, open = 0;
+    const ids = x => { const q = x.sn.code === 'pending' ? x.sn.lastGood : x.sn, v = new Set((x.held || []).map(h => h.k)); if (q) { if (['lost', 'crash', 'reclaimed'].includes(q.code) && q.s > 0) v.add(x.seq[q.t0].start); q.risks.filter(z => z.s > 0).forEach(z => v.add(x.seq[z.t0].start)); } return v; };
+    for (let n = 0; n < 200; n++) {
+      const o = feed('d1', LEAD(0.5).concat(mk([...Array.from({ length: 28 }, (_, i) => 99 + Math.round((r() - 0.5) * 14 + (i > 12 ? 8 : 0)) + 0.2)], 0.5)), y('13:30')), ks = [...o.bars.keys()], fills = []; o.lost = {}; o.checked = {};
+      for (let j = 0; j < 4; j++) {
+        const k = ks[14 + Math.floor(r() * 30)], b = o.bars.get(k), t = T0 + Math.floor(r() * 60) * 60000, w = pickOf(['gone', 'conflict', 'conflict', 'fix', 'fill', 'fill', 'skip']);
+        if (!b || Array.isArray(b) || b.arr >= T0) continue;
+        if (w === 'fill') { b.arr = t; fills.push(k); if (r() < 0.5) o.checked[k] = t + Math.floor(r() * 40) * 60000; }
+        else if (w === 'skip') { o.bars.delete(k); o.noTrade[k] = t; fills.push(k); }
+        else if (w === 'gone') o.bars.set(k, [{ ...b, gone: t }, { ...b, arr: t + 3e5 * Math.floor(r() * 6) }]);
+        else { const c = pickOf([96, 104, 112]); o.bars.set(k, [b, { ...b, c, h: Math.max(b.h, c), l: Math.min(b.l, c), arr: t, src: t, rev: w === 'fix' ? 1 : undefined, gone: r() < 0.6 ? t + 3e5 * Math.floor(1 + r() * 8) : undefined }]); }
+      }
+      const pure = { ...o, checked: {}, bars: new Map([...o.bars].filter(([k]) => !fills.includes(k))), noTrade: Object.fromEntries(Object.entries(o.noTrade).filter(([k]) => !fills.includes(+k))) };
+      const ts = [...new Set([...o.bars.values()].flat().flatMap(b => [b.arr, b.gone]).concat(Object.values(o.noTrade), Object.values(o.checked)).filter(t => t >= T0))].sort((a, b) => a - b);
+      for (const t of ts) {
+        const a = C.diagnose(o, t - 1), z = C.diagnose(o, t), ia = ids(a), iz = ids(z), ip = ids(C.diagnose(pure, t));
+        if (iz.size) risky++; if (z.held.length) open++;
+        ia.forEach(k => { if (!iz.has(k)) { closed++; if (!z.done.some(h => h.k === k && h.doneAt === t)) gone++; } });
+        ip.forEach(k => { if (!iz.has(k)) base++; });    // 不用補件時還亮著的，一定也要亮著
+        if (z.held.some(h => h.kind === 'fill' && !h.checked) !== (z.sn.pending === 'backfill')) base++;
+        const cutd = { ...o, checked: Object.fromEntries(Object.entries(o.checked).filter(([, v]) => v <= t)), noTrade: Object.fromEntries(Object.entries(o.noTrade).filter(([, v]) => v <= t)), bars: new Map([...o.bars].map(([k, v]) => [k, [].concat(v).filter(b => b.arr <= t).map(b => (b.gone > t ? { ...b, gone: undefined } : b))])) };
+        if (whole(C.build({ kind: 'stock', d1: cutd, h1: feed('h1', LEAD(0.5), at('09:00')) }, t)) !== whole(C.build({ kind: 'stock', d1: o, h1: feed('h1', LEAD(0.5), at('09:00')) }, t))) back++;
+      }
+    }
+    ok(`200 組隨機交錯：每一輪警戒消失時都有它自己的結案紀錄（結案 ${closed} 輪，保留中 ${open} 次）`, gone === 0 && closed > 10 && open > 50, `${gone}/${closed}/${open}`);
+    ok(`同一批：完全不用補件時仍亮著的警戒，一輪都沒有少（核對 ${risky} 個時刻）`, base === 0 && risky > 200, `${base}/${risky}`);
+    ok('同一批：把之後才到的資料、撤回、確認、核對全部拿掉，當時整張卡逐字相同', back === 0, `${back}`);
+  }
+}
+// ── 十五、不碰正式環境 ──
+G('十五、候選程式的隔離');
 {
   const fs = require('fs'), path = require('path'), src = fs.readdirSync(__dirname).filter(f => /\.(js|html)$/.test(f) && f !== 'test.js').map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
   ok('沒有連線、通知、讀寫持倉或瀏覽器儲存的程式', !/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|Notification|localStorage|sessionStorage|telegram|warKey|workers\.dev/i.test(src));

@@ -73,7 +73,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
   await sec('必修 3：補送有上限，不確定過就記住', async () => {
     const report = async (seq) => { E = mk({ swing: { positions: [] } }); E.tg = seq.slice(); await req(E, '/swing/ingest', { body: scan() }); for (let m = 7; m < 60; m += 5) { if (!E.tg.length) E.tg = ['ok']; await retry(E, '15:' + String(m).padStart(2, '0')); } return E; };
     const X = 'timeout', F = 'fail';
-    await report([X, X, F, F, F]); ok('不確定 → 不確定：共 2 輪就停', E.calls === 2 && /可能重複|可能跟前一則重複/.test(E.sent[1]), [E.calls, E.sent]);
+    await report([X, X, F, F, F]); ok('不確定 → 不確定：共 2 輪就停', E.calls === 2 && /可能已經送到/.test(E.sent[1]), [E.calls, E.sent]);
     await report([X, F, 'ok', 'ok']); ok('不確定 → 明確失敗：停，不能放寬', E.calls === 2, [E.calls, E.sent]);
     await report([F, X, 'ok', 'ok', 'ok']); ok('明確失敗 → 不確定：還有一次補送，而且標示可能重複', E.calls === 3 && /可能/.test(E.sent[1]) && E.sent.length === 2, [E.calls, E.sent]);
     await report([F, F, F, F, F, F, F, F, F, F]); ok('連續明確失敗：第 6 輪後停', E.calls === 6, E.calls);
@@ -99,7 +99,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
   });
 
   const closed = [P({ id: 'c1', code: '7777', sellDate: '2026-12-01', sellPrice: 120, why: '其他', retPct: 19, R: 2, pnl: 1000 })];
-  const restore = async (E, bk, now) => { const p = await req(E, '/backup/restore', { body: { backup: bk } }, now); return req(E, '/backup/restore', { body: { backup: bk, rev: p.j && p.j.rev, confirm: true } }, now); };
+  const restore = (E, bk, now) => { E.kv.swing.positions = []; delete E.kv.orders; return T.rescue(call)(E, bk, now); };      // 先把現在的資料弄丟，再照步驟救回
   const base = { swing: { scan: scan({}, PREV), positions: [P()], closed }, orders: orders({ b1: 94, stop: 90 }) };
 
   await sec('必修 4：還原後逐筆核對', async () => {
@@ -134,30 +134,10 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     r = await req(E, '/backup/restore', { body: { backup: bk } });
     ok('預覽：看得到同一筆的股數、停損線被改', /500/.test(r.t) && /777/.test(r.t) && /85/.test(r.t), r.j);
     ok('預覽：看得到掛單表門檻改變、會消失的那筆', /96/.test(r.t) && /5555/.test(r.t), r.j);
-    const other = JSON.parse(JSON.stringify(E.kv)); let bk2 = JSON.parse(JSON.stringify(bk)); E.kv.orders.date = PREV;
-    const EE = mk({ ...base, swing: { ...base.swing, positions: [P({ shares: 111 })] } }); bk2 = (await req(EE, '/backup/export')).j;
-    const sw = await req(E, '/backup/restore', { body: { backup: bk2, rev: r.j.rev, confirm: true } });
-    ok('拿 A 檔預覽、確認時換成 B 檔：拒絕', sw.status === 409, sw.t);
-    const cases = [['還原前備份', k => k.startsWith('bk:pre-')], ['持倉', (() => { let c = 0; return k => k === 'swing' && ++c <= 2; })], ['掛單表', (() => { let c = 0; return k => k === 'orders' && ++c <= 2; })]];
-    for (const [name, f0] of cases) {
-      E = mk({ ...other, swingFired: { 'a:near': D, pend: { day: D, msgs: { x: { t: '舊', at: 1 } } } }, ordersFired: { sum: PREV, pend: { day: D, msgs: { x: { t: '舊', at: 1 } } } } }); const f = name === '還原前備份' ? f0 : f0();
-      const p = await req(E, '/backup/restore', { body: { backup: bk } }); const b4 = JSON.stringify([E.kv.swing.positions, E.kv.swing.closed, E.kv.orders]);
-      E.putFail = f; let st = 0; try { st = (await req(E, '/backup/restore', { body: { backup: bk, rev: p.j.rev, confirm: true } })).status; } catch (e) { st = 'throw'; } E.putFail = null;
-      const same = JSON.stringify([E.kv.swing.positions, E.kv.swing.closed, E.kv.orders]) === b4;
-      E.rows = Q(80, 100, { h: '99', l: '79' }); E.sent = []; await intra(E, '13:21', D);
-      ok(`${name}寫入失敗：回報失敗，三種資料都跟原本一樣`, st !== 200 && st !== 'throw' && same, [st, E.kv.swing.positions, E.kv.orders]);
-    }
-    // 連退回都寫不進去：要鎖住
-    E = mk(other); let p = await req(E, '/backup/restore', { body: { backup: bk } }); let c = 0; E.putFail = (k) => (k === 'orders') || (k === 'swing' && ++c > 1);
-    let st = 0; try { st = (await req(E, '/backup/restore', { body: { backup: bk, rev: p.j.rev, confirm: true } }, at('10:00'))).status; } catch (e) { st = 'throw'; } E.putFail = null; E.sent = [];
-    E.rows = Q(80, 100, { h: '99', l: '79' }); await intra(E, '10:05'); await ow(E, '10:05'); await intra(E, '13:21');
-    ok('退回也失敗：鎖住，新舊混合的資料不會叫你賣', acted(E).length === 0 && st !== 200, [st, E.sent]);
-    r = await req(E, '/swing/state', {}, at('10:06')); ok('鎖住時網頁看得出來', r.j.locked === true, r.t.slice(0, 200));
-    r = await req(E, '/swing/ingest', { body: scan({ positions: [up()] }) }); ok('鎖住時不收掃描、不改持倉', r.status === 423, r.t);
-    r = await req(E, '/backup/recover', { body: { confirm: true } }); ok('按「恢復到還原前」：逐欄跟原本一樣，解除鎖定', r.status === 200 && JSON.stringify([E.kv.swing.positions, E.kv.swing.closed, E.kv.orders]) === JSON.stringify([other.swing.positions, other.swing.closed, other.orders]) && !E.kv.restoreLock, [r.t, E.kv]);
-    // 掃描讀完舊資料後還原，再寫回來
-    E = mk(other); p = await req(E, '/backup/restore', { body: { backup: bk } }); const get = E.env.KV.get; let hit = 0;
-    E.env.KV.get = async (k, t) => { const v = await get(k, t); if (k === 'swingFired' && !hit++) { E.env.KV.get = get; const now = Date.now(); E.env.MAINT = '維護中'; const b = await W.default.fetch(new Request('https://w.example/backup/restore', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify({ backup: bk, rev: p.j.rev, confirm: true }) }), E.env, {}); delete E.env.MAINT; if (b.status !== 200) throw new Error('還原沒成功 ' + (await b.text()) + now); } return v; };
+    const other = JSON.parse(JSON.stringify(E.kv));
+    // 線上覆寫已拿掉，中斷和退回改由 test-review30.js 的手動救回檢查。這裡留下「掃描途中資料被換掉」
+    E = mk(other); const get = E.env.KV.get; let hit = 0;
+    E.env.KV.get = async (k, t) => { const v = await get(k, t); if (k === 'swingFired' && !hit++) { E.env.KV.get = get; const n0 = Date.now(); await restore(E, bk, n0); } return v; };
     await req(E, '/swing/ingest', { body: scan({ positions: [up()] }) });
     ok('掃描做到一半撞上還原：不能把還原前的持倉寫回來', E.kv.swing.positions.length === 1 && E.kv.swing.positions[0].shares === 777 && E.kv.swing.positions[0].chk === 'restored', E.kv.swing.positions);
     E = mk(base); r = await req(E, '/backup/restore', { body: { backup: { positions: [P({ shares: 5 })], closed: [], scan: scan(), pushed: PREV } } });

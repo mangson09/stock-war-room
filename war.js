@@ -34,9 +34,13 @@
   function setKey(k) { if (k) localStorage.setItem('warKey', k.trim()); else localStorage.removeItem('warKey'); }
 
   const api = (path, body) => call('/swing/' + path, body);
+  // 判斷價格新不新用 Worker 的時間，不用這台電腦的（電腦時鐘可能差好幾分鐘）
+  let skew = 0;
+  const clock = () => Date.now() + skew;
   async function call(path, body) {
     const k = getKey();
     if (!k) { const e = new Error('還沒輸入戰情室密碼'); e.code = 'nokey'; throw e; }
+    const t0 = Date.now();
     const r = await fetch(worker() + path, {
       method: body ? 'POST' : 'GET', cache: 'no-store',
       headers: { 'X-Key': k, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -44,6 +48,7 @@
     });
     let j = null;
     try { j = await r.json(); } catch (e) { /* 舊版 Worker 會回文字 */ }
+    if (j && j.now > 0 && Date.now() - t0 < 3000) skew = j.now - Date.now();
     if (!r.ok || !j) {
       const e = new Error((j && j.error) || (r.status === 404 ? 'Worker 還是舊版，請照說明更新 Worker 程式' : 'HTTP ' + r.status));
       e.code = r.status === 401 ? 'badkey' : r.status === 501 ? 'nosetup' : 'err';
@@ -117,16 +122,16 @@
   function quoteDoubt(lv) {
     if (!lv) return '';
     if (lv.bid) return '現在沒有成交價，只有買價';
-    const now = Date.now(), hm = t => new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+    const now = clock(), hm = t => new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
     if (!lv.t) return '沒有成交時間，不能確定是不是現在的價格';
-    if (lv.t > now + 120000) return '成交時間比現在還晚，資料有問題';
+    if (lv.t > now + 5000) return '成交時間比現在還晚，資料有問題';
     const d = new Date(now + 8 * 3600e3), day0 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 8 * 3600e3, w = d.getUTCDay();
     // 盤中跟現在比，收盤後跟 13:30 比；開盤前和週末看到的本來就是上一個交易日的價格
     if (w >= 1 && w <= 5 && now >= day0 + 555 * 60000 && Math.min(now, day0 + 810 * 60000) - lv.t > 15 * 60000) return `成交價停在 ${hm(lv.t)}，可能不是最新的`;
     return '';
   }
   // 13:30 收盤了沒（收盤後不能再寫「13:20 還在下面就賣」）
-  function closedToday() { const d = new Date(Date.now() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810; }
+  function closedToday() { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810; }
 
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {
@@ -176,17 +181,17 @@
   function pushNote(s) {
     const L = [], pu = s && s.push, sc = s && s.scan, lost = (s && s.lost) || {};
     if (pu && sc && pu.id === sc.date && pu.status !== 'sent')
-      L.push(`${md(sc.date)} 的收盤整理${pu.status === 'void' ? '因為安全模式沒有送出' : pu.unsure || pu.status !== 'failed' ? '可能已經送到，也可能沒有' + (pu.extra ? '，已停止補送' : '') : '沒有推播成功'}，請直接看波段帳頁。`);
+      L.push(`${md(sc.date)} 的收盤整理${pu.status === 'void' ? '因為停用過，已經作廢、不會補送' : pu.unsure || pu.status !== 'failed' ? '可能已經送到，也可能沒有' + (pu.extra ? '，已停止補送' : '') : '沒有推播成功'}，請直接看波段帳頁。`);
     if (lost.unsure) L.push(`今天有 ${lost.unsure} 則提醒不確定有沒有送到，請直接看持倉、掛單表和券商 App。`);
+    if (lost.void) L.push(`今天有 ${lost.void} 則停用之前沒送成功的提醒已經作廢，不會補送，請直接看持倉、掛單表和券商 App。`);
     if (lost.failed) L.push(`今天有 ${lost.failed} 則提醒沒有送成功，請直接看持倉、掛單表和券商 App。`);
     return L.length ? `<div class="notice err">⚠ ${L.join('<br>⚠ ')}</div>` : '';
   }
   // 停用中的提示：安全模式、維護模式、還原沒做完
   function stopNote(s) {
     const t = s.safe ? '戰情室在安全模式：不開新倉、不加碼，自動提醒全部停用，資料只能看和下載備份。請自己用券商 App 核對價格和停損。'
-      : s.undone ? `上一次還原沒有完成，資料先鎖住，不會有停損提醒。請到波段帳頁「⚙ 設定」按「恢復到還原前」。`
-      : s.maint ? '維護模式中：資料只能看，自動提醒全部停用。做完還原後，要到 Cloudflare 刪掉 MAINT 變數才會恢復。'
-      : s.locked ? '資料先鎖住，不會有停損提醒。' : '';
+      : s.maint ? '維護模式中：資料只能看，自動提醒全部停用。要恢復，請到 Cloudflare 刪掉 MAINT 變數。'
+      : s.locked ? '剛從停用恢復，正在清掉舊提醒，1～2 分鐘內不會有停損提醒。' : '';
     return t ? `<div class="notice err">⚠ ${t}</div>` : '';
   }
   // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）

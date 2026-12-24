@@ -35,7 +35,6 @@
     <div style="margin-top:12px"><b>推播測試</b>　<button class="btn" onclick="testPush()">送一則測試訊息</button> <span id="t-msg" class="muted"></span></div>
     <div style="margin-top:12px"><b>備份</b>（持倉、交易紀錄、掛單表）　<button class="btn" onclick="bkDown()">下載備份到這台電腦</button> <label class="btn">選備份檔來檢查<input type="file" accept=".json" style="display:none" onchange="bkCheck(this)"></label></div>
     <div class="muted" style="margin-top:4px">備份檔裡有你的持股和成本，請存在自己的電腦，不要放到公開或共用的資料夾。</div>
-    <div id="bk-undo" style="display:none;margin-top:8px"><button class="btn bad" onclick="bkUndo()">恢復到還原前</button> <span class="muted">上一次還原沒有完成，按這裡回到還原前的資料</span></div>
     <div id="bk-msg" class="muted" style="margin-top:4px"></div>
   </div>
 
@@ -124,7 +123,6 @@ async function load(quiet) {
   const same = quiet && S && n.rev === S.rev && W.canBuy(n) === W.canBuy(S) && n.locked === S.locked && (n.scan || {}).made === (S.scan || {}).made;
   S = n;
   $('status').innerHTML = W.stopNote(S) + W.pushNote(S);
-  $('bk-undo').style.display = S.undone ? '' : 'none';
   if (same) return;
   await refreshLive();
   if (my === SEQ) render();
@@ -329,9 +327,7 @@ function bkDiff(r) {
   const L = [...one('持倉', r.diff.positions), ...one('交易紀錄', r.diff.closed), ...one('掛單表', r.diff.orders)];
   return L.length ? `<b>逐筆差異：</b><br>${L.join('<br>')}<br>` : '跟現在的資料完全一樣。<br>';
 }
-async function bkUndo() {
-  try { await W.call('/backup/recover', { confirm: true }); $('bk-msg').textContent = '✅ 已恢復到還原前的資料。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
-}
+// 只檢查、列差異、準備要貼的內容。真的覆寫由你自己到 Cloudflare 貼上，網頁和 Worker 都不會直接改
 let BK = null;
 async function bkCheck(inp) {
   const f = inp.files[0]; inp.value = ''; BK = null;
@@ -339,15 +335,20 @@ async function bkCheck(inp) {
   try {
     let backup; try { backup = JSON.parse(await f.text()); } catch (e) { throw new Error('這不是備份檔'); }
     const r = await W.call('/backup/restore', { backup });
-    BK = { backup, rev: r.rev };
     const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
-    $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉：${r.diff ? r.diff.unsold.map(W.esc).join('、') : ''}<br>` : ''}${bkDiff(r)}${r.needMaint ? `<b>⚠ ${W.esc(r.needMaint)}</b>` : '還原前會自動存一份現在的資料。<br><button class="btn bad" onclick="bkRestore()">確定還原</button>'}`;
+    const m = r.match || {}, yes = b => (b ? '✅ 跟備份一致' : '❌ 還不一致');
+    let how;
+    if (m.swing && m.orders) how = `<b>✅ 現在的資料跟這份備份完全一致。</b>${r.maint ? '可以到 Cloudflare 刪掉 MAINT 變數，恢復提醒。' : '不用還原。'}`;
+    else if (r.rescue) {
+      BK = r.rescue;
+      const one = (k, n) => (!(k in BK) ? '' : BK[k] == null ? `<br>・key「${k}」（${n}）：這份備份沒有${n}，請在 KV 把這個 key 刪掉` : `<br>・key「${k}」（${n}）：<button class="btn" onclick="bkCopy('${k}', this)">複製要貼的內容</button>`);
+      how = `核對：持倉和交易紀錄 ${yes(m.swing)}，掛單表 ${yes(m.orders)}<br><b>要救回的話：</b><br>1. 先按上面「下載備份到這台電腦」，留一份現在的資料。<br>2. 打開 Cloudflare 的 KV「war-room-state」，把下面的內容貼上存檔：${one('swing', '持倉')}${one('orders', '掛單表')}<br>3. 等 1 分鐘，回來再選一次同一份備份檔。兩項都是 ✅，才刪掉 MAINT 變數。`;
+    } else how = '<b>⚠ 現在只能看差異，沒有改任何資料。</b>真的要救回時，先到 Cloudflare 加變數 MAINT，值填「維護中」，等 2 分鐘，再回來選一次檔案，這裡會列出步驟。';
+    $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>還原後：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡，還原後會不見。<br>` : ''}${r.unsold ? `⚠ 有 ${r.unsold} 筆現在已記錄賣出，還原後會變回持倉：${r.diff ? r.diff.unsold.map(W.esc).join('、') : ''}<br>` : ''}${bkDiff(r)}${how}`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
-async function bkRestore() {
-  if (!BK) return;
-  const x = BK; BK = null;
-  try { await W.call('/backup/restore', { ...x, confirm: true }); $('bk-msg').textContent = '✅ 已還原。持倉先標「先核對」，下一次收盤掃描算好後恢復。掛單表也先停用，最後到 Cloudflare 刪掉 MAINT 變數，再到處理帳頁看過掛單表、按「存到 Worker」。'; load(); } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; load(); }
+async function bkCopy(k, btn) {
+  try { await navigator.clipboard.writeText(BK[k]); btn.textContent = '✅ 已複製'; } catch (e) { btn.textContent = '⚠ 複製失敗，請再按一次'; }
 }
 
 load();

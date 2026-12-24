@@ -163,7 +163,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   ok('Telegram 沒回應：記成「不知道有沒有送到」，不馬上重送', E.kv.swingPush.status === 'unknown' && E.sent.length === 1, [E.kv.swingPush, E.sent.length]);
   for (const t of ['15:22', '15:27', '15:32', '15:37']) await retry(t);
-  ok('最多只再送一次，並寫明可能重複', E.sent.length === 2 && /可能重複/.test(E.sent[1]), E.sent);
+  ok('最多只再送一次，並寫明可能已經送到', E.sent.length === 2 && /可能已經送到/.test(E.sent[1]), E.sent);
   E = mk({ swing: { positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00'));
   for (let m = 2; m < 60; m += 5) await retry('16:' + String(m).padStart(2, '0'));
   ok('一直失敗：最多試 6 次就停', E.kv.swingPush.tries === 6, E.kv.swingPush);
@@ -196,7 +196,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   r = await req(E, '/test', { body: {} }, at('16:00'));
   ok('推播測試：有密碼才送，內容沒有持股、檔數', r.status === 200 && E.sent.length === 1 && !/9999|持倉|風險/.test(E.sent[0]), [r.t, E.sent]);
   r = await req(E, '/version', { headers: {} });
-  ok('版本頁：只有版本', r.status === 200 && Object.keys(r.j).join() === 'ver', r.t);
+  ok('版本頁：只有版本和是否停用', r.status === 200 && Object.keys(r.j).join() === 'ver,mode', r.t);
   const Y = '/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/2330.TW');
   ok('行情轉接：陌生來源擋掉', (await req(E, Y, { headers: {} })).status === 403 && (await req(E, Y, { headers: evil })).status === 403);
   ok('行情轉接：自己的網頁、帶密碼的掃描可以用', (await req(E, Y, { headers: page })).status === 200 && (await req(E, Y)).status === 200);
@@ -222,20 +222,14 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const before = JSON.stringify(E.kv);
   r = await req(E, '/backup/restore', { body: { backup: bk } });
   ok('先檢查：只列差異，不改資料', r.j && r.j.preview && r.j.lost === 1 && r.j.after.positions === 1 && JSON.stringify(E.kv) === before, r.j);
-  const rev = r.j && r.j.rev;
-  E.kv.swing.positions.push(P({ id: 'y', code: '4444' }));
-  r = await req(E, '/backup/restore', { body: { backup: bk, rev, confirm: true } });
-  ok('檢查之後資料變了：拒絕還原', r.status === 409, r.t);
-  r = await req(E, '/backup/restore', { body: { backup: bk } });
-  E.env.MAINT = '維護中'; r = await req(E, '/backup/restore', { body: { backup: bk, rev: r.j && r.j.rev, confirm: true } }); delete E.env.MAINT;
+  r = await require('./fake.js').rescue(req)(E, bk);
   const rp = E.kv.swing.positions[0] || {};
-  ok('還原：持倉、交易紀錄、掛單表都回來，數字一樣', r.j.restored && rp.id === 'a' && rp.price === 100 && rp.shares === 777 && rp.stop === 90 && E.kv.swing.closed[0].pnl === 1000 && E.kv.orders.rows[0].stop === 90, E.kv.swing);
-  ok('還原前的資料另存一份', Object.keys(E.kv).some(k => k.startsWith('bk:pre-') && E.kv[k].data.positions.length === 2), Object.keys(E.kv));
+  ok('還原：持倉、交易紀錄、掛單表都回來，數字一樣', r.j.match.swing && r.j.match.orders && rp.id === 'a' && rp.price === 100 && rp.shares === 777 && rp.stop === 90 && E.kv.swing.closed[0].pnl === 1000 && E.kv.orders.rows[0].stop === 90, E.kv.swing);
   ok('還原不送任何通知、不改收盤名單、不動送出紀錄', E.sent.length === 0 && E.kv.swing.scan.date === D && E.kv.swing.pushed === PREV && !!E.kv.swingFired, E.kv.swingFired);
   E.rows = Q(85); await go(E, at('13:21', '2026-12-23'), () => W.swingIntraday(E.env, at('13:21', '2026-12-23')));
   ok('還原後的停損線：只叫你核對，不叫賣', E.sent.length === 1 && /先核對/.test(E.sent[0]) && !/777/.test(E.sent[0]), E.sent);
   const pv = (await req(E, '/swing/state')).j.positions[0].pv;
-  await req(E, '/swing/ingest', { body: scan('2026-12-23', [{ ...P(), pv, last: 95, lastDate: '2026-12-23', days: 11 }]) }, at('15:00', '2026-12-23'));
+  await req(E, '/swing/ingest', { body: { ...scan('2026-12-23', [{ ...P(), pv, last: 95, lastDate: '2026-12-23', days: 11 }]), made: '2026-12-23T06:50:00.000Z' } }, at('15:00', '2026-12-23'));
   ok('下一次收盤掃描後恢復正常', E.kv.swing.positions[0].chk === undefined, E.kv.swing.positions[0]);
   const broken = [['改過數字', b => { b.data.positions[0].price = 1; }], ['不是備份檔', b => { b.app = 'x'; }], ['編號夾帶程式碼', b => { b.data.positions[0].id = "a')<script>"; }], ['同一筆兩次', b => { b.data.positions.push(b.data.positions[0]); }], ['數字變文字', b => { b.data.positions[0].stop = '90'; }]];
   for (const [name, f] of broken) { const b = JSON.parse(JSON.stringify(bk)); f(b); r = await req(E, '/backup/restore', { body: { backup: b } }); ok('壞掉的備份拒絕：' + name, r.status === 400, r.t); }

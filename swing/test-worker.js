@@ -34,7 +34,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
         return new Response(JSON.stringify({ msgArray: rows }));
       };
       console.log = () => {};
-      try { await W.swingIntraday(env, now); } catch (e) { sent.push('【錯誤】' + e.message); } finally { console.log = log; }
+      const real = Date.now; Date.now = () => now;
+      try { await W.swingIntraday(env, now); } catch (e) { sent.push('【錯誤】' + e.message); } finally { console.log = log; Date.now = real; }
     }
     return sent;
   }
@@ -96,7 +97,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
 
   log('── 收盤推播、早上推播、交易紀錄');
   const ok = (name, c, x) => { n++; if (!c) bad++; log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); };
-  const scan = (positions, date = D) => ({ date, buyOk: false, cands: [], market: { close: 30000, upper: 31000, lower: 29000 }, positions });
+  const scan = (positions, date = D) => ({ date, made: date + 'T06:50:00.000Z', buyOk: false, cands: [], market: { close: 30000, upper: 31000, lower: 29000 }, positions });
   const post = async (env, route, body) => { const r = new Request('https://x/swing/' + route, { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify(body) }); return (await W.swingApi(r, new URL(r.url), env, {})).json(); };
   const cap = [];
   globalThis.fetch = async (u, opt) => { if (String(u).includes('telegram')) { cap.push(JSON.parse(opt.body).text); return new Response('{}'); } throw new Error('不連網路'); };

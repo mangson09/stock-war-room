@@ -50,7 +50,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   ok('抓行情的途中資料被還原：這次的結果不能解除「先核對」', E.kv.swing.positions[0].chk === 'restored' && E.kv.swing.positions[0].stop === 77, E.kv.swing.positions);
   E.mid = null; r = await scan(E);
   ok('下一次讀過還原後的持倉才解除', !E.kv.swing.positions[0].chk && E.kv.swing.positions[0].stop > 77, E.kv.swing.positions);
-  E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' }, restoreLock: { id: 'L', pre: 'bk:pre-1' } }); r = await scan(E);
-  ok('還原沒完成：掃描不送，工作顯示失敗', r.code === 1 && /還原還沒完成/.test(r.log) && !E.kv.swing.scan, r);
+  E = mk({ swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
+  ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`); process.exit(bad ? 1 : 0);
 })();

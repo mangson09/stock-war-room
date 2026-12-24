@@ -50,8 +50,18 @@ const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => 
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* 文字 */ }
   return { status: r.status, j, t, h: r.headers };
 });
+// 照 SETUP.md 的步驟手動救回：開維護模式 → 看差異 → 把畫面給的內容貼進 KV → 再核對一次 → 關維護模式
+//   skip = 這幾個 key 故意不貼（模擬貼到一半）；keep = 不關維護模式
+const rescue = call => async (E, backup, now, { skip = [], keep } = {}) => {
+  E.env.MAINT = '維護中';
+  try {
+    const r = await call(E, '/backup/restore', { body: { backup } }, now), x = (r.j && r.j.rescue) || {};
+    for (const k of Object.keys(x)) if (!skip.includes(k)) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); }
+    return { first: r, ...(await call(E, '/backup/restore', { body: { backup } }, now)) };
+  } finally { if (!keep) delete E.env.MAINT; }
+};
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { D, PREV, NEXT, at, load, mk, go, caller, P, Q, F60 };
+module.exports = { D, PREV, NEXT, at, load, mk, go, caller, rescue, P, Q, F60 };

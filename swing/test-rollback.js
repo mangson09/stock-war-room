@@ -44,9 +44,8 @@ const { D, PREV, at, load, mk, go, caller, P, Q } = require('./fake.js');
   ok('安全版下載的備份，新版讀得懂', r.j && r.j.preview === true && r.j.after.positions === 1, r.j);
   r = await c(E, '/backup/export');
   ok('新版的備份跟安全版的內容一樣', r.j.sum === bk.sum, [r.j.sum, bk.sum]);
-  E.kv.restoreLock = { id: 'L', pre: 'bk:pre-1' };
-  r = await s(E, '/backup/export'); const r2 = await s(E, '/swing/state');
-  ok('還原做到一半就退回：不給下載混合資料，持倉有說明', r.status === 409 && /還原沒有完成/.test(r2.j.positions[0].err), [r.status, r2.j.positions]);
+  E = mk(base()); r = await s(E, '/version', { headers: {} }); const r2 = await go(E, at('10:00'), async () => { E.putFail = () => true; delete E.kv.safeMode; return s(E, '/version', { headers: {} }); }); E.putFail = null;
+  ok('安全版：打開 /version 就寫好停用記號，寫不進去會明講', /記號已寫好/.test(r.t) && /還沒寫好/.test(r2.t), [r.t, r2.t]);
   E = mk(base()); E.rows = Q(100); await day(S, E, ['08:45', '10:00']); const had = E.sent.length; await day(N, E, ['10:20', '10:21', '10:22']);
   ok('安全版換回新版：舊版留下的訊息不會補送', !E.sent.slice(had).some(t => /舊版留下|舊的減碼|恢復買進/.test(t)), E.sent);
   if (process.env.OLD_WORKER) {

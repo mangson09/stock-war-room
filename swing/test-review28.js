@@ -15,7 +15,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   const acted = E => E.sent.filter(x => ACT.test(x));
   const intra = (E, hm) => go(E, at(hm), () => W.swingIntraday(E.env, at(hm))), ow = (E, hm) => go(E, at(hm), () => W.ordersWatch(E.env, at(hm)));
   // 整輪排程（跟 Cloudflare 每分鐘叫醒時一樣，全部工作一起跑）
-  const tick = async (w, E, hm, d) => go(E, at(hm, d), async () => { const L = []; await w.default.scheduled({ scheduledTime: at(hm, d) }, E.env, { waitUntil: p => L.push(p) }); for (const p of L) await p; });
+  const tick = async (w, E, hm, d) => (E.kv.beat = E.kv.beat && { at: at(hm, d) - 60000 }, go(E, at(hm, d), async () => { const L = []; await w.default.scheduled({ scheduledTime: at(hm, d) }, E.env, { waitUntil: p => L.push(p) }); for (const p of L) await p; }));
   const row = o => ({ code: '9999', name: '測試', b1: null, b2: null, keep: null, stop: null, stopBy: '1h', ...o });
   const orders = (R, o = {}) => ({ date: D, set: `${D}T00:00:00.000Z`, rows: [].concat(R).map(row), ...o });
   const scan = (o = {}, date = D) => ({ v: 1, date, buyOk: true, cands: [], nearMiss: [], hold: [], universe: {}, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions: [], ...o });
@@ -83,13 +83,13 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
 
   await sec('鎖定時所有動作出口一起停', async () => {
     const times = ['08:36', '08:41', '09:02', '10:05', '10:11', '13:21', '13:26', '13:32', '15:07', '15:21', '18:00'];
-    E = mk({ ...base(), state: hotState(), radar: radar(), restoreLock: { id: 'L', pre: 'bk:pre-1' } }, { GH_TOKEN: 'g', ...fug }); market(E); E.fugle = () => [];
+    E = mk({ ...base(), state: hotState(), radar: radar() }, { MAINT: '維護中', GH_TOKEN: 'g', ...fug }); market(E); E.fugle = () => [];
     for (const t of times) await tick(W, E, t);
     ok('整輪排程跑一整天：只收到停用通知', !acted(E).length && E.sent.length === 1 && /停損/.test(E.sent[0]) && /停用|沒有/.test(E.sent[0]), E.sent);
     E = mk({ ...base(), state: hotState(), radar: radar() }); market(E); for (const t of times) await tick(W, E, t); ok('正例：沒上鎖時同一天有提醒', acted(E).length > 2, E.sent.length);
-    r = await req(mk({ ...base(), restoreLock: { id: 'L' } }), '/radar/ingest', { body: { ...radar().cur, mode: 'eve', date: D } }, at('21:50')); ok('鎖定時雷達送來：存起來、不推播', r.j.saved && r.j.sent === false, r.j);
+    E = mk({ ...base(), radar: radar() }, { MAINT: '維護中' }); r = await call(E, '/radar/ingest', { body: { ...radar().cur, mode: 'eve', date: D } }, at('21:50')); ok('停用時雷達送來：不收、不推播', r.status === 423 && E.kv.radar.cur.date === PREV, r.j);
     for (const [name, key, f] of [['波段', 'swingFired', e => intra(e, '13:21')], ['掛單表', 'ordersFired', e => ow(e, '10:05')], ['監控股', 'state', e => go(e, at('10:05'), () => W.runCheck(e.env, at('10:05')))]]) {
-      E = mk({ ...base(), state: hotState() }); E.kv.swing.positions = [P()]; market(E); if (name === '波段') E.rows = Q(85); const put = E.env.KV.put; E.env.KV.put = async (k, v, o) => { await put(k, v, o); if (k === key) E.kv.restoreLock = { id: 'L' }; };
+      E = mk({ ...base(), state: hotState() }); E.kv.swing.positions = [P()]; market(E); if (name === '波段') E.rows = Q(85); const put = E.env.KV.put; E.env.KV.put = async (k, v, o) => { await put(k, v, o); if (k === key) E.kv.safeMode = { at: 1 }; };
       await f(E); ok(`${name}：檢查到一半才上鎖，已排隊的動作不送`, !acted(E).length, E.sent);
       const t = E.kv[key].tr && (E.kv[key].tr.k || E.kv[key].tr); ok(`${name}：沒送不算試過，也不算不確定`, !Object.values(t || {}).some(x => x.unsure || x.status === 'unknown'), t);
     }
@@ -98,28 +98,17 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   await sec('兩種寫入次序：清理中斷再退回、確認後插入更新', async () => {
     const X = { status: 'unknown', tries: 2, first: at('10:00'), at: at('10:04'), unsure: at('10:00'), extra: 1 };
     const led = { swingFired: { 'a:near': D, tr: { day: D, k: { 'a:close': X } } }, ordersFired: { tr: { day: D, k: { '9999:b1:94': X } } } };
-    const start = async (fail) => { E = mk({ ...base(), ...JSON.parse(JSON.stringify(led)) }); const bk = (await req(E, '/backup/export')).j; E.kv.swing.positions = [P({ shares: 500 })]; E.kv.swing.rev = 'r2'; const p = await req(E, '/backup/restore', { body: { backup: bk } }); return { bk, rev: p.j.rev }; };
     const same = () => JSON.stringify([E.kv.swingFired, E.kv.ordersFired]) === JSON.stringify([led.swingFired, led.ordersFired]);
-    let b = await start(); E.putFail = k => k === 'ordersFired'; r = await req(E, '/backup/restore', { body: { backup: b.bk, rev: b.rev, confirm: true } }); E.putFail = null;
-    ok('通知紀錄寫不進去：用完的補送額度、已送過的都還在', same(), [E.kv.swingFired, E.kv.ordersFired]);
-    b = await start(); r = await req(E, '/backup/restore', { body: { backup: b.bk, rev: b.rev, confirm: true } }); ok('還原成功：額度和已送過的紀錄一樣不動', r.j.restored && same(), [r.j, E.kv.swingFired, E.kv.ordersFired]);
-    b = await start(); let c = 0; E.putFail = k => k === 'orders' && ++c <= 2; r = await req(E, '/backup/restore', { body: { backup: b.bk, rev: b.rev, confirm: true } }); E.putFail = null;
-    ok('退回：持倉、掛單表、額度都回到原本', r.status === 500 && E.kv.swing.positions[0].shares === 500 && !E.kv.orders.chk && same() && !E.kv.restoreLock, [r.t, E.kv]);
-    // 確認之後、寫入之前，另一個還沒做完的請求把資料寫進來（模擬在第 k 次讀持倉之後插入）
-    for (const [name, key, change] of [['更新持倉', 'swing', e => { e.kv.swing = { ...e.kv.swing, positions: [P({ shares: 321 })], rev: 'r3' }; }], ['改掛單表', 'orders', e => { e.kv.orders = orders({ b1: 77 }); }]]) for (const at0 of [1, 2, 3]) {
-      b = await start(); const put = E.env.KV.put, e = E; let done = 0; const get = e.env.KV.get; let reads = 0;
-      e.env.KV.get = async (k, t) => { const v = await get(k, t); if (k === key && ++reads === at0 && !done) { done = 1; change(e); } return v; };
-      r = await req(E, '/backup/restore', { body: { backup: b.bk, rev: b.rev, confirm: true } }); e.env.KV.get = get; e.env.KV.put = put;
-      ok(`確認後第 ${at0} 次讀取之後插入「${name}」：拒絕還原，新資料不被蓋掉`, r.status === 409 && !E.kv.restoreLock && (key === 'swing' ? E.kv.swing.positions[0].shares === 321 : E.kv.orders.rows[0].b1 === 77), [r.status, r.t, E.kv.swing.positions, E.kv.orders]);
-    }
-    b = await start(); const two = await go(E, at('15:00'), async () => { E.env.MAINT = '維護中'; const f = () => W.default.fetch(new Request('https://w.example/backup/restore', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify({ backup: b.bk, rev: b.rev, confirm: true }) }), E.env, {}); const R = await Promise.all([f(), f()]); delete E.env.MAINT; return R.map(x => x.status).sort(); });
-    ok('同時按兩次還原：只有一次成功', two[0] === 200 && two[1] >= 400 && !E.kv.restoreLock, two);
-    b = await start(); r = await call(E, '/backup/restore', { body: { backup: b.bk, rev: b.rev, confirm: true } }); ok('沒開維護模式：只能預覽，不能還原', r.status === 409 && E.kv.swing.positions[0].shares === 500, r.t);
+    E = mk({ ...base(), ...JSON.parse(JSON.stringify(led)) }); const bk = (await req(E, '/backup/export')).j; E.kv.swing.positions = [P({ shares: 500 })]; E.kv.swing.rev = 'r2';
+    r = await call(E, '/backup/restore', { body: { backup: bk, confirm: true } }); ok('線上覆寫已拿掉：沒開維護模式，要求覆寫會被拒絕', r.status === 409 && E.kv.swing.positions[0].shares === 500, r.t);
+    E.env.MAINT = '維護中'; r = await call(E, '/backup/restore', { body: { backup: bk, confirm: true } }); const r2 = await call(E, '/backup/recover', { body: { confirm: true } }); delete E.env.MAINT;
+    ok('線上覆寫已拿掉：開了維護模式也一樣，復原入口也關掉', r.status === 409 && r2.status === 404 && E.kv.swing.positions[0].shares === 500 && same(), [r.t, r2.t]);
+    r = await T.rescue(call)(E, bk); ok('手動救回：資料一致，已送過的、用完的補送額度都不動', r.j.match.swing && r.j.match.orders && E.kv.swing.positions[0].shares === 777 && same(), [r.t, E.kv]);
     E.env.MAINT = '維護中'; const w = []; for (const [p, body] of [['/swing/ingest', scan({ positions: [up()] })], ['/swing/edit', { id: 'a', shares: 1 }], ['/orders', { rows: [row({ b1: 1 })] }]]) w.push((await call(E, p, { body })).status);
     ok('維護模式中：掃描、改持倉、存掛單表全部拒收', w.every(x => x === 423), w);
     E.sent = []; market(E); for (const t of ['09:02', '10:05', '13:21']) await tick(W, E, t); ok('維護模式忘了關：不發動作，每天提醒一次', !acted(E).length, E.sent); await tick(W, E, '10:11'); await tick(W, E, '10:16'); ok('維護模式的提醒一天只有一則', E.sent.length === 1 && /維護模式/.test(E.sent[0]), E.sent);
-    E = mk({ swing: base().swing }); const bk0 = (await req(E, '/backup/export')).j; E.kv.orders = orders({ b1: 94 }); r = await req(E, '/backup/restore', { body: { backup: bk0 } }); r = await req(E, '/backup/restore', { body: { backup: bk0, rev: r.j.rev, confirm: true } }); ok('備份沒有掛單表：舊的掛單表真的清空', r.j.restored && !E.kv.orders, [r.t, E.kv.orders]);
-    E = mk({ swing: base().swing, orders: orders({ b1: 94 }) }); r = await req(E, '/backup/restore', { body: { backup: bk0 } }); const del = E.env.KV.delete; E.env.KV.delete = async k => { if (k !== 'orders') await del(k); }; r = await req(E, '/backup/restore', { body: { backup: bk0, rev: r.j.rev, confirm: true } }); ok('掛單表其實沒刪掉：讀回來發現，不當成功', r.status === 500, r.t);
+    E = mk({ swing: base().swing }); const bk0 = (await req(E, '/backup/export')).j; E.kv.orders = orders({ b1: 94 }); r = await T.rescue(call)(E, bk0, undefined, { skip: ['orders'] }); ok('備份沒有掛單表：舊表還沒刪，核對會說不一致', r.first.j.rescue.orders === null && r.j.match.swing && !r.j.match.orders, r.t);
+    r = await T.rescue(call)(E, bk0); ok('刪掉之後才算一致', r.j.match.orders && !E.kv.orders, [r.t, E.kv.orders]);
   });
 
   await sec('正常版 → 安全版 → 正常版', async () => {
@@ -129,11 +118,12 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
     E = mk(full()); E.kv.swing.positions = [P()]; market(E); E.tg = 'fail'; await tick(W, E, '10:05'); E.tg = 'ok'; const before = JSON.stringify([E.kv.swing, E.kv.orders]);
     const failed = E.calls; for (const t of ['10:10', '10:11', '10:20']) await tick(S, E, t);
     ok('安全版期間：不發動作、不動資料', !E.sent.length && JSON.stringify([E.kv.swing, E.kv.orders]) === before && failed > 0, E.sent);
-    for (const t of ['10:21', '10:22', '10:25', '10:27', '10:30', '10:40']) await tick(W, E, t);
-    const OLD = E.sent.filter(x => !/已恢復自動提醒/.test(x));
-    ok('換回正常版：停用前沒送成功的都不補發', !OLD.length, OLD);
-    ok('換回正常版：只通知一次「已恢復，請核對」', E.sent.length - OLD.length === 1, E.sent.length);
-    r = await req(E, '/swing/state', {}, at('10:41')); ok('網頁看得到有提醒沒送成功', r.j.lost && r.j.lost.unsure + r.j.lost.failed > 0, r.j.lost);
+    E.rows = E.rows.map(x => ({ ...x, tlong: String(at('10:20')) }));      // 換回來之後，還沒有新的成交
+    for (const t of ['10:21', '10:22', '10:25', '10:27', '10:30']) await tick(W, E, t);
+    const OLD = E.sent.filter(x => !/已恢復自動提醒/.test(x)), was = E.sent.length;
+    ok('換回正常版：還沒有新成交，停用前沒送成功的都不補發', !OLD.length, OLD);
+    ok('換回正常版：只通知一次「已恢復，請核對」', was - OLD.length === 1, was);
+    r = await req(E, '/swing/state', {}, at('10:31')); ok('網頁看得到有提醒沒送成功', r.j.lost && r.j.lost.void + r.j.lost.unsure + r.j.lost.failed > 0, r.j.lost);
     // 額度用完的
     E = mk({ ...base(), ordersFired: { tr: { day: D, k: { '9999:b1:94': X('unknown') } } } }); market(E); await tick(S, E, '10:10'); E.sent = []; for (const t of ['10:21', '10:30', '10:40']) await tick(W, E, t);
     ok('補送額度用完的，換回來不會重新計算', !acted(E).filter(x => /到第一批/.test(x)).length && E.kv.ordersFired.tr.k['9999:b1:94'].tries === 2, [E.sent, E.kv.ordersFired]);

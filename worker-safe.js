@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24b';
+const VERSION = 'safe-2026-12-24c';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -52,7 +52,11 @@ export default {
     const cors = corsOf(request), res = (o, status = 200) => jsonRes(cors, o, status);
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
     const url = new URL(request.url), path = url.pathname;
-    if (path === '/version') return res({ ver: VERSION });
+    if (path === '/version') {      // 打開這個網址就能確認：記號寫好了沒。寫好了才可以換回正常版
+      let ok = false;
+      try { await mark(env); ok = !!(await env.KV.get('safeMode')); } catch (e) { /* 寫不進去就回報還沒 */ }
+      return res({ ver: VERSION, mode: ok ? '停用中，記號已寫好' : '停用中，但記號還沒寫好，先不要換回正常版' });
+    }
     if (/^\/(test|backup|analyze|alerts|fugle|swing|radar|orders)/.test(path)) {
       const no = await guard(request, env, cors);
       if (no) return no;
@@ -62,7 +66,6 @@ export default {
       if (request.method === 'GET' && path === '/backup/export') {
         const key = url.searchParams.get('key');
         if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
-        if (!key && await env.KV.get('restoreLock')) return res({ error: '上一次還原沒有完成，現在的資料可能新舊混在一起，先不提供下載。之前的備份還在' }, 409);
         const b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now());
         return b ? res(b) : res({ error: '找不到這份備份' }, 404);
       }
@@ -114,11 +117,12 @@ export default {
 
   async scheduled(event, env, ctx) {
     // 留下記號：之後換回正常版時，停用之前和停用期間的事件不會補發
-    ctx.waitUntil((async () => { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now() })); })().catch(e => console.log('安全模式記號寫不進去，下一分鐘再試', e.message)));
+    ctx.waitUntil(mark(env).catch(e => console.log('安全模式記號寫不進去，下一分鐘再試', e.message)));
     ctx.waitUntil(notice(env, event.scheduledTime || Date.now()).catch(e => console.log('安全模式提醒錯誤', e.message)));
   },
 };
 
+async function mark(env) { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now(), why: 'safe' })); }
 async function privateData(env) {
   const s = (await env.KV.get('swing', 'json')) || {}, o = await env.KV.get('orders', 'json');
   return { positions: s.positions || [], closed: s.closed || [], orders: o && o.rows ? o : null };
@@ -128,11 +132,11 @@ async function makeBackup(env, now) { const data = await privateData(env); retur
 
 // 給網頁看的持倉：不給收盤名單（連「站上哪裡恢復買進」都不留），每筆都標「先核對」，賣不賣請自己核對
 async function swingState(env) {
-  const s = (await env.KV.get('swing', 'json')) || {}, lock = await env.KV.get('restoreLock', 'json');
+  const s = (await env.KV.get('swing', 'json')) || {};
   return {
     scan: null,
-    positions: (s.positions || []).map(p => ({ ...p, expire: false, expireTomorrow: false, chk: 'safe', err: lock ? NOTE + '。另外，上一次還原沒有完成，這些數字可能新舊混在一起' : NOTE })),
-    closed: s.closed || [], pushed: null, push: null, locked: false, safe: true, rev: 'safe-' + s.rev, ver: VERSION, cfg: { newBuys: false },
+    positions: (s.positions || []).map(p => ({ ...p, expire: false, expireTomorrow: false, chk: 'safe', err: NOTE })),
+    closed: s.closed || [], pushed: null, push: null, locked: false, safe: true, now: Date.now(), rev: 'safe-' + s.rev, ver: VERSION, cfg: { newBuys: false },
   };
 }
 

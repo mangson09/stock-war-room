@@ -39,7 +39,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
       if (u.pathname === '/radar/state') return J({ radar });
       if (u.pathname === '/orders') return J({ rows: [] });
       if (u.pathname === '/backup/export') return J({ app: 'war-room-backup', v: 1, at: new Date().toISOString(), data: { positions: st.positions, closed: [], orders: null }, sum: 'x' });
-      if (u.pathname === '/backup/restore') return J(JSON.parse(q.postData()).confirm ? { ok: true, restored: true } : { ok: true, preview: true, at: new Date().toISOString(), now: { positions: 2, closed: 1, orders: 0 }, after: { positions: 1, closed: 0, orders: 0 }, lost: 2, unsold: 0, rev: 'r' });
+      if (u.pathname === '/backup/restore') return J({ ok: true, preview: true, maint: false, match: { swing: false, orders: true }, at: new Date().toISOString(), now: { positions: 2, closed: 1, orders: 0 }, after: { positions: 1, closed: 0, orders: 0 }, lost: 2, unsold: 0 });
       if (u.pathname === '/test') return J({ ok: true, ver: 't' });
       return J({ error: '停用' }, 501);
     });
@@ -70,8 +70,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
   await x.p.setInputFiles('#settings input[type=file]', await dl.path()); await x.p.waitForTimeout(300);
   ok('還原：先顯示差異和警告', /還原後會不見/.test(await x.p.innerText('#bk-msg')), await x.p.innerText('#bk-msg'));
   if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/backup.png` });
-  await x.p.click('text=確定還原'); await x.p.waitForTimeout(300);
-  ok('還原：完成後說明先核對', /已還原/.test(await x.p.innerText('#bk-msg')), await x.p.innerText('#bk-msg')); await x.ctx.close();
+  ok('還原：網頁上沒有直接覆寫的按鈕', await x.p.locator('#bk-msg button').count() === 0 && /沒有改任何資料/.test(await x.p.innerText('#bk-msg')), await x.p.innerText('#bk-msg')); await x.ctx.close();
   for (const page of ['holdings.html', 'swing.html', 'daytrade.html']) {
     x = await open(page, state({ cfg: {} }), { q: '?proxy=https://evil.example', init: () => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttProxy', 'https://evil.example'); } });
     ok(`${page}：別人的連結不能把密碼導到別的網站`, !x.calls.some(c => c.host !== 'stock-proxy.mangshin.workers.dev' && c.key) && !x.calls.some(c => /evil|allorigins|corsproxy/.test(c.host)), JSON.stringify(x.calls.map(c => c.host)));
@@ -132,6 +131,10 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     await x.p.evaluate(([now, t]) => { Date.now = () => now; const D0 = Date; window.Date = class extends D0 { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }; LIVE = { 9999: { z: 80, bid: false, traded: true, y: 88, u: 96.8, w: 79.2, t } }; render(); }, [ms(hm), t0 && ms(t0)]);
     t = await x.p.innerText(page === 'index.html' ? '#todo' : '#pos-list'); ok(`4 ${page} ${name}`, want.test(t) && !ban.test(t) && !x.errs.length, x.errs.join() || t); await x.ctx.close();
   }
+  { const st = state({ cfg: { newBuys: false }, now: Date.now() + 180000, lost: { unsure: 1, failed: 1, void: 2 } }); x = await open('swing.html', st);
+    const q = await x.p.evaluate(() => [170000, 183000, 200000].map(d => W.quoteDoubt({ t: Date.now() + d })));
+    ok('電腦時鐘慢 3 分鐘：用 Worker 的時間判斷，新成交照用、未來的成交擋下', !/晚/.test(q[0]) && !/晚/.test(q[1]) && /晚/.test(q[2]), q);
+    t = await x.p.innerText('#status'); ok('網頁分開寫：不確定、沒送成功、停用作廢', /1 則提醒不確定/.test(t) && /1 則提醒沒有送成功/.test(t) && /2 則停用之前/.test(t), t); await x.ctx.close(); }
   // ── 網頁接真的候選 Worker：備份、差異、還原、還原後讀取失敗 ──
   try { const W = await F.load([]), call = F.caller(W), E = F.mk({ swing: { positions: [{ ...F.P({ date: day(30), lastDate: day(1), shares: 777 }) }], closed: [], rev: 'r1' }, orders: { date: day(0), set: new Date().toISOString(), rows: [{ code: '9998', name: '範例乙', b1: 20, b2: 21, keep: 22, stop: 18, stopBy: '1h' }] } });
     let down = false;
@@ -146,21 +149,22 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     t = await x.p.innerText('#bk-msg');
     ok('接真的 Worker：還原前逐欄列出差異', /股數 500 變成 777/.test(t) && /停損線 95 變成 90/.test(t) && /第一批 19 變成 20/.test(t), t);
     if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/diff.png` });
-    await x.p.click('text=確定還原');
-    await x.p.waitForFunction(() => /已還原/.test(document.getElementById('bk-msg').innerText) && /先核對/.test(document.getElementById('pos-list').innerText), null, { timeout: 8000 }).catch(() => {});
-    t = await x.text(); delete E.env.MAINT; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t += await x.text();
-    ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && /掛單表也先停用/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', await x.p.innerText('#bk-msg') + await x.p.innerText('#pos-list'));
+    await x.p.evaluate(() => { window.CP = []; navigator.clipboard.writeText = async v => { window.CP.push(v); }; });
+    for (const k of ['swing', 'orders']) await x.p.click(`#bk-msg button[onclick*="${k}"]`);
+    const cp = await x.p.evaluate(() => window.CP), pick = async () => { await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400); return x.p.innerText('#bk-msg'); };
+    E.kv.swing = JSON.parse(cp[0]); t = await pick();
+    ok('接真的 Worker：只貼了持倉，畫面說掛單表還不一致', /持倉和交易紀錄 ✅/.test(t) && /掛單表 ❌/.test(t) && !/完全一致/.test(t), t);
+    E.kv.orders = JSON.parse(cp[1]); t = await pick();
+    ok('接真的 Worker：兩項都貼好才說可以關維護模式', /完全一致/.test(t) && /刪掉 MAINT/.test(t) && await x.p.locator('#bk-msg button').count() === 0, t);
+    delete E.env.MAINT; delete E.kv.safeMode; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
+    ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
     ok('接真的 Worker：還原後讀取失敗，舊持倉不留在畫面', !/測試 9999|@ 100/.test(await x.p.innerText('#pos-list')) && await x.p.locator('#pos-list form').count() === 0, await x.p.innerText('#pos-list'));
     down = false; await x.ctx.close();
     x = await open('holdings.html', null, { api });
     ok('處理帳頁：還原的掛單表說明要重新存', /還沒確認/.test(await x.p.innerText('#orders-status')), await x.p.innerText('#orders-status')); await x.ctx.close();
-    E.kv.restoreLock = { id: 'L', at: new Date().toISOString(), pre: 'bk:pre-1' }; E.kv['bk:pre-1'] = { raw: { swing: { positions: [], closed: [], rev: 'before' }, orders: null } };
-    x = await open('swing.html', null, { api });
-    ok('還原中斷：畫面說資料已鎖住', /還原沒有完成/.test(await x.p.innerText('#status')), await x.p.innerText('#status'));
-    E.env.MAINT = '維護中'; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
-    await x.p.click('text=⚙ 設定'); await x.p.click('#bk-undo button'); await x.p.waitForTimeout(500);
-    ok('還原中斷：按「恢復到還原前」就回來', E.kv.restoreLock == null && E.kv.swing.positions.length === 0 && !/還原沒有完成/.test(await x.p.innerText('#status')), JSON.stringify([E.kv.restoreLock, E.kv.swing])); await x.ctx.close();
+    E.kv.safeMode = { at: 1 }; x = await open('swing.html', null, { api });
+    ok('剛從停用恢復、還沒清完：畫面說暫時沒有提醒', /剛從停用恢復/.test(await x.p.innerText('#status')), await x.p.innerText('#status')); await x.ctx.close();
   } catch (e) { ok('接真的 Worker：流程中斷', false, e.message); }
   }
   // ── 安全退回版配新網頁（PAGES_DIR 換成舊網頁再跑一次，就是舊網頁配安全版） ──

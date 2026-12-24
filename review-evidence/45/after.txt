@@ -1,0 +1,19 @@
+比對/下載 swing 正常 | same false diff match {"swing":false,"orders":null} now {"positions":1,"closed":0,"orders":null} note true | 下載 503 沒有做成備份檔。這次讀不到掛單表（可能是暫時的，也可能從來沒 | 安全版下載 503 
+比對/下載 swing 讀空 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 503 沒有做成備份檔。這次讀不到持倉和交易紀錄、掛單表（可能是暫時 | 安全版下載 503 
+比對/下載 swing 拋錯 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 500 沒有做成備份檔。這次讀不到掛單表（可能是暫時的，也可能從來沒 | 安全版下載 500 
+比對/下載 orders 正常 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":1} note true | 下載 503 沒有做成備份檔。這次讀不到持倉和交易紀錄（可能是暫時的，也可 | 安全版下載 503 
+比對/下載 orders 讀空 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 503 沒有做成備份檔。這次讀不到持倉和交易紀錄、掛單表（可能是暫時 | 安全版下載 503 
+比對/下載 orders 拋錯 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 500 沒有做成備份檔。這次讀不到持倉和交易紀錄（可能是暫時的，也可 | 安全版下載 500 
+比對/下載 兩個 正常 | same false diff match {"swing":false,"orders":null} now {"positions":1,"closed":0,"orders":1} note true | 下載 200 1/1 | 安全版下載 200 1/1
+比對/下載 兩個 讀空 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 503 沒有做成備份檔。這次讀不到持倉和交易紀錄、掛單表（可能是暫時 | 安全版下載 503 
+比對/下載 兩個 拋錯 | same false unknown match {"swing":null,"orders":null} now {"positions":null,"closed":null,"orders":null} note true | 下載 500 沒有做成備份檔。現在存的持倉和交易紀錄、掛單表讀不出來（不代 | 安全版下載 500 
+每日 正常 18:00 1/1；18:01 1/1；18:02 1/1 日鍵寫入 1 失敗紀錄 null
+每日 讀空 18:00 沒有備份；18:01 1/1；18:02 1/1 日鍵寫入 1 失敗紀錄 {"day":"2026-12-22","at":1797933600000,"why":{"swing":"none","orders":"none"}}
+每日 拋錯 18:00 沒有備份；18:01 1/1；18:02 1/1 日鍵寫入 1 失敗紀錄 {"day":"2026-12-22","at":1797933600000,"why":{"swing":"error","orders":"error"}}
+差異 持倉代號 same false diff 列數 2 {"positions":{"added":[],"gone":[],"changed":[{"name":"測試 9999","f":[["代號","9998","9999"]]}]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[],"unsold":[]}
+差異 市場別 same false diff 列數 2 {"positions":{"added":[],"gone":[],"changed":[{"name":"測試 9999","f":[["市場","上櫃","上市"]]}]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[],"unsold":[]}
+差異 掛單表日期 same false diff 列數 2 {"positions":{"added":[],"gone":[],"changed":[]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[["掛單日期","2026-12-21","2026-12-22"]],"unsold":[]}
+差異 股數 same false diff 列數 2 {"positions":{"added":[],"gone":[],"changed":[{"name":"測試 9999","f":[["股數",5,777]]}]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[],"unsold":[]}
+差異 持倉順序相同內容 same true same 列數 2 {"positions":{"added":[],"gone":[],"changed":[]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[],"unsold":[]}
+差異 最近收盤（自動重算） same false diff 列數 2 {"positions":{"added":[],"gone":[],"changed":[{"name":"測試 9999","f":[["最近收盤（自動算的）",99,100]]}]},"closed":{"added":[],"gone":[],"changed":[]},"orders":{"added":[],"gone":[],"changed":[]},"table":[],"unsold":[]}
+掃描存檔時 swing 整段讀空: 500 實際持倉剩 0

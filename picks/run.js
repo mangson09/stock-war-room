@@ -20,15 +20,42 @@ const DEMO = parseInt(process.env.DEMO_DAYS, 10) || 0;
 const TW = 8 * 3600e3;
 const at = (d, hm) => Date.parse(`${d}T${hm}:00+08:00`);
 
-// 上市櫃普通股名單＋當天官方行情。兩邊都要拿到，少一邊就停（不然會用殘缺的名單選股，而且選了不能改）
+// 上市櫃普通股名單＋當天官方行情。官方網站連不上或名單不完整時，改用最近一次存檔的名單（股票名單很少變，價格另外抓 Yahoo）。
+// 兩邊都要有名單，少一邊就停（不然會用殘缺的名單選股，而且選了不能改）
+const MIN = { tse: 700, otc: 600 }, NAME = { tse: '證交所', otc: '櫃買中心' };
+const normal = L => L.map(r => ({ ...r, code: String(r.code || '').trim(), name: String(r.name || '').trim() })).filter(r => /^[1-9]\d{3}$/.test(r.code));
+
 async function listed() {
   const roc = s => { s = String(s).replace(/\D/g, ''); return s.length === 7 ? `${+s.slice(0, 3) + 1911}-${s.slice(3, 5)}-${s.slice(5)}` : s; };
-  const tw = (await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL')).map(r => ({ code: r.Code, name: r.Name, mkt: 'tse', date: roc(r.Date), o: num(r.OpeningPrice), h: num(r.HighestPrice), l: num(r.LowestPrice), c: num(r.ClosingPrice), v: num(r.TradeVolume), val: num(r.TradeValue) }));
-  const ot = (await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes')).map(r => ({ code: r.SecuritiesCompanyCode, name: r.CompanyName, mkt: 'otc', date: roc(r.Date), o: num(r.Open), h: num(r.High), l: num(r.Low), c: num(r.Close), v: num(r.TradingShares), val: num(r.TransactionAmount) }));
-  const all = [...tw, ...ot].map(r => ({ ...r, code: String(r.code || '').trim(), name: String(r.name || '').trim() })).filter(r => /^[1-9]\d{3}$/.test(r.code));
-  const n = m => all.filter(r => r.mkt === m).length;
-  if (n('tse') < 700 || n('otc') < 600) throw new Error(`名單不完整（上市 ${n('tse')}、上櫃 ${n('otc')}），這次不選`);
-  return all;
+  const official = {
+    tse: async () => (await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL')).map(r => ({ code: r.Code, name: r.Name, mkt: 'tse', date: roc(r.Date), o: num(r.OpeningPrice), h: num(r.HighestPrice), l: num(r.LowestPrice), c: num(r.ClosingPrice), v: num(r.TradeVolume), val: num(r.TradeValue) })),
+    otc: async () => (await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes')).map(r => ({ code: r.SecuritiesCompanyCode, name: r.CompanyName, mkt: 'otc', date: roc(r.Date), o: num(r.Open), h: num(r.High), l: num(r.Low), c: num(r.Close), v: num(r.TradingShares), val: num(r.TransactionAmount) })),
+  };
+  return (await Promise.all(['tse', 'otc'].map(m => listOf(m, official[m], path.join(DATA, 'market'), Date.now())))).flat();
+}
+
+// 一個市場的名單：先問官方，不行就用 14 天內最近一次的存檔
+async function listOf(m, official, dir, now) {
+  let why;
+  try {
+    const L = normal(await official());
+    if (L.length >= MIN[m]) return L;
+    why = `只有 ${L.length} 檔`;
+  } catch (e) { why = e.message; }
+  const L = savedList(m, dir, now);
+  if (!L) throw new Error(`${NAME[m]}名單拿不到（${why}），也沒有 14 天內的存檔，這次不選`);
+  console.log(`${NAME[m]}名單拿不到（${why}），改用 ${L[0].date} 存檔的名單，共 ${L.length} 檔`);
+  return L;
+}
+function savedList(m, dir, now) {
+  if (!fs.existsSync(dir)) return null;
+  const f = fs.readdirSync(dir).filter(x => /^\d{4}-\d\d-\d\d-(tse|otc)\.csv\.gz$/.test(x) && x.includes(`-${m}.`)).sort().pop();
+  if (!f || now - at(f.slice(0, 10), '00:00') > 14 * R.DAY) return null;
+  const L = zlib.gunzipSync(fs.readFileSync(path.join(dir, f))).toString().split('\n').slice(1).map(x => {
+    const [code, name, o, h, l, c, v, val] = x.split(',');
+    return { code, name, mkt: m, date: f.slice(0, 10), o: num(o), h: num(h), l: num(l), c: num(c), v: num(v), val: num(val) };
+  });
+  return L.length >= MIN[m] ? L : null;
 }
 
 // 官方每日行情存檔（證交所、櫃買中心的開放資料）
@@ -109,4 +136,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { update };
+module.exports = { update, listOf };

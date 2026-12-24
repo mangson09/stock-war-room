@@ -25,85 +25,138 @@
     return out;
   }
 
+  // 一筆資料算不算「收棒後的終值」：到手時間和來源時間都要在收棒之後。只知道盤中快照的，時間過了也不會自動變終值
+  const isFinal = (b, s) => b.arr >= s.end && b.src != null && b.src >= s.end;
+  const same = (a, b) => a.h === b.h && a.l === b.l && a.c === b.c;
+  const list = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
+
   /*
    * 站在時間 now 往回看，排出引擎可用的順序。
-   * days    ：交易日清單（休市日不在裡面）
-   * bars    ：Map 或物件，鍵是棒的開始時間，值 {h,l,c,arr}；arr = 這筆資料到手的時間
-   * noTrade ：已確認沒有成交的棒 {開始時間: 確認時間}，不造棒也不算缺口
-   * events  ：公司事件 {日期: {num,den,known} 或 {unknown:true}}
-   * lag     ：收棒後幾分鐘內還沒到算正常
+   * days     交易日清單；closed 確認休市的平日；cover 日曆核對到哪一天
+   * events   公司事件 {日期: {prev, ref, split?, known} 或 {unknown:true}}；evCover 事件核對到哪一天
+   * bars     Map，鍵是棒的開始時間，值是一筆或多筆 {h,l,c, arr 到手時間, src 來源時間, trusted?}
+   * noTrade  已確認沒有成交的棒 {開始時間: 確認時間}，不造棒也不算缺口；確認時間要在收棒之後
+   * lag      收棒後幾分鐘內還沒到算正常
+   * 回傳 seq 可用的棒、pend 停在哪裡和原因、tail 已生效但還沒有完成棒可套用的換算
    */
   function asOf(o, now) {
-    const get = k => (o.bars instanceof Map ? o.bars.get(k) : o.bars[k]);
+    const get = k => list(o.bars.get(k)), today = ymdOf(now), closed = new Set(o.closed || []), inDays = new Set(o.days);
     const seq = [];
-    let pend = null, adj = null, knownAt = 0;
-    for (const day of o.days) {
-      if (dayMs(day) > now) break;
+    let pend = null, adj = null, knownAt = 0, price = null;
+    // 從第一個交易日到今天，每一天都要說得出是開市還是休市；超過日曆核對範圍的一律不算知道
+    const all = [];
+    for (let t = o.days.length ? dayMs(o.days[0]) : now; t <= now; t += 86400000) {
+      const y = ymdOf(t), w = new Date(t + TW).getUTCDay(), covered = y <= (o.cover || '');
+      if (covered && inDays.has(y)) all.push([y, true]);
+      else if (!covered || (w && w < 6 && !closed.has(y))) all.push([y, false]);
+    }
+    for (const [day, open] of all) {
+      const first = slotsOf(day, o.tf)[0];
+      if (!open) { pend = { why: 'calendar', slot: first }; break; }
+      if (day > (o.evCover || '')) { pend = { why: 'events', slot: first }; break; }
       const e = o.events && o.events[day];
-      if (e) {
-        const f = e.unknown || (e.known != null && e.known > now) ? { unknown: true } : { num: e.num, den: e.den };
-        // 同一根棒之前若有兩個事件（例如停牌期間），因子相乘
-        adj = !adj ? f : adj.unknown || f.unknown ? { unknown: true } : { num: String(BigInt(adj.num) * BigInt(f.num)), den: String(BigInt(adj.den) * BigInt(f.den)) };
+      if (e && (price != null || e.unknown)) {
+        // 用手上序列的前收盤去核對官方公告，對不上就待核
+        const f = e.unknown || !(e.known <= now) ? { unknown: true } : factorOf(price, { prev: e.prev, ref: e.ref }, e.split);
+        if (f.unknown) adj = { unknown: true };
+        else if (!(adj && adj.unknown)) {
+          price = price * Number(f.num) / Number(f.den);
+          adj = { ...(adj ? ratio(BigInt(adj.num) * BigInt(f.num), BigInt(adj.den) * BigInt(f.den)) : f), known: Math.max(e.known, adj ? adj.known : 0) };
+        }
       }
       for (const s of slotsOf(day, o.tf)) {
         if (s.end > now) break;                       // 還沒收完，不用
-        const b = get(s.start), has = b && b.arr <= now;
-        if (has && !(b.h >= b.l && b.c <= b.h && b.c >= b.l && b.l > 0)) { pend = { why: 'bad', slot: s }; break; }
-        if (has) { knownAt = Math.max(knownAt, b.arr, s.end); seq.push({ ...s, h: b.h, l: b.l, c: b.c, arr: b.arr, known: knownAt, adj: adj || undefined }); adj = null; continue; }
+        const arrived = get(s.start).filter(b => b.arr <= now), fin = arrived.filter(b => isFinal(b, s));
+        const trusted = fin.filter(b => b.trusted).sort((x, y) => y.src - x.src)[0];
+        if (fin.length) {
+          const b = trusted || fin.reduce((x, y) => (y.arr < x.arr ? y : x));   // 重送相同內容，只認第一次
+          if (!trusted && fin.some(x => !same(x, b))) { pend = { why: 'conflict', slot: s }; break; }
+          if (!(b.h >= b.l && b.c <= b.h && b.c >= b.l && b.l > 0)) { pend = { why: 'bad', slot: s }; break; }
+          // 首次可知時間：收棒、到手、前面缺口補齊、無成交確認、換算比例，取最晚的
+          knownAt = Math.max(knownAt, b.arr, s.end, adj && adj.known || 0);
+          seq.push({ ...s, h: b.h, l: b.l, c: b.c, arr: b.arr, known: knownAt, late: knownAt > s.end + (o.lag || 0) * MIN, adj: adj || undefined });
+          price = b.c; adj = null; continue;
+        }
         const nt = o.noTrade && o.noTrade[s.start];
-        if (nt != null && nt <= now) { knownAt = Math.max(knownAt, nt); continue; }
+        if (nt != null && nt >= s.end && nt <= now) { knownAt = Math.max(knownAt, nt); continue; }
         const due = s.end + (o.lag || 0) * MIN;
-        const later = laterArrived(o, s, now);
-        if (due <= now || later) { pend = { why: 'gap', slot: s }; }
-        else pend = { why: 'wait', slot: s };          // 剛收完、還在正常等待時間內
+        pend = due <= now || laterFinal(o, s, now) ? { why: arrived.length ? 'partial' : 'gap', slot: s } : { why: 'wait', slot: s };
         break;
       }
       if (pend) break;
     }
-    return { seq, pend, from: seq.length ? seq[0].start : null };
+    const lastDay = seq.length ? seq[seq.length - 1].day : '';
+    const stale = Object.keys(o.events || {}).some(d => d > lastDay && d <= today);   // 上次的棒之後有過事件，舊價格不能直接比
+    return { seq, pend, tail: adj, stale };
   }
-  function laterArrived(o, s, now) {
-    for (const [k, b] of (o.bars instanceof Map ? o.bars : Object.entries(o.bars))) if (+k > s.start && +k < now && b.arr <= now) return true;
+  function laterFinal(o, s, now) {
+    for (const [k, v] of o.bars) {
+      if (+k <= s.start || +k >= now) continue;
+      const x = slotsOf(ymdOf(+k), o.tf).find(q => q.start === +k);
+      if (x && x.end <= now && list(v).some(b => b.arr <= now && isFinal(b, x))) return true;
+    }
     return false;
   }
 
-  // Yahoo 回傳 → 棒。空值不略過：該有的棒沒有值，asOf 會看成缺口
-  // 同一格出現兩筆（例如 13:30 收盤撮合單獨一筆）併成一根，只算一次
+  /*
+   * Yahoo 回傳 → 棒。
+   * 只收「剛好在棒的開始時間」的那筆，和 13:30 的收盤撮合（併進尾棒，只算一次）；其他時間（盤中快照、盤後）都不收。
+   * 同一時間重複且內容相同只算一次，內容不同就是衝突，兩筆都留給 asOf 判成待核。
+   * 空值不略過：那根沒有可信值，asOf 會看成缺口。src 用來源自己說的最新行情時間。
+   */
   function parseYahoo(json, tf, fetchedAt) {
     const r = json && json.chart && json.chart.result && json.chart.result[0];
     if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
-    const q = r.indicators.quote[0], out = new Map(), nulls = [];
+    const q = r.indicators.quote[0], meta = r.meta || {}, src = meta.regularMarketTime ? meta.regularMarketTime * 1000 : null;
+    const parts = new Map();
     r.timestamp.forEach((ts, i) => {
-      const t = ts * 1000, day = ymdOf(t), slots = slotsOf(day, tf);
-      const s = slots.length === 1 ? slots[0] : slots.find(x => t >= x.start && t < x.end) || (t >= slots[slots.length - 1].start ? slots[slots.length - 1] : null);
+      const t = ts * 1000, slots = slotsOf(ymdOf(t), tf), tail = slots[slots.length - 1];
+      const s = slots.find(x => x.start === t) || (t === tail.end ? tail : null);
       if (!s) return;
-      if ([q.high[i], q.low[i], q.close[i]].some(v => v == null)) { nulls.push(s.start); return; }
-      const p = out.get(s.start);
-      if (p) { p.h = Math.max(p.h, q.high[i]); p.l = Math.min(p.l, q.low[i]); p.c = q.close[i]; }
-      else out.set(s.start, { h: q.high[i], l: q.low[i], c: q.close[i], arr: fetchedAt });
+      const v = { h: q.high[i], l: q.low[i], c: q.close[i] }, p = parts.get(s.start) || { main: [], close: [] }, to = t === s.start ? p.main : p.close;
+      if (!to.some(x => same(x, v))) to.push(v);
+      parts.set(s.start, p);
     });
-    nulls.forEach(k => out.delete(k));                 // 同一格有一筆是空值，整根不可信
+    const out = new Map(), nulls = [];
+    [...parts.keys()].sort((a, b) => a - b).forEach(k => {
+      const { main, close } = parts.get(k);
+      if (!main.length || main.concat(close).some(v => v.h == null || v.l == null || v.c == null)) { nulls.push(k); return; }
+      const got = [];
+      main.forEach(m => (close.length ? close : [m]).forEach(z => got.push({ h: Math.max(m.h, z.h), l: Math.min(m.l, z.l), c: z.c, arr: fetchedAt, src })));
+      out.set(k, got.length > 1 ? got : got[0]);
+    });
     const splits = {};
     Object.values((r.events && r.events.splits) || {}).forEach(e => { splits[ymdOf(e.date * 1000)] = { num: e.numerator, den: e.denominator }; });
     const divs = Object.values((r.events && r.events.dividends) || {}).map(e => ymdOf(e.date * 1000));
     return { bars: out, nulls, splits, divs };
   }
 
+  // 十進位數字 → 整數比，約分。不是有限的正數就回傳 null
+  function dec(x) {
+    const m = typeof x === 'number' || typeof x === 'string' ? /^(\d+)(?:\.(\d+))?$/.exec(String(x)) : null;
+    if (!m) return null;
+    const f = m[2] || '', n = BigInt(m[1] + f);
+    return n > 0n ? [n, 10n ** BigInt(f.length)] : null;
+  }
+  function ratio(n, d) { let a = n, b = d; while (b) [a, b] = [b, a % b]; return { num: String(n / a), den: String(d / a) }; }
+
   /*
    * 價格換算因子：只接受交易所公布的「前收盤價」和「參考價」。
    * seriesPrev = 我們手上序列在事件前的收盤。先核對它是哪一種尺度，對不上就待核。
    */
   function factorOf(seriesPrev, off, split) {
-    if (!off || !(off.prev > 0) || !(off.ref > 0) || !(seriesPrev > 0)) return { unknown: true };
+    const no = { unknown: true }, P = off && dec(off.prev), R = off && dec(off.ref);
+    if (!P || !R || !(seriesPrev > 0) || !isFinite(seriesPrev)) return no;
     const near = (a, b) => Math.abs(a - b) <= Math.max(0.006, b * 1e-5);
-    const i = x => Math.round(x * 1e4);
-    if (near(seriesPrev, off.prev)) return { num: i(off.ref), den: i(off.prev) };   // 還沒調整過
-    if (split && split.num > 0 && split.den > 0) {                                   // 來源已經先除過股數
-      const pre = off.prev * split.den / split.num;
-      if (near(seriesPrev, pre)) return { num: i(off.ref) * split.num, den: i(off.prev) * split.den };
+    const prev = Number(off.prev), ref = Number(off.ref), base = [R[0] * P[1], R[1] * P[0]];
+    if (near(seriesPrev, prev)) return ratio(...base);                               // 還沒調整過
+    if (split) {                                                                      // 來源已經先除過股數
+      const n = dec(split.num), d = dec(split.den);
+      if (!n || !d) return no;
+      if (near(seriesPrev, prev * Number(split.den) / Number(split.num))) return ratio(base[0] * n[0] * d[1], base[1] * n[1] * d[0]);
     }
-    if (near(seriesPrev, off.ref)) return { num: 1, den: 1 };                        // 來源已經完全調整
-    return { unknown: true };
+    if (near(seriesPrev, ref)) return { num: '1', den: '1' };                        // 來源已經完全調整
+    return no;
   }
 
   // 台灣的升降單位。每一段給「上限」和「單位」（單位：分）
@@ -134,6 +187,6 @@
     return null;
   }
 
-  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice };
+  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice, isFinal };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TBARS = api;
 })(typeof window !== 'undefined' ? window : this);

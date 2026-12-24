@@ -23,31 +23,38 @@
     const m15 = new Map(), h1 = new Map(), d1 = new Map(), nz = sc.noise || 0.0035;
     let prev = at(DAYS), drift = 0;
     days.forEach((day, i) => {
-      const back = DAYS - 1 - i, k = sc.ex && back >= sc.ex.back ? sc.ex.prev / sc.ex.ref : 1;   // 除息前的原始價格較高
+      const back = DAYS - 1 - i, k = sc.ex && back > sc.ex.back ? 1 / sc.ex.ratio : 1;   // 除息前的原始價格較高
       const s15 = K.slotsOf(day, 'm15');
       s15.forEach((s, j) => {
         drift = drift * 0.9 + (r() - 0.5) * nz * 2;
         const x = back + 1 - (j + 1) / s15.length, c0 = at(x) * (1 + drift), o0 = prev, w = nz * 0.7;
         const c = snap(c0 * k), o = snap(o0 * k), h = snap(Math.max(c, o) * (1 + r() * w)), l = snap(Math.min(c, o) * (1 - r() * w));
         prev = c0;
-        m15.set(s.start, { o, h: Math.max(h, c, o), l: Math.min(l, c, o), c, arr: s.end });
+        m15.set(s.start, { o, h: Math.max(h, c, o), l: Math.min(l, c, o), c, arr: s.end, src: s.end });
       });
       const roll = (tf, out) => K.slotsOf(day, tf).forEach(s => {
         const g = s15.filter(x => x.start >= s.start && x.end <= s.end).map(x => m15.get(x.start));
-        out.set(s.start, { o: g[0].o, h: Math.max(...g.map(b => b.h)), l: Math.min(...g.map(b => b.l)), c: g[g.length - 1].c, arr: s.end });
+        out.set(s.start, { o: g[0].o, h: Math.max(...g.map(b => b.h)), l: Math.min(...g.map(b => b.l)), c: g[g.length - 1].c, arr: s.end, src: s.end });
       });
       roll('h1', h1); roll('d1', d1);
     });
     const ev = {};
-    if (sc.ex) ev[days[DAYS - sc.ex.back]] = sc.ex.unknown ? { unknown: true } : { num: Math.round(sc.ex.ref * 1e4), den: Math.round(sc.ex.prev * 1e4) };
+    if (sc.ex) {   // 官方公告：前收盤價就是假行情真正的前收，參考價照比例算，前一天傍晚公布
+      const i = DAYS - 1 - sc.ex.back, prev = d1.get(K.slotsOf(days[i - 1], 'd1')[0].start).c;
+      ev[days[i]] = sc.ex.unknown ? { unknown: true } : { prev, ref: Math.round(prev * sc.ex.ratio * 100) / 100, known: K.dayMs(days[i - 1]) + 18 * 3600000 };
+    }
+    // 假日曆：開市日就是 days，平日沒有休市；日曆和除權息都核對到最後一天
+    const cal = { closed: [], cover: LAST, events: ev, evCover: LAST };
     const cut = (map, n) => { const from = K.dayMs(days[DAYS - n]); return new Map([...map].filter(([k]) => k >= from)); };
     const inp = {
       kind: 'stock',
-      d1: { tf: 'd1', days, bars: d1, events: ev, lag: 30 },
-      h1: { tf: 'h1', days: days.slice(-240), bars: cut(h1, 240), events: ev, lag: 2 },
-      m15: { tf: 'm15', days: days.slice(-60), bars: cut(m15, 60), events: ev, lag: 2 },
+      d1: { tf: 'd1', days, bars: d1, ...cal, lag: 30 },
+      h1: { tf: 'h1', days: days.slice(-240), bars: cut(h1, 240), ...cal, lag: 2 },
+      m15: { tf: 'm15', days: days.slice(-60), bars: cut(m15, 60), ...cal, lag: 2 },
     };
     if (sc.drop) sc.drop.forEach(([tf, back, slot]) => inp[tf].bars.delete(K.slotsOf(days[DAYS - 1 - back], tf)[slot || 0].start));
+    if (sc.empty) inp[sc.empty].bars = new Map();
+    if (sc.part) sc.part.forEach(([tf, slot, h]) => { const k = K.slotsOf(LAST, tf)[slot].start, b = inp[tf].bars.get(k), t = Date.parse(`${LAST}T${h}:00+08:00`); inp[tf].bars.set(k, { ...b, arr: t, src: t }); });
     return { inp, now: Date.parse(`${LAST}T${sc.at || '11:05'}:00+08:00`) };
   }
 
@@ -65,7 +72,12 @@
     { id: 'down', name: '下降中的反彈', seed: 1, way: [[70, 116], [62, 120], [52, 108], [44, 114], [30, 94], [23, 101], [9, 84], [3, 91], [0, 92]] },
     { id: 'nodaily', name: '日線缺資料', seed: 1, way: UP.concat([[9, 116], [3, 108.5], [1, 107], [0, 109.5]]), drop: [['d1', 4]] },
     { id: 'noh1', name: '60 分缺資料', seed: 1, way: UP.concat([[9, 116], [3, 108.5], [1, 107], [0, 109.5]]), drop: [['h1', 1, 2]] },
-    { id: 'exdiv', name: '剛除息', seed: 1, way: UP.concat([[9, 116], [3, 108.5], [1, 107], [0, 109.5]]), ex: { back: 2, prev: 114, ref: 108.3 } },
+    { id: 'exdiv', name: '剛除息', seed: 1, way: UP.concat([[9, 116], [3, 108.5], [1, 107], [0, 109.5]]), ex: { back: 1, ratio: 0.95 } },
+    { id: 'twice', name: '兩輪跌破都沒解除', seed: 8, way: [[174, 84], [166, 80], [156, 92], [148, 86], [134, 106], [127, 99.5], [116, 114], [110, 96], [66, 96], [63, 91], [58, 101], [53, 95.5], [48, 104], [44, 94], [0, 94]] },
+    { id: 'exday', name: '除息日盤中', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), ex: { back: 0, ratio: 0.9 } },
+    { id: 'exunknown', name: '除息比例未核實', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), ex: { back: 0, ratio: 0.9, unknown: true } },
+    { id: 'wait', name: '60 分等更新', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), part: [['h1', 1, '10:15']], at: '11:01' },
+    { id: 'nobars', name: '完全沒有日線', seed: 1, way: UP.concat([[9, 116], [3, 108.5], [1, 107], [0, 109.5]]), empty: 'd1' },
   ];
   const api = { SCENES, build, days };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TDEMO = api;

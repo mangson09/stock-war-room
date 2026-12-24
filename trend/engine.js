@@ -33,10 +33,10 @@
     let atr = null, seed = 0;
     let trend = null;        // {s, phase:'prelim'|'unheld'|'est', PL, d, seg, segStart, tri, brk, origin, since}
     let ep = null;           // 這一輪失守 {s, PL, d, H, A0, t0, est, side, crashed, voided:Set}
-    let risks = [];          // 逾時後還沒修復的風險 {s, PL, H, d, t0, crashed}
+    let risks = [];          // 逾時後還沒修復的風險，一輪一筆，用起始棒 t0 分辨 {s, PL, H, d, t0, crashed}
     let minIdx = -1;         // 逾時重建只能用這根以後的轉折
     let box = null, boxFrom = -1;
-    let frozen = null, last = null;
+    let frozen = null, last = null, lastA = null;
 
     const lo = s => (s > 0 ? 'L' : 'H'), hi = s => (s > 0 ? 'H' : 'L');
     const top = (s, b) => (s > 0 ? b.h : -b.l);     // 這根往「有利方向」的極值
@@ -58,6 +58,21 @@
         ['PL', 'd', 'H', 'A0', 'seg', 'e', 'hi', 'lo'].forEach(k => { if (o[k] != null) o[k] = m(o[k]); });
       });
       if (trend && trend.tri) trend.tri = trend.tri.map(mp);
+    }
+
+    // 新方向真正確立時，接管同方向的舊警戒；反方向的不動
+    function takeover(s, log) {
+      risks = risks.filter(r => { if (r.s === s) log('riskCleared', { s: r.s, t0: r.t0, why: 'takeover' }); return r.s !== s; });
+    }
+
+    // 事件已生效、但當天還沒有完成的棒：只換尺度，不製造新棒，狀態和結構時間都不變
+    function rebase(adj) {
+      if (frozen) return last;
+      if (adj.unknown) return step({ adj });
+      rescale(adj);
+      if (!last || last.code === 'pending') return last;
+      lastA = roundA(mulFrac(lastA, adj.num, adj.den));
+      return (last = { ...snapshot(last.t, B[B.length - 1].c, lastA, last.events, last.just), rebased: true });
     }
 
     // 2/2 轉折：右邊第二根收完才知道。左邊要嚴格較高（低），右邊等高算先出現的
@@ -93,9 +108,10 @@
       const highs = inEp.filter(q => q.k === hi(s));
       const x = highs[highs.length - 1];
       const lowsAll = inEp.filter(q => q.k === lo(s) && s * q.p < ep.PL - ep.d);
-      if (!x) return { ok: false, why: lowsAll.length ? 'needRebound' : 'needLow' };
+      const none = lowsAll.length ? 'needRebound' : 'needLow';
+      if (!x) return { ok: false, why: none };
       const lows = lowsAll.filter(q => q.i < x.i);
-      if (!lows.length) return { ok: false, why: 'needRebound', H: x };
+      if (!lows.length) return { ok: false, why: none, H: x };
       const L = lows.reduce((a, q) => (s * q.p < s * a.p ? q : a));
       if (ep.voided.has(x.i)) return { ok: false, why: 'voided', L, H: x };
       const Hx = s * x.p, Lx = s * L.p;
@@ -123,8 +139,8 @@
       const c = b.c, d = A / 10;
       let just = null;
 
-      // 逾時留下的風險：收盤越過原修復線才解除
-      risks = risks.filter(r => { const fixed = r.s * c > r.H + r.d; if (fixed) log('riskCleared', { s: r.s }); return !fixed; });
+      // 逾時留下的風險：一輪一輪看，收盤越過「那一輪」的修復線才解除那一輪
+      risks = risks.filter(r => { const fixed = r.s * c > r.H + r.d; if (fixed) log('riskCleared', { s: r.s, t0: r.t0, why: 'price' }); return !fixed; });
 
       if (ep) {
         const s = ep.s, x = s * c, n = t - ep.t0;
@@ -133,8 +149,8 @@
           // ── 3. 完整修復（終局，同一根不再重開）──
           // 原本只到初步的，最多回到初步；若還沒站回突破線，就只能是「突破未維持」
           const back = ep.est ? 'est' : x > s * ep.trend.tri[1].p + ep.d ? 'prelim' : 'unheld';
-          trend = { ...ep.trend, phase: back, seg: segMax(s, ep.trend.segStart, t), brk: ep.est ? ep.trend.brk : t };
-          ep = null; just = 'repair'; log('repair', { s });
+          trend = { ...ep.trend, phase: back, seg: segMax(s, ep.trend.segStart, t), brk: ep.est ? ep.trend.brk : t, raiseFrom: t };
+          ep = null; just = 'repair'; log('repair', { s, to: back });
         } else {
           // ── 4. 再次失守、收回（同一輪，不重新計時）──
           if (x > ep.PL + ep.d && ep.side === 'out') { ep.side = 'in'; log('reclaim', { s, n }); }
@@ -143,8 +159,8 @@
           const pr = pairOf();
           if (pr.ok && x < s * pr.L.p - ep.d) {
             log('reversal', { s: -s, PH: pr.H.p, L: pr.L.p, est: ep.est, n });
-            trend = { s: -s, phase: 'est', PL: -s * pr.H.p, d, segStart: pr.H.i, seg: segMax(-s, pr.H.i, t), brk: t, origin: ep.est ? 'reversal' : 'condition', since: t };
-            risks = risks.filter(r => r.s !== -s);
+            trend = { s: -s, phase: 'est', PL: -s * pr.H.p, PLpv: { i: pr.H.i, known: pr.H.known }, d, segStart: pr.H.i, seg: segMax(-s, pr.H.i, t), brk: t, origin: ep.est ? 'reversal' : 'condition', since: t };
+            takeover(-s, log);
             ep = null; just = 'reversal';
           } else {
             // ── 6. 急跌只是提示 ──
@@ -153,7 +169,7 @@
             ep.crash = cr; ep.crashed = ep.crashed || cr;
             // ── 7. 第 40 根結算 ──
             if (n >= CLOCK) {
-              risks = risks.filter(r => r.s !== s).concat({ s, PL: ep.PL, H: ep.H, d: ep.d, t0: ep.t0, crashed: ep.crashed });
+              risks = risks.concat({ s, PL: ep.PL, H: ep.H, d: ep.d, t0: ep.t0, crashed: ep.crashed });
               minIdx = ep.t0; ep = null; trend = null; just = 'timeout'; log('timeout', { s });
             }
           }
@@ -174,17 +190,19 @@
             if (x <= h1 + trend.d) { trend.phase = 'unheld'; just = 'unheld'; log('unheld', { s }); }
             else if (P.some(q => q.k === hi(s) && q.i >= trend.brk && s * q.p > h1 + trend.e)) {
               trend.phase = 'est'; trend.since = t; just = 'est'; log('est', { s });
-              risks = risks.filter(r => r.s !== s);        // 新確立的同向趨勢接管舊風險
+              takeover(s, log);
             }
           } else if (trend.phase === 'est') {
-            // 保護上移：已知新高 → 已知更高低點 → 之後收盤越過那個新高；下一根生效
+            // 保護上移：已知本段新高 → 已知更高低點 → 之後收盤越過那個新高；下一根生效
+            // 失守過又修復的，新高和低點都要在修復之後重新累積，不能拿受損前的來拼
             const hs = P.filter(q => q.k === hi(s) && q.i >= trend.segStart);
             const hm = hs.length && hs.reduce((a, q) => (s * q.p > s * a.p ? q : a));
-            const ls = hm ? P.filter(q => q.k === lo(s) && q.i > hm.i) : [];
+            const fresh = hm && hm.i >= (trend.raiseFrom == null ? trend.segStart : trend.raiseFrom);
+            const ls = fresh ? P.filter(q => q.k === lo(s) && q.i > hm.i) : [];
             if (ls.length) {
               const lm = ls.reduce((a, q) => (s * q.p < s * a.p ? q : a));
               if (s * lm.p > trend.PL && t > lm.known && x > s * hm.p + trend.d && s * lm.p - d >= trend.PL - trend.d) {
-                trend.PL = s * lm.p; trend.d = d; log('raise', { s, PL: lm.p });
+                trend.PL = s * lm.p; trend.PLpv = { i: lm.i, known: lm.known }; trend.d = d; log('raise', { s, PL: lm.p });
               }
             }
           }
@@ -195,7 +213,7 @@
             const q = validTriple(s);
             // 同一組三點沿用已鎖的數值；出現新的有效三點才取代
             const same = old && (!q || (q[1].i === old.tri[1].i && q[2].i === old.tri[2].i) || q[2].i < old.tri[2].i);
-            const cand = same ? { ...old } : q ? { s, tri: q, e: q[2].A / 4, d: q[2].A / 10, PL: s * q[2].p, segStart: q[2].i } : null;
+            const cand = same ? { ...old } : q ? { s, tri: q, e: q[2].A / 4, d: q[2].A / 10, PL: s * q[2].p, PLpv: { i: q[2].i, known: q[2].known }, segStart: q[2].i } : null;
             if (!cand) continue;
             if (s * c > s * cand.tri[1].p + cand.d) {
               trend = { ...cand, s, phase: 'prelim', seg: segMax(s, cand.segStart, t), brk: t, origin: 'start', since: t };
@@ -224,6 +242,7 @@
     }
 
     function snapshot(t, c, A, ev, just) {
+      lastA = A;
       let code = 'none', s = 0;
       if (ep) { s = ep.s; code = ep.side === 'in' ? 'reclaimed' : ep.crash ? 'crash' : 'lost'; }
       else if (trend) { s = trend.s; code = trend.phase; }
@@ -236,6 +255,7 @@
         origin: trend && !ep ? trend.origin : null, since: trend && !ep ? trend.since : null,
         n: ep ? t - ep.t0 : null, crashed: ep ? ep.crashed : false,
         PL: ep ? s * ep.PL : trend ? s * trend.PL : null,
+        PLpv: ep ? { ...ep.trend.PLpv } : trend ? { ...trend.PLpv } : null,
         H: ep ? s * ep.H : trend ? s * trend.seg : null,
         d: ep ? ep.d : trend ? trend.d : null, A0: ep ? ep.A0 : null, t0: ep ? ep.t0 : null,
         tri: trend && trend.tri ? trend.tri.map(q => ({ ...q })) : null,
@@ -278,7 +298,7 @@
       }
       return out;
     }
-    return { step, bars: B };
+    return { step, rebase, bars: B };
   }
 
   // 從頭算到最後一根，回傳每一根當下的狀態

@@ -67,6 +67,14 @@
         "hi": 0.71,
         "lo": -1.56,
         "idx": -3.59
+       },
+       {
+        "d": 2,
+        "date": "2026-12-24",
+        "ret": 0.12,
+        "hi": 2.4,
+        "lo": -0.28,
+        "idx": -1.6
        }
       ],
       "first": null,
@@ -103,6 +111,14 @@
         "hi": 0.28,
         "lo": -1.68,
         "idx": -3.59
+       },
+       {
+        "d": 2,
+        "date": "2026-12-24",
+        "ret": -3.1,
+        "hi": 0.56,
+        "lo": -2.51,
+        "idx": -1.6
        }
       ],
       "first": null,
@@ -139,11 +155,19 @@
         "hi": 1.37,
         "lo": -11.77,
         "idx": -3.59
+       },
+       {
+        "d": 2,
+        "date": "2026-12-24",
+        "ret": -14.92,
+        "hi": -3.58,
+        "lo": -14.93,
+        "idx": -1.6
        }
       ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "first": "stop",
+      "firstDay": 2,
+      "plan": -12.7
      }
     },
     {
@@ -198,6 +222,14 @@
         "hi": 5.49,
         "lo": -3.7,
         "idx": -3.59
+       },
+       {
+        "d": 2,
+        "date": "2026-12-24",
+        "ret": -7.87,
+        "hi": 2.35,
+        "lo": -7.29,
+        "idx": -1.6
        }
       ],
       "first": "target",
@@ -234,6 +266,14 @@
         "hi": 6.51,
         "lo": 0,
         "idx": -3.59
+       },
+       {
+        "d": 2,
+        "date": "2026-12-24",
+        "ret": 1.19,
+        "hi": 17.16,
+        "lo": 1.18,
+        "idx": -1.6
        }
       ],
       "first": null,
@@ -274,8 +314,22 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 12.3,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 225,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -7.92,
+        "hi": 1.11,
+        "lo": -7.33,
+        "idx": 1.55
+       }
+      ],
+      "first": null,
+      "firstDay": null,
+      "plan": null
      }
     },
     {
@@ -296,8 +350,22 @@
      "targetFrom": "前波高點",
      "atr": 1.86,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 53.3,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -0.21,
+        "hi": 2.63,
+        "lo": -6,
+        "idx": 1.55
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 2.04
      }
     },
     {
@@ -318,8 +386,22 @@
      "targetFrom": "前波高點",
      "atr": 0.97,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 22.5,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -1.25,
+        "hi": 4.89,
+        "lo": -3.56,
+        "idx": 1.55
+       }
+      ],
+      "first": "gapup",
+      "firstDay": 1,
+      "plan": null
      }
     },
     {
@@ -340,6 +422,101 @@
      "targetFrom": "前波高點",
      "atr": 6.47,
      "track": {
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 90.4,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": 9.37,
+        "hi": 9.96,
+        "lo": 0,
+        "idx": 1.55
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 4.84
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
+   "made": "2026-12-24T08:08:50.563Z",
+   "late": false,
+   "matched": {
+    "a": 0,
+    "b": 10
+   },
+   "market": {
+    "close": 38040.02,
+    "trend": 1
+   },
+   "picks": [
+    {
+     "id": "2026-12-24-6884",
+     "date": "2026-12-24",
+     "group": "b",
+     "rank": 1,
+     "code": "6884",
+     "name": "海柏特",
+     "mkt": "otc",
+     "close": 38.3,
+     "pct": 9.9,
+     "lots": 624,
+     "volX": 9.45,
+     "tt": 1,
+     "stop": 37.25,
+     "target": 41.1,
+     "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
+     "atr": 1.42,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-24-5353",
+     "date": "2026-12-24",
+     "group": "b",
+     "rank": 2,
+     "code": "5353",
+     "name": "台林",
+     "mkt": "otc",
+     "close": 34.8,
+     "pct": 9.61,
+     "lots": 5808,
+     "volX": 8.31,
+     "tt": 1,
+     "stop": 32.7,
+     "target": 37.6,
+     "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
+     "atr": 1.41,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-24-6470",
+     "date": "2026-12-24",
+     "group": "b",
+     "rank": 3,
+     "code": "6470",
+     "name": "宇智",
+     "mkt": "otc",
+     "close": 53.5,
+     "pct": 9.86,
+     "lots": 1015,
+     "volX": 7.88,
+     "tt": 1,
+     "stop": 49.2,
+     "target": 57.1,
+     "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
+     "atr": 1.82,
+     "track": {
       "status": "wait",
       "days": []
      }
@@ -347,6 +524,6 @@
    ]
   }
  ],
- "updated": "2026-12-24T03:42:02.218Z",
- "lastDate": "2026-12-23"
+ "updated": "2026-12-24T08:08:50.563Z",
+ "lastDate": "2026-12-24"
 }

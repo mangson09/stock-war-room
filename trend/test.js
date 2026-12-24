@@ -41,6 +41,18 @@ for (const k of CASES) {
   const z = E.run(k.lead.concat(b), { fixedA: 2 }).pop();
   ok('邊界4 反面：第 40 根同時成立時，反轉優先於逾時', z.just === 'reversal' && z.s === -1 && z.PL === U(101), z.just);
 }
+{ // 反彈高點的合格範圍：必須低於 109.5，且反彈至少 1
+  const hb = (hi2, c) => [...mk([99, 97, 96.5, 104], 0.5), { c: hi2 - 0.5, h: hi2, l: hi2 - 1 }, ...mk([107, 105, c], 0.5)];
+  const z = h => E.run(LEAD(0.5).concat(hb(h, 95.5)), { fixedA: 2 }).pop();
+  ok('反彈高點 109.4 合格，跌破 95.8 就確認反轉', z(109.4).just === 'reversal' && z(109.4).PL === U(109.4));
+  ok('反彈高點剛好 109.5 或更高，不能當確認依據', z(109.5).code === 'crash' && z(109.5).pair.why === 'tooHigh' && z(109.9).code === 'crash');
+  const sm = h => E.run(LEAD(0.5).concat(mk([99], 0.5), [{ c: 96.6, h: 96.8, l: 96.4 }, { c: 96.5, h: 96.7, l: 96 }, { c: 96.6, h, l: 96.2 }, { c: 96.5, h: h - 0.2, l: 96.2 }, { c: 96.4, h: h - 0.3, l: 96.1 }, { c: 95.7, h: 96.5, l: 95.6 }]), { fixedA: 2 }).pop();
+  ok('反彈剛好 1 算數，0.99 不算', sm(97).just === 'reversal' && sm(96.99).just !== 'reversal', sm(97).code + sm(96.99).code);
+}
+{ // 逾時後不能拿失守以前的舊轉折重新啟動
+  const r = E.run(LEAD(0.5).concat(mk(new Array(41).fill(99).concat([105.5]), 0.5)), { fixedA: 2 }), z = r.pop();
+  ok('逾時後收 105.5 越過失守前的舊高點 105.2：仍是未明，風險保留', z.code === 'none' && z.risks.length === 1, z.code);
+}
 
 // ── 二、剛好等於 ──
 G('二、剛好等於界線時不算越過');

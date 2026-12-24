@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24e';
+const VERSION = 'safe-2026-12-24f';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -118,10 +118,11 @@ async function handle(request, env) {
       cf: { cacheTtl: isLive ? 5 : isDaily ? 600 : 60, cacheEverything: true },
     });
   } catch (e) {
-    // 對方網站連不上時，也要帶著允許標頭回覆，網頁才看得到錯誤原因
-    return new Response('上游網站連線失敗：' + e.message, { status: 502, headers: { ...cors, ...TEXT } });
+    // 對方網站連不上時，也要帶著允許標頭回覆。只寫固定說明，不帶原本的錯誤訊息
+    return new Response('上游網站連線失敗', { status: 502, headers: { ...cors, ...TEXT } });
   }
 
+  if (!upstream.ok) return new Response(`上游網站回覆 HTTP ${upstream.status}`, { status: upstream.status >= 400 ? upstream.status : 502, headers: { ...cors, ...TEXT } });      // 失敗的內容不轉
   const body = await upstream.arrayBuffer();
   return new Response(body, {
     status: upstream.status,

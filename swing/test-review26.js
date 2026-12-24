@@ -14,7 +14,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
   let n = 0, bad = 0;
   const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x === undefined ? null : x).slice(0, 900)); };
   const sec = async (t, f) => { console.log('── ' + t); try { await f(); } catch (e) { ok('這一節中斷：' + e.message, false, String(e.stack).split('\n')[1]); } };
-  const scan = (o = {}, date = D) => ({ v: 1, date, buyOk: true, cands: [], nearMiss: [], hold: [], universe: { fresh: 780 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions: [], ...o });
+  const scan = (o = {}, date = D) => ({ v: 1, date, made: `${date}T06:50:00.000Z`, buyOk: true, cands: [], nearMiss: [], hold: [], universe: { fresh: 780 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions: [], ...o });
   const up = o => ({ id: 'a', code: '9999', A: 4, adj: 1, sf: 1, hiClose: 105, stop: 90, initStop: 90, last: 95, lastDate: D, days: 11, skip: 0, expire: false, expireTomorrow: false, pnlPct: 0, ...o });
   const intra = (E, hm, d) => go(E, at(hm, d), () => W.swingIntraday(E.env, at(hm, d)));
   const ow = (E, hm, d) => go(E, at(hm, d), () => W.ordersWatch(E.env, at(hm, d)));

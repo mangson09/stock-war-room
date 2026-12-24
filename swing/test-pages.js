@@ -176,6 +176,8 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     E.kv.orders = JSON.parse(cp[1]); t = await pick();
     ok('接真的 Worker：兩項都貼好才說可以關維護模式', /可以恢復提醒/.test(t) && /刪掉 MAINT/.test(t) && await x.p.locator('#bk-msg button').count() === 0, t);
     { const g = E.env.KV.get; E.env.KV.get = async (k, m) => { if (k === 'rescue') throw new Error('x'); return g(k, m); }; t = await pick(); E.env.KV.get = g; ok('接真的 Worker：救回紀錄讀不到，不會亮可以恢復', /讀不到這次救回的紀錄/.test(t) && !/✅/.test(t), t); }
+    { const old = JSON.stringify(E.kv.rescue); delete E.kv.rescue.want; t = await pick(); const b1 = await x.p.locator('#bk-msg button').allInnerTexts(); E.kv.rescue = null; const t2 = await pick(); E.kv.rescue = JSON.parse(old); await pick();
+      ok('接真的 Worker：救回紀錄缺欄位或不見了，寫明原因、只給「開始救回」重做，不亮可以恢復，也不給放棄', [t, t2].every(v => /全部重貼/.test(v) && !/可以恢復提醒|複製要貼的內容/.test(v)) && b1.length === 1 && b1[0] === '開始救回', [t, t2, b1]); }
     { const f2 = await d2.path() + '.raw.json'; fs.writeFileSync(f2, JSON.stringify({ positions: E.kv.swing.positions.map(({ chk, rs, err, ...p }) => ({ ...p, shares: 1 })), closed: [] })); const keep = E.kv.orders; E.kv.orders = null; await x.p.setInputFiles('#settings input[type=file]', f2); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg'); E.kv.orders = keep; ok('接真的 Worker：還沒完成就換另一份檔案，不給要貼的內容，也不叫你刪', /不能換檔/.test(t) && !/刪掉/.test(t) && !/複製要貼的內容/.test(t), t); }
     delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
     ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);

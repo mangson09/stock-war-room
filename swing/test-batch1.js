@@ -19,7 +19,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const ok = (name, c, x) => { n++; if (!c) bad++; log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x === undefined ? null : x).slice(0, 700)); };
   // 假環境：kv 內容、送出的訊息、Telegram 要不要失敗、行情
   function mk(kv = {}, more = {}) {
-    const E = { kv: { beat: { at: 8e15 }, ...JSON.parse(JSON.stringify(kv)) },      // 沒特別指定心跳 = 排程正常
+    const E = { kv: JSON.parse(JSON.stringify(kv)), autoBeat: !('beat' in kv),
       sent: [], tg: 'ok', rows: [], puts: 0, urls: [], ttl: {}, meta: {}, putFail: null };
     E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', CAPITAL: '1000000', WATCH_LIST, ...more, KV: {
       get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(E.kv[k])) : typeof E.kv[k] === 'string' ? E.kv[k] : JSON.stringify(E.kv[k])),
@@ -29,6 +29,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
     return E;
   }
   async function go(E, now, fn) {
+    if (E.autoBeat && !E.kv.safeMode && !E.env.MAINT) E.kv.beat = { at: now - 60000 };      // 沒特別指定心跳 = 排程正常：假時鐘的一分鐘前剛跑過
     Date.now = () => now;
     globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);
     globalThis.fetch = async (u, o = {}) => {
@@ -55,8 +56,8 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
   const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
   const cand = { code: '8888', name: '候選股', mkt: 'tse', close: 50, rsi2: 10, rs60: 30, A: 2, ttLower: 40, limit: 51.5, stop: 46.5, riskPct: 9.7 };
-  const scan = (date = D, positions = []) => ({ v: 1, date, buyOk: true, cands: [cand], nearMiss: [], hold: [], universe: { fresh: 780 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions });
-  const radar = (mode = 'eve') => ({ v: 1, mode, date: D, made: `${D}T13:45:00.000Z`, score: 3, state: { icon: '🟢', label: '偏多', lvl: 'green', mult: 1 }, tt: { trend: 1, upper: 31000, lower: 29000 }, lights: [], levels: null, us: {},
+  const scan = (date = D, positions = []) => ({ v: 1, date, made: `${date}T06:50:00.000Z`, buyOk: true, cands: [cand], nearMiss: [], hold: [], universe: { fresh: 780 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1 }, positions });
+  const radar = (mode = 'eve') => ({ v: 1, mode, date: D, made: mode === 'morn' ? `${D}T00:20:00.000Z` : `${D}T13:45:00.000Z`, score: 3, state: { icon: '🟢', label: '偏多', lvl: 'green', mult: 1 }, tt: { trend: 1, upper: 31000, lower: 29000 }, lights: [], levels: null, us: {},
     head: '進場', A: { swing: '照名單買，每筆正常風險。', swingMult: 1, swingHeld: '已買的照停損線，只看收盤。', hold: '照減碼價賣 1/3。' }, triggers: [{ sym: 'TAIEX', op: '<', p: 29000, why: '跌破日線翻空價 29000（收盤確認後波段帳暫停買進）', dir: -1, key: true }, { sym: 'TAIEX', op: '>', p: 29500, why: '站上日線翻多價（收盤確認後波段帳恢復買進）', dir: 1, key: true }] });
 
   log('── 一、不開新倉');
@@ -239,7 +240,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   log('── 七、每分鐘排程整體跑一次');
   E = mk({ swing: { scan: scan(PREV), positions: [P()] }, orders, state: st0({}), beat: { at: at('09:59') } }); E.rows = Q(100, 100, { h: '101', l: '99' });
   const jobs = []; await go(E, at('10:00'), async () => { await W.default.scheduled({ scheduledTime: at('10:00') }, E.env, { waitUntil: p => jobs.push(p) }); for (const p of jobs) await p; });
-  ok('十個檢查都能一起跑，沒事就不推播', jobs.length === 11 && E.sent.length === 0, [jobs.length, E.sent]);
+  ok('每分鐘的檢查都能一起跑（掛單表和監控排成一件），沒事就不推播', jobs.length === 10 && E.sent.length === 0, [jobs.length, E.sent]);
 
   log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`);
   process.exit(bad ? 1 : 0);

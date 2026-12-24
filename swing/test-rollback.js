@@ -13,7 +13,7 @@ const { D, PREV, at, load, mk, go, caller, P, Q } = require('./fake.js');
   const day = async (W, E, list) => { for (const hm of list) { await go(E, at(hm), async () => { const w = []; await W.default.scheduled({ scheduledTime: at(hm) }, E.env, { waitUntil: p => w.push(p) }); for (const p of w) await p; }); } };
   const cand = { code: '8888', name: '候選甲', mkt: 'tse', close: 50, limit: 51.5, stop: 46.5, A: 2, rsi2: 10, rs60: 30 };
   const base = () => ({
-    beat: { at: 8e15 },
+    beat: { at: at('14:59') },
     swing: { scan: { v: 1, date: PREV, made: PREV + 'T07:00:00Z', buyOk: true, cands: [cand], nearMiss: [cand], hold: [], market: { date: PREV, close: 30000, trend: 1 }, universe: {} }, positions: [P({ broke: true })], closed: [], rev: 'r1', pushed: null },
     orders: { date: D, set: at('08:00'), rows: [{ code: '9999', name: '測試', b1: 90, b2: 91, keep: 92, stop: 80, stopBy: '1h' }] },
     swingFired: { pend: { 'a:close': { date: D, text: '🔴 舊版留下的賣出訊息' } } }, ordersFired: { pend: { x: { date: D, text: '舊的減碼訊息' } } },

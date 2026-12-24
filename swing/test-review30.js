@@ -69,7 +69,7 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
       ok(`${name}：13:20 起一則待核`, chk(E).length === 1 && !acted(E).length, E.sent);
     }
     E = mk({ orders: orders({ stop: 90 }) }); E.rows = Q(95, 100, { h: '96', l: '94' }); for (const t of ['13:19', '13:20', '13:25']) await ow(E, t); ok('正例：行情正常、沒碰到停損，不吵', !E.sent.length, E.sent);
-    E = mk({ orders: orders({ stop: 90 }) }); E.rows = Q(95, 100, T1('13:30')).map(x => ({ ...x, tlong: String(at('13:30', PREV)) })); for (const t of ['10:00', '13:20', '13:32', '13:56']) await ow(E, t); ok('休市日：不發待核、不發收盤總結', !E.sent.length, E.sent);
+    E = mk({ orders: orders({ stop: 90 }) }); E.rows = Q(95, 100, T1('13:30')).map(x => ({ ...x, tlong: String(at('13:30', PREV)) })); for (const t of ['10:00', '13:20', '13:26', '13:32', '13:56']) await ow(E, t); ok('可能休市（不能確認）：只在 13:25 後待核一次，寫明也可能是休市，不再發收盤總結', E.sent.length === 1 && /也可能是休市/.test(E.sent[0]) && /行情待核/.test(E.sent[0]), E.sent);
     // 延遲送達的掃描
     const late = async (made, date, now) => { E = mk({ swing: { scan: scan({}, '2026-12-18'), positions: [P({ chk: 'restored', rs: 'L', err: '還原', lastDate: '2026-12-18' })], closed: [], rev: 'r' } }); const pv = (await call(E, '/swing/state', {}, now)).j.positions[0].pv; await call(E, '/swing/ingest', { body: scan({ made, positions: [{ ...up({ lastDate: date }), pv }] }, date) }, now); return E.kv.swing.positions[0].chk; };
     ok('D−1 15:00 算好、D 日 15:00 才送到：不解除', await late(`${PREV}T07:00:00.000Z`, PREV, at('15:00')) === 'restored', E.kv.swing.positions);

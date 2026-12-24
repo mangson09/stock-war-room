@@ -35,7 +35,7 @@
     <div style="margin-top:12px"><b>推播測試</b>　<button class="btn" onclick="testPush()">送一則測試訊息</button> <span id="t-msg" class="muted"></span></div>
     <div style="margin-top:12px"><b>備份</b>（持倉、交易紀錄、掛單表）　<button class="btn" onclick="bkDown()">下載備份到這台電腦</button> <label class="btn">選備份檔來檢查<input type="file" accept=".json" style="display:none" onchange="bkCheck(this)"></label></div>
     <div class="muted" style="margin-top:4px">備份檔裡有你的持股和成本，請存在自己的電腦，不要放到公開或共用的資料夾。</div>
-    <div id="bk-auto" class="muted" style="margin-top:4px"></div>
+    <div id="bk-auto" class="muted" style="margin-top:4px;white-space:pre-line"></div>
     <div id="bk-msg" class="muted" style="margin-top:4px"></div>
   </div>
 
@@ -327,8 +327,11 @@ async function bkDown() {
 // 每天自動備份的狀況
 async function bkAuto() {
   try {
-    const r = await W.call('/backup/list'), x = r.list.map(k => k.key.slice(3, 13)).sort().pop();
-    $('bk-auto').textContent = (r.fail ? `⚠ ${r.fail.day} 的自動備份沒有成功：讀不到${r.fail.names}，或內容不合格。` : '') + (x ? `最近一次成功的自動備份：${x}` : '還沒有成功的自動備份（平常每天 18:00 存一份）');
+    const r = await W.call('/backup/list'), day = k => k.key.slice(3, 13), x = r.list.map(day).sort().pop();
+    if (!r.other) { $('bk-auto').textContent = '⚠ Worker 還不是新版，不能確認自動備份是不是完整'; return; }
+    const odd = r.other.slice().sort((a, b) => (day(a) < day(b) ? 1 : -1)), more = odd.length > 3 ? `，另外還有 ${odd.length - 3} 份` : '';
+    $('bk-auto').textContent = (r.fail ? `⚠ ${r.fail.day} 的自動備份沒有成功：讀不到${r.fail.names}，或內容不合格。\n` : '') + (x ? `最近一次成功的自動備份：${x}（已核實完整）` : '還沒有成功的自動備份（平常每天 18:00 存一份）')
+      + (odd.length ? `\n⚠ 有 ${odd.length} 份檔案還在，但不算成功：${odd.slice(0, 3).map(k => `${day(k)} ${k.why}`).join('、')}${more}` : '');
   } catch (e) { $('bk-auto').textContent = '⚠ 看不到自動備份的狀況：' + e.message; }
 }
 // 逐筆列出備份跟現在差在哪裡。沒有列出差異不等於一樣，一不一樣只看 Worker 的 status

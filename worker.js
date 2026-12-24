@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-24-b13';
+const VERSION = '2026-12-24-b14';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -1101,20 +1101,56 @@ async function makeBackup(env, now) {
   const data = { positions: p.swing.positions, closed: p.swing.closed, orders: p.orders };
   return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) };
 }
-// 以前存好的備份照原樣給。不符合現在的檢查，就註明是歷史原始資料，不能當成完整的備份
-function oldBackup(b) {
-  try { cleanBackup(b); return b; } catch (e) { return { ...b, unverified: `歷史原始資料，沒有通過檢查（${e.odd || '格式不對'}），不能當成完整的備份` }; }
+// 有這個檔，不等於那天備份成功。內容、檢查碼、三種資料都確認過才是 full，只有 full 能算「成功」
+//   full 已核實完整、part 少了掛單表、bad 沒有通過檢查、unsure 分不出來或這次讀不到。後三種都留著、都能拿回來看，但不算成功
+const BK_STATE = { full: '已核實完整', part: '歷史部分資料', bad: '沒有通過檢查', unsure: '未核實' };
+async function gradeBackup(key, b) {
+  let D;
+  try { D = cleanBackup(b); } catch (e) { return { state: 'bad', why: e.odd || '格式不對' }; }
+  if ((await dataSum(b.data)) !== b.sum) return { state: 'bad', why: '內容跟存檔時不一樣' };
+  if (!D.orders) return { state: 'part', why: '裡面沒有掛單表' };
+  // 舊名稱（bk:日期）的草稿版會把讀不到存成 0 筆，看檔案分不出來，所以不算
+  if (/^bk:\d{4}-\d\d-\d\d$/.test(key) && !D.positions.length && !D.closed.length) return { state: 'unsure', why: '舊版存的 0 筆，分不出是真的 0 筆還是當時讀不到' };
+  return { state: 'full' };
 }
+async function readBackup(env, key) {
+  let text, b;
+  try { text = await env.KV.get(key); } catch (e) { console.log('備份讀不到', errKind(e)); return { lost: 'error', state: 'unsure', why: '這次讀不到內容' }; }
+  if (text == null) return { lost: 'none', state: 'unsure', why: '這次讀不到內容' };
+  try { b = JSON.parse(text); } catch (e) { /* 下面一起處理 */ }
+  return b && typeof b === 'object' ? { b, ...await gradeBackup(key, b) } : { lost: 'shape', state: 'bad', why: '內容壞掉' };
+}
+// 內容照原樣給，只在回覆上附註狀態，KV 裡的檔案不動
+const markBackup = ({ b, state, why }) => ({ ...b, check: { state, text: BK_STATE[state] }, ...(state === 'full' ? {} : { unverified: `${BK_STATE[state]}（${why}），只能看，不能當成完整的備份` }) });
+const oldBackup = (cors, r) => (r.b ? jsonRes(cors, markBackup(r)) : r.lost === 'none' ? jsonRes(cors, { error: '這次找不到這份備份，請等 1 分鐘再試' }, 404) : jsonRes(cors, { error: '這份備份讀不出來，請等 1 分鐘再試' }, 500));
+// 新存的備份在清單上就帶著 full: 1，不用打開；沒有這個記號的舊檔才打開檢查
+const fullTag = k => !!(k.metadata && k.metadata.full === 1);
+// list = 確認完整的；other = 檔案還在，但不能算成功的
+async function backupList(env) {
+  const all = await Promise.all((await env.KV.list({ prefix: 'bk:' })).keys.map(async k => {
+    const g = fullTag(k) ? { state: 'full' } : await readBackup(env, k.name);
+    return { key: k.name, ...k.metadata, state: g.state, ...(g.why ? { why: g.why } : {}) };
+  }));
+  const list = all.filter(x => x.state === 'full'), other = all.filter(x => x.state !== 'full'), f = await env.KV.get('bkFail', 'json');
+  return { list, other, ...(f && f.why && !list.some(x => bkDay(x.key) === f.day) ? { fail: { day: f.day, at: f.at, names: lostNames(f.why) } } : {}) };      // 那天後來有存成功，就不提
+}
+const bkDay = key => key.slice(3, 13);
 const bkCount = d => ({ positions: d.positions.length, closed: d.closed.length, orders: d.orders ? d.orders.rows.length : 0 });
-async function saveBackup(env, key, b) { await putKV(env, key, JSON.stringify(b), { expirationTtl: BK_DAYS * 86400, metadata: { at: b.at, ...bkCount(b.data) } }); }
+async function saveBackup(env, key, b) { await putKV(env, key, JSON.stringify(b), { expirationTtl: BK_DAYS * 86400, metadata: { at: b.at, full: 1, ...bkCount(b.data) } }); }
 // 讀不完整就不存，另外記在 bkFail（設定頁會顯示），18:09 以前每分鐘再試
 // 每一份的名稱都不一樣（bk:日期-時分-亂碼），所以永遠不會蓋掉先前那份。「今天存過沒有」萬一暫時看不到，最多是多存一份
-const bkDay = key => key.slice(3, 13);
+// 只有確認完整的才算今天存過。今天有不完整的舊檔：不動它，另外存一份
+async function savedToday(env, day) {
+  const keys = (await env.KV.list({ prefix: 'bk:' + day })).keys;
+  if (keys.some(fullTag)) return true;
+  for (const k of keys) if ((await readBackup(env, k.name)).state === 'full') return true;
+  return false;
+}
 async function backupDaily(env, now) {
   const m = twParts(now).min;
   if (!env.KV || m < 1080 || m >= 1090) return;
   const day = todayYmd(now);
-  if ((await env.KV.list({ prefix: 'bk:' + day })).keys.length || await frozen(env)) return;
+  if (await savedToday(env, day) || await frozen(env)) return;
   let b;
   try { b = await makeBackup(env, now); }
   catch (e) {
@@ -1122,7 +1158,7 @@ async function backupDaily(env, now) {
     await putKV(env, 'bkFail', JSON.stringify({ day, at: now, why: e.why }));
     return;
   }
-  await saveBackup(env, `bk:${day}-${new Date(now + TW).toISOString().slice(11, 16).replace(':', '')}-${crypto.randomUUID().slice(0, 8)}`, b);
+  await saveBackup(env, `bk:${day}-${new Date(now + TW).toISOString().slice(11, 16).replace(':', '')}-${crypto.randomUUID()}`, b);
 }
 // 備份檔可能被改過或拿錯檔案：只留認得的欄位，格式不對就整份拒絕
 function cleanBackup(b) {
@@ -1189,20 +1225,16 @@ async function backupApi(request, url, env, cors) {
   const no = await guard(request, env, cors);
   if (no) return no;
   const route = url.pathname.replace(/^\/backup\/?/, ''), now = Date.now();
-  if (request.method === 'GET' && route === 'list') {
-    const list = (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })), f = await env.KV.get('bkFail', 'json');
-    return jsonRes(cors, { list, ...(f && f.why && !list.some(x => bkDay(x.key) === f.day) ? { fail: { day: f.day, at: f.at, names: lostNames(f.why) } } : {}) });      // 那天後來有存成功，就不提
-  }
+  if (request.method === 'GET' && route === 'list') return jsonRes(cors, await backupList(env));
   if (request.method === 'GET' && route === 'export') {
     const key = url.searchParams.get('key');
     if (key && !/^bk:[\w-]+$/.test(key)) return jsonRes(cors, { error: '備份名稱格式錯誤' }, 400);
-    let b;
-    try { b = key ? await env.KV.get(key, 'json') : await makeBackup(env, now); }
+    if (key) return oldBackup(cors, await readBackup(env, key));
+    try { return jsonRes(cors, await makeBackup(env, now)); }
     catch (e) {
-      if (!e.why) return jsonRes(cors, { error: '這份備份讀不出來，請等 1 分鐘再試' }, 500);
+      if (!e.why) throw e;
       return jsonRes(cors, { error: '沒有做成備份檔。' + lostNote(e.why, e.odd), unknown: e.why }, lostCode(e.why));
     }
-    return b ? jsonRes(cors, key ? oldBackup(b) : b) : jsonRes(cors, { error: '這次找不到這份備份，請等 1 分鐘再試' }, 404);
   }
   if (request.method !== 'POST' || route !== 'restore') return jsonRes(cors, { error: '不支援' }, 404);
   let b, D;

@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24i';
+const VERSION = 'safe-2026-12-24j';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -87,12 +87,11 @@ async function handle(request, env) {
     if (request.method === 'GET' && path === '/backup/export') {
       const key = url.searchParams.get('key');
       if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
-      let b;
-      try { b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now()); }
+      if (key) return oldBackup(cors, await readBackup(env, key));
+      try { return res(await makeBackup(env, Date.now())); }
       catch (e) { if (!e.why) throw e; return res({ error: '沒有做成備份檔。' + lostNote(e.why, e.odd), unknown: e.why }, lostCode(e.why)); }
-      return b ? res(key ? oldBackup(b) : b) : res({ error: '找不到這份備份' }, 404);
     }
-    if (request.method === 'GET' && path === '/backup/list') return res({ list: (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })) });
+    if (request.method === 'GET' && path === '/backup/list') return res(await backupList(env));
     return res({ error: NOTE, safe: true }, 503);
   }
 
@@ -178,10 +177,40 @@ async function makeBackup(env, now) {
   const data = { positions: p.swing.positions, closed: p.swing.closed, orders: p.orders };
   return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) };
 }
-// 以前存好的備份照原樣給。不符合現在的檢查，就註明是歷史原始資料，不能當成完整的備份
-function oldBackup(b) {
-  try { cleanBackup(b); return b; } catch (e) { return { ...b, unverified: `歷史原始資料，沒有通過檢查（${e.odd || '格式不對'}），不能當成完整的備份` }; }
+// 有這個檔，不等於那天備份成功。內容、檢查碼、三種資料都確認過才是 full，只有 full 能算「成功」
+//   full 已核實完整、part 少了掛單表、bad 沒有通過檢查、unsure 分不出來或這次讀不到。後三種都留著、都能拿回來看，但不算成功
+const BK_STATE = { full: '已核實完整', part: '歷史部分資料', bad: '沒有通過檢查', unsure: '未核實' };
+async function gradeBackup(key, b) {
+  let D;
+  try { D = cleanBackup(b); } catch (e) { return { state: 'bad', why: e.odd || '格式不對' }; }
+  if ((await dataSum(b.data)) !== b.sum) return { state: 'bad', why: '內容跟存檔時不一樣' };
+  if (!D.orders) return { state: 'part', why: '裡面沒有掛單表' };
+  // 舊名稱（bk:日期）的草稿版會把讀不到存成 0 筆，看檔案分不出來，所以不算
+  if (/^bk:\d{4}-\d\d-\d\d$/.test(key) && !D.positions.length && !D.closed.length) return { state: 'unsure', why: '舊版存的 0 筆，分不出是真的 0 筆還是當時讀不到' };
+  return { state: 'full' };
 }
+async function readBackup(env, key) {
+  let text, b;
+  try { text = await env.KV.get(key); } catch (e) { console.log('備份讀不到', errKind(e)); return { lost: 'error', state: 'unsure', why: '這次讀不到內容' }; }
+  if (text == null) return { lost: 'none', state: 'unsure', why: '這次讀不到內容' };
+  try { b = JSON.parse(text); } catch (e) { /* 下面一起處理 */ }
+  return b && typeof b === 'object' ? { b, ...await gradeBackup(key, b) } : { lost: 'shape', state: 'bad', why: '內容壞掉' };
+}
+// 內容照原樣給，只在回覆上附註狀態，KV 裡的檔案不動
+const markBackup = ({ b, state, why }) => ({ ...b, check: { state, text: BK_STATE[state] }, ...(state === 'full' ? {} : { unverified: `${BK_STATE[state]}（${why}），只能看，不能當成完整的備份` }) });
+const oldBackup = (cors, r) => (r.b ? jsonRes(cors, markBackup(r)) : r.lost === 'none' ? jsonRes(cors, { error: '這次找不到這份備份，請等 1 分鐘再試' }, 404) : jsonRes(cors, { error: '這份備份讀不出來，請等 1 分鐘再試' }, 500));
+// 新存的備份在清單上就帶著 full: 1，不用打開；沒有這個記號的舊檔才打開檢查
+const fullTag = k => !!(k.metadata && k.metadata.full === 1);
+// list = 確認完整的；other = 檔案還在，但不能算成功的
+async function backupList(env) {
+  const all = await Promise.all((await env.KV.list({ prefix: 'bk:' })).keys.map(async k => {
+    const g = fullTag(k) ? { state: 'full' } : await readBackup(env, k.name);
+    return { key: k.name, ...k.metadata, state: g.state, ...(g.why ? { why: g.why } : {}) };
+  }));
+  const list = all.filter(x => x.state === 'full'), other = all.filter(x => x.state !== 'full'), f = await env.KV.get('bkFail', 'json');
+  return { list, other, ...(f && f.why && !list.some(x => bkDay(x.key) === f.day) ? { fail: { day: f.day, at: f.at, names: lostNames(f.why) } } : {}) };      // 那天後來有存成功，就不提
+}
+const bkDay = key => key.slice(3, 13);
 // 真的有這一天才算（2026-02-30 不算）
 const realDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && new Date(Date.parse(d)).toISOString().slice(0, 10) === d;
 // 備份檔可能被改過或拿錯檔案：只留認得的欄位，格式不對就整份拒絕

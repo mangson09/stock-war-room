@@ -28,7 +28,7 @@ const RealNow = Date.now, realTimeout = globalThis.setTimeout, log = console.log
 async function go(E, now, fn) {
   if (E.autoBeat && !E.n.beat && !(E.env.MAINT || E.kv.safeMode)) E.kv.beat = { at: now };      // 沒特別指定心跳 = 排程正常（要測「沒跑過」就給 beat: null）
   Date.now = () => now;
-  globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);
+  if (!E.realTime) globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);      // 畫面測試要用真的時間（realTime），不然瀏覽器工具的等待也會被縮短
   globalThis.fetch = async (u, o = {}) => {
     u = String(u); E.urls.push(u);
     if (u.includes('api.telegram.org')) {
@@ -61,7 +61,7 @@ const rescue = call => async (E, backup, now, { skip = [], keep } = {}) => {
     const r = await call(E, '/backup/restore', { body: { backup, start: true } }, now), x = (r.j && r.j.rescue) || {};
     for (const k of Object.keys(x)) if (!skip.includes(k)) { if (x[k] == null) delete E.kv[k]; else E.kv[k] = JSON.parse(x[k]); }
     return { first: r, ...(await call(E, '/backup/restore', { body: { backup } }, now)) };
-  } finally { if (!keep) { delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; } }      // 關維護模式之後，排程會清理、恢復（那一段由 review30、32、34 用排程測）
+  } finally { if (!keep) { delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; delete E.kv.rescueBase; } }      // 關維護模式之後，排程會清理、恢復（那一段由 review30、32、34 用排程測）
 };
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];

@@ -78,7 +78,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   await t('放假後第一天、參考價有變', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 95)), CHK + '＋' + CHK, { has: ['除權息'] });
   await t('放假後第一天、參考價沒變：照常', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 100)), NEAR + '＋' + SELL);
   await t('整天沒行情，只有這檔', P({ last: 100, stop: 90 }), day(null), CHK);
-  await t('整批行情抓不到：兩檔只報一則', [P({ last: 100, stop: 90 }), P({ id: 'b', code: '8888', last: 50, stop: 45 })], [[D, '10:00', null, { down: 1 }], [D, '13:21', null, { down: 1 }]], BATCH);
+  await t('整批行情抓不到：兩檔只報一則', [P({ last: 100, stop: 90 }), P({ id: 'b', code: '8888', last: 50, stop: 45 })], [[D, '10:00', null, { down: 1 }], [D, '13:26', null, { down: 1 }]], BATCH);
   await t('休市日、就算已滿 60 天也不吵', P({ last: 100, stop: 90, days: 60 }), [[D, '10:00', Q(80, 100), { holiday: 1 }], [D, '13:21', Q(80, 100), { holiday: 1 }]], '無');
 
   log('── 原本正常的提醒要照舊');

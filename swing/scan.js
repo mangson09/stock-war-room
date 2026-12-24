@@ -43,7 +43,8 @@ const floorTick = p => { const t = tick(p); return r2(Math.floor(p / t + 1e-9) *
 const ceilTick = p => { const t = tick(p); return r2(Math.ceil(p / t - 1e-9) * t); };
 
 // 執行紀錄是公開的：只印錯誤種類。原本的訊息在回覆壞掉時，會帶到內容的片段
-const errKind = e => [(e && e.name) || '錯誤', (String((e && e.message) || '').match(/^HTTP \d{3}/) || [])[0]].filter(Boolean).join(' ');
+const ERR_KIND = ['Error', 'TypeError', 'SyntaxError', 'RangeError', 'ReferenceError', 'TimeoutError', 'AbortError'];      // 只印固定的種類和狀態碼
+const errKind = e => [ERR_KIND.includes(e && e.name) ? e.name : '未知錯誤', (String((e && e.message) || '').match(/^HTTP [1-5]\d\d\b/) || [])[0]].filter(Boolean).join(' ');
 async function getJson(url, opt = {}, tries = 3) {
   let last;
   for (let k = 0; k < tries; k++) {

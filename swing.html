@@ -349,6 +349,7 @@ async function bkShow(start) {
     let how;
     const quit = r.started || r.busy ? '<br>不想做了：先把開始之前留下的原始內容貼回去（還沒貼過就不用），再按 <button class="btn" onclick="bkCancel()">放棄這次救回</button>' : '';
     if (r.fine === true) how = `<b>✅ 現在的資料跟這份備份一致${r.started ? '，保護標記也在' : ''}。</b>${r.started ? '可以恢復提醒：到 Cloudflare 刪掉 MAINT 變數。' : r.maint ? '沒有正在進行的救回，不用貼任何東西。如果你剛剛才按過「開始救回」，請等 1 分鐘再選一次。' : '不用還原。'}`;
+    else if (r.stuck) how = `<b>⚠ 救回還沒完成，提醒會一直停著。</b>請照上面的說明處理，這裡沒有改任何資料。${quit}`;
     else if (r.busy) how = `<b>⚠ 另一份備份的救回還沒完成，不能換檔。</b>請選原本那一份檔案，把它貼完。這份只顯示差異，沒有改任何資料。${quit}`;
     else if (r.rescue) {
       BK = r.rescue;

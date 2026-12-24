@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24f';
+const VERSION = 'safe-2026-12-24g';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -39,10 +39,10 @@ async function keyOk(request, env) {
   return d === 0;
 }
 // 執行紀錄只留錯誤種類，不留原本的訊息（可能帶到持倉內容）。跟 worker.js 的同名函式一樣，改這裡要一起改
+const ERR_KIND = ['Error', 'TypeError', 'SyntaxError', 'RangeError', 'ReferenceError', 'TimeoutError', 'AbortError'];
 function errKind(e) {
-  const m = String((e && e.message) || ''), code = (m.match(/(?:HTTP|failed:) (\d{3})\b/) || [])[1];
-  const at = String((e && e.stack) || '').split('\n').map(l => (l.match(/^\s*at (?:async )?([\w.$]+) \(/) || [])[1]).filter(Boolean).slice(0, 3);
-  return [(e && e.name) || '錯誤', code && 'HTTP ' + code, e && e.unknown && '結果不明', e && e.locked && '停用中或過了期限', at.length && `（${at.join(' < ')}）`].filter(Boolean).join(' ');
+  const code = (String((e && e.message) || '').match(/(?:HTTP|failed:) ([1-5]\d\d)\b/) || [])[1], name = e && e.name;
+  return [ERR_KIND.includes(name) ? name : '未知錯誤', code && 'HTTP ' + code, e && e.unknown === true && '結果不明', e && e.locked === true && '停用中或過了期限'].filter(Boolean).join(' ');
 }
 const jsonRes = (cors, o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 // 需要密碼的功能共用：沒設定好或密碼不對就回錯誤，通過回傳 null

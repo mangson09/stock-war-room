@@ -761,20 +761,24 @@ function ordersToText(o) {
   const f = v => v == null ? '-' : String(v);
   return (o.rows || []).map(r => [r.code, r.name, f(r.b1), f(r.b2), f(r.keep), f(r.stop)].join(' ') + (r.stopBy === 'close' ? ' 收' : '')).join('\n');
 }
+// 有一列不對就整份不送，只講第幾列、哪一欄，不把貼上的內容印回畫面。Worker 那邊會再檢查一次
 function parseOrders(text) {
-  const rows = [];
-  for (const line of text.split(/\n+/).map(x => x.trim()).filter(Boolean)) {
+  const rows = [], F = ['第一批', '第二批', '保留線', '停損'];
+  for (const [i, line] of text.split(/\n+/).map(x => x.trim()).filter(Boolean).entries()) {
+    const no = why => { throw new Error(`第 ${i + 1} 列${why}，整份都沒有存`); };
     const t = line.split(/[\s,，、/]+/).filter(Boolean);
-    const code = t.shift();
-    if (!/^\d{4,6}[A-Z]?$/.test(code)) throw new Error('看不懂這一行（第一個要是代號）：' + line);
+    const code = t.shift() || '';
+    if (!/^\d{4,6}[A-Z]?$/.test(code)) no('看不懂（第一個要是代號）');
+    const same = rows.findIndex(r => r.code === code);
+    if (same >= 0) no(`跟第 ${same + 1} 列是同一檔，一檔只能有一列`);
     const name = t.length && !/^[-\d.]+$/.test(t[0]) && t[0] !== '收' ? t.shift() : code;
     const byClose = t[t.length - 1] === '收';
     if (byClose) t.pop();
-    if (t.length !== 4) throw new Error('要有 4 個價（第一批 第二批 保留線 停損，沒有的填 -）：' + line);
-    const v = t.map(x => (x === '-' ? null : parseFloat(x)));
-    if (v.some(x => x !== null && !(x > 0))) throw new Error('價格格式錯誤：' + line);
+    if (t.length !== 4) no('要有 4 個價（第一批 第二批 保留線 停損，沒有的填 -）');
+    const v = t.map((x, k) => (x === '-' ? null : /^\d+(\.\d+)?$/.test(x) && Number(x) > 0 ? Number(x) : no(`的${F[k]}不是完整的價格`)));
     rows.push({ code, name, b1: v[0], b2: v[1], keep: v[2], stop: v[3], stopBy: byClose ? 'close' : '1h' });
   }
+  if (rows.length > 20) throw new Error(`一份掛單表最多 20 檔，這份有 ${rows.length} 列，整份都沒有存`);
   return rows;
 }
 async function loadOrders() {

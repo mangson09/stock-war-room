@@ -152,7 +152,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     t = await x.p.innerText('#status'); ok('網頁分開寫：不確定、沒送成功、停用作廢', /1 則提醒不確定/.test(t) && /1 則提醒沒有送成功/.test(t) && /2 則停用之前/.test(t), t); await x.ctx.close(); }
   // ── 網頁接真的候選 Worker：備份、差異、還原、還原後讀取失敗 ──
   try { const W = await F.load([]), call = F.caller(W), E = F.mk({ swing: { positions: [{ ...F.P({ date: day(30), lastDate: day(1), shares: 777 }) }], closed: [], rev: 'r1' }, orders: { date: day(0), set: new Date().toISOString(), rows: [{ code: '9998', name: '範例乙', b1: 20, b2: 21, keep: 22, stop: 18, stopBy: '1h' }] } });
-    let down = false;
+    let down = false; E.realTime = true;
     const api = (p, o2) => (down ? { status: 500, j: { error: '壞了' } } : call(E, p, o2, Date.now()));
     x = await open('swing.html', null, { api });
     await x.p.click('text=⚙ 設定');
@@ -179,20 +179,33 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     { const old = JSON.stringify(E.kv.rescue); delete E.kv.rescue.want; t = await pick(); const b1 = await x.p.locator('#bk-msg button').allInnerTexts(); E.kv.rescue = null; const t2 = await pick(); E.kv.rescue = JSON.parse(old); await pick();
       ok('接真的 Worker：救回紀錄缺欄位或不見了，寫明原因、只給「開始救回」重做，不亮可以恢復，也不給放棄', [t, t2].every(v => /全部重貼/.test(v) && !/可以恢復提醒|複製要貼的內容/.test(v)) && b1.length === 1 && b1[0] === '開始救回', [t, t2, b1]); }
     { const f2 = await d2.path() + '.raw.json'; fs.writeFileSync(f2, JSON.stringify({ positions: E.kv.swing.positions.map(({ chk, rs, err, ...p }) => ({ ...p, shares: 1 })), closed: [] })); const keep = E.kv.orders; E.kv.orders = null; await x.p.setInputFiles('#settings input[type=file]', f2); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg'); E.kv.orders = keep; ok('接真的 Worker：還沒完成就換另一份檔案，不給要貼的內容，也不叫你刪', /不能換檔/.test(t) && !/刪掉/.test(t) && !/複製要貼的內容/.test(t), t); }
-    delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
+    // 38 號檔：救回紀錄壞掉之後，換一份檔案不能重新開始；選原本那一份才可以
+    { const old = JSON.stringify(E.kv.rescue), other = await d2.path() + '.other.json'; const o = F.mk({ swing: { positions: [{ ...F.P({ shares: 3 }) }], closed: [], rev: 'z' }, orders: null }); o.realTime = true; fs.writeFileSync(other, JSON.stringify((await call(o, '/backup/export', {}, Date.now())).j));
+      delete E.kv.rescue.want; await x.p.setInputFiles('#settings input[type=file]', other); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg');
+      ok('接真的 Worker：救回紀錄壞掉、改選另一份檔案：不能換檔，沒有「開始救回」', /不能換檔/.test(t) && !/可以恢復提醒/.test(t) && await x.p.locator('#bk-msg button:has-text("開始救回")').count() === 0, t);
+      await pick(); await x.p.click('#bk-msg button:has-text("開始救回")'); await x.p.waitForSelector('#bk-msg button:has-text("複製要貼的內容")').catch(() => {}); t = await x.p.innerText('#bk-msg'); ok('接真的 Worker：選回原本那一份重做：兩項都要重貼', /持倉和交易紀錄 ❌/.test(t) && /掛單表 ❌/.test(t) && await x.p.locator('#bk-msg button:has-text("複製要貼的內容")').count() === 2, t);
+      const b0 = JSON.stringify(E.kv.rescueBase); E.kv.rescueBase = {}; E.kv.rescue = {}; t = await pick(); ok('接真的 Worker：兩份紀錄都壞掉：請人工核對，不能開始', /人工核對/.test(t) && /還沒完成/.test(t) && await x.p.locator('#bk-msg button:has-text("開始救回")').count() === 0, t);
+      E.kv.rescueBase = JSON.parse(b0); E.kv.rescue = JSON.parse(old); }
+    delete E.env.MAINT; delete E.kv.safeMode; delete E.kv.rescue; delete E.kv.rescueBase; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
     ok('接真的 Worker：還原後持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);
     ok('接真的 Worker：還原後讀取失敗，舊持倉不留在畫面', !/測試 9999|@ 100/.test(await x.p.innerText('#pos-list')) && await x.p.locator('#pos-list form').count() === 0, await x.p.innerText('#pos-list'));
     down = false; await x.ctx.close();
     x = await open('holdings.html', null, { api });
     ok('處理帳頁：還原的掛單表說明要重新存', /還沒確認/.test(await x.p.innerText('#orders-status')), await x.p.innerText('#orders-status')); await x.ctx.close();
+    E.kv.beat = { at: Date.now() }; x = await open('holdings.html', null, { api });
+    { const keep = JSON.stringify(E.kv.orders), put = async v => { await x.p.evaluate(v => { document.getElementById('orders-text').value = v; return saveOrders(); }, v); return x.p.innerText('#orders-status'); };
+      for (const [name, v, want] of [['同一檔兩列', '9001 甲 94 - - 80\n9001 甲 95 - - 80', /第 2 列.*第 1 列.*同一檔/], ['21 列', Array.from({ length: 21 }, (_, i) => `${8001 + i} 甲 1 - - -`).join('\n'), /20 檔/], ['價格混了文字', '9001 甲 94ZZ7788 - - 80', /第 1 列的第一批/], ['少一個價', 'ZZ7788 甲 94', /第 1 列/]]) {
+        t = await put(v); ok(`處理帳頁：${name}：說明第幾列、不印出輸入，表沒有變`, want.test(t) && !/ZZ|7788/.test(t) && JSON.stringify(E.kv.orders) === keep, t); }
+      t = await put('9001 甲 94.5 96 - 80 收'); ok('處理帳頁：正例：正常的表照存', /已存 1 檔/.test(t) && E.kv.orders.rows[0].b1 === 94.5 && E.kv.orders.rows[0].stopBy === 'close', t); }
+    await x.ctx.close();
     E.kv.safeMode = { at: 1 }; x = await open('swing.html', null, { api });
     ok('剛從停用恢復、還沒清完：畫面說暫時沒有提醒', /剛從停用恢復/.test(await x.p.innerText('#status')), await x.p.innerText('#status')); await x.ctx.close();
   } catch (e) { ok('接真的 Worker：流程中斷', false, e.message); }
   }
   // ── 安全退回版配新網頁（PAGES_DIR 換成舊網頁再跑一次，就是舊網頁配安全版） ──
   { const W = await F.load([], path.join(__dirname, '..', 'worker-safe.js')), call = F.caller(W);
-    const E = F.mk({ swing: { scan: { ...yes.scan, hold: [] }, positions: yes.positions, closed: [], rev: 'r' } }, { NEW_BUYS: '解除限制' });
+    const E = F.mk({ swing: { scan: { ...yes.scan, hold: [] }, positions: yes.positions, closed: [], rev: 'r' } }, { NEW_BUYS: '解除限制' }); E.realTime = true;
     for (const page of ['index.html', 'swing.html', 'holdings.html', 'daytrade.html']) {
       x = await open(page, null, { api: (p, o2) => call(E, p, o2, Date.now()) }); t = (await x.text()).replace(/目前不開新倉、不加碼，下面的進場[\s\S]*?出場（只看收盤）/, '').replace('這一頁只供觀察：進場價、股數、停利價和進場提醒都先關掉', '');
       const m = page === 'daytrade.html' && process.env.PAGES_DIR ? null : t.match(BUY);

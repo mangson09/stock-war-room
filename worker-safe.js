@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-24g';
+const VERSION = 'safe-2026-12-24h';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -84,7 +84,9 @@ async function handle(request, env) {
     if (request.method === 'GET' && path === '/backup/export') {
       const key = url.searchParams.get('key');
       if (key && !/^bk:[\w-]+$/.test(key)) return res({ error: '備份名稱格式錯誤' }, 400);
-      const b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now());
+      let b;
+      try { b = key ? await env.KV.get(key, 'json') : await makeBackup(env, Date.now()); }
+      catch (e) { if (!e.why) throw e; return res({ error: '沒有做成備份檔。' + lostNote(e.why), unknown: e.why }, Object.values(e.why).every(x => x === 'none') ? 503 : 500); }
       return b ? res(b) : res({ error: '找不到這份備份' }, 404);
     }
     if (request.method === 'GET' && path === '/backup/list') return res({ list: (await env.KV.list({ prefix: 'bk:' })).keys.map(k => ({ key: k.name, ...k.metadata })) });
@@ -135,12 +137,34 @@ async function handle(request, env) {
 }
 
 async function mark(env) { if (env.KV && !(await env.KV.get('safeMode'))) await env.KV.put('safeMode', JSON.stringify({ at: Date.now(), why: 'safe' })); }
-async function privateData(env) {
-  const s = (await env.KV.get('swing', 'json')) || {}, o = await env.KV.get('orders', 'json');
-  return { positions: s.positions || [], closed: s.closed || [], orders: o && o.rows ? o : null };
+// 跟 worker.js 的同名函式一樣，改這裡要一起改
+// 分開讀持倉和掛單表。KV 讀到空的，分不出是「從來沒存過」還是「暫時讀不到」，所以一律當成不知道，不當成 0 筆。
+//   真的沒有資料 = 存著一份寫明 0 筆的內容（持倉：收盤掃描第一次存檔就會建立；掛單表：存過一份空白的表）
+//   why：none 讀到空的、error 讀取出錯、shape 內容格式不對
+const PART = { swing: '持倉和交易紀錄', orders: '掛單表' };
+async function readParts(env) {
+  const out = { why: {} };
+  for (const [k, ok] of [['swing', x => Array.isArray(x.positions) && Array.isArray(x.closed)], ['orders', x => Array.isArray(x.rows)]]) {
+    try { const x = await env.KV.get(k, 'json'); if (x == null) out.why[k] = 'none'; else if (!ok(x)) out.why[k] = 'shape'; else out[k] = x; }
+    catch (e) { out.why[k] = 'error'; }
+  }
+  return out;
+}
+const lostNames = (why, f = () => true) => Object.keys(why).filter(k => f(why[k])).map(k => PART[k]).join('、');
+// 讀不到的說明，沒有就回空字串
+function lostNote(why) {
+  const none = lostNames(why, x => x === 'none'), bad = lostNames(why, x => x !== 'none');
+  return [none && `這次讀不到${none}（可能是暫時的，也可能從來沒存過），不能當成 0 筆。請等 1 分鐘再試，一直這樣就看 SETUP.md「備份說讀不到」。`,
+    bad && `現在存的${bad}讀不出來（不代表本來就沒有）。請等 1 分鐘再試，還是一樣就到 Cloudflare 的 KV 把原本的內容整段複製，存成檔案留著。`].filter(Boolean).join('');
 }
 async function dataSum(data) { return [...await sha256(JSON.stringify(data))].map(x => x.toString(16).padStart(2, '0')).join(''); }
-async function makeBackup(env, now) { const data = await privateData(env); return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) }; }
+// 兩份都確實讀到才做得成備份；少一份就丟出錯誤，不做成看起來正常的空備份
+async function makeBackup(env, now) {
+  const p = await readParts(env);
+  if (Object.keys(p.why).length) { const e = new Error('備份不完整'); e.why = p.why; throw e; }
+  const data = { positions: p.swing.positions, closed: p.swing.closed, orders: p.orders };
+  return { app: 'war-room-backup', v: 1, at: new Date(now).toISOString(), data, sum: await dataSum(data) };
+}
 
 // 個股監控名單（Text 變數 WATCH_LIST）：跟 worker.js 的同名函式一樣，改這裡要一起改
 function watchList(env) {

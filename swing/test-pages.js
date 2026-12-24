@@ -38,8 +38,8 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
       if (u.pathname === '/swing/state') return now ? J(now) : J({ error: '壞了' }, 500);
       if (u.pathname === '/radar/state') return J({ radar });
       if (u.pathname === '/orders') return J({ rows: [] });
-      if (u.pathname === '/backup/export') return J({ app: 'war-room-backup', v: 1, at: new Date().toISOString(), data: { positions: st.positions, closed: [], orders: null }, sum: 'x' });
-      if (u.pathname === '/backup/restore') return J({ ok: true, preview: true, readOnly: true, same: false, match: { swing: false, orders: true }, at: new Date().toISOString(), now: { positions: 2, closed: 1, orders: 0 }, after: { positions: 1, closed: 0, orders: 0 }, lost: 2, unsold: 0 });
+      if (u.pathname === '/backup/export') return J({ app: 'war-room-backup', v: 1, at: new Date().toISOString(), data: { positions: st.positions, closed: [], orders: { date: day(0), rows: [] } }, sum: 'x' });
+      if (u.pathname === '/backup/restore') { const no = { added: [], gone: [], changed: [] }; return J({ ok: true, preview: true, readOnly: true, status: 'diff', same: false, match: { swing: false, orders: true }, at: new Date().toISOString(), now: { positions: 2, closed: 1, orders: 0 }, after: { positions: 1, closed: 0, orders: 0 }, lost: 2, unsold: 0, diff: { positions: no, closed: no, orders: no, table: [], unsold: [] } }); }
       if (u.pathname === '/test') return J({ ok: true, ver: 't' });
       return J({ error: '停用' }, 501);
     });
@@ -167,6 +167,22 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
     ok('接真的 Worker：維護模式中也一樣，只看差異，沒有任何按鈕，資料沒動', /不能用備份寫回/.test(t) && await none(t) && JSON.stringify(E.kv) === was, t); delete E.env.MAINT;
     await F.plant(call)(E, JSON.parse(fs.readFileSync(f, 'utf8')), Date.now()); await x.p.setInputFiles('#settings input[type=file]', f); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg');
     ok('接真的 Worker：內容一樣時說一致', /跟這份備份一致/.test(t) && await none(t), t);
+    // 44 號檔：讀不到、沒列出來的差異，都不能說成一樣
+    { const pick = async file => { await x.p.setInputFiles('#settings input[type=file]', file || f); await x.p.waitForTimeout(400); return x.p.innerText('#bk-msg'); }, shot = async k => { if (SHOT) await x.p.locator('#settings').screenshot({ path: `${SHOT}/${k}.png` }); }, SAME = /一致，不用處理|完全一樣/;
+      const g = E.env.KV.get, hide = (keys, boom) => { E.env.KV.get = async (k, m) => { if (keys.includes(k)) { if (boom) throw new Error('x'); return null; } return g(k, m); }; }, keep = JSON.stringify(E.kv), zero = f + '.zero.json', raw = f + '.raw.json';
+      await shot('same'); fs.writeFileSync(zero, JSON.stringify(await F.file({ positions: [], closed: [], orders: { date: day(0), set: '', rows: [] } })));
+      hide(['swing', 'orders']); t = await pick(zero); await shot('read-empty'); ok('接真的 Worker：兩份都讀空、選空的備份：說不知道，不說一致，也不叫你重新輸入', /不能判定一不一致/.test(t) && /現在：持倉 不知道、交易紀錄 不知道、掛單表 不知道/.test(t) && !SAME.test(t) && !/再照上面的差異重新輸入/.test(t), t);
+      hide(['swing', 'orders'], true); t = await pick(zero); await shot('read-error'); ok('接真的 Worker：兩份都讀錯：一樣說不知道', /不能判定一不一致/.test(t) && /讀不出來/.test(t) && !SAME.test(t), t);
+      hide(['orders']); t = await pick(); await shot('read-empty-orders'); ok('接真的 Worker：只有掛單表讀空：持倉照樣顯示，整體不說一致', /現在：持倉 1 筆/.test(t) && /掛單表 不知道/.test(t) && /不能判定/.test(t) && !SAME.test(t), t);
+      let got = 0; x.p.on('download', () => { got++; }); for (const [k, boom] of [[['swing'], false], [['orders'], false], [['swing', 'orders'], true]]) { hide(k, boom); await x.p.click('text=下載備份到這台電腦'); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-msg'); if (/已下載/.test(t) || !/沒有做成備份檔/.test(t)) got += 100; } await shot('download-refused'); ok('接真的 Worker：讀不到時按下載：沒有檔案，寫明沒有做成備份', got === 0, [got, t]);
+      E.env.KV.get = g; t = await pick(); ok('接真的 Worker：恢復讀得到之後，又正常說一致', SAME.test(t), t);
+      E.kv.swing.positions[0].mkt = 'otc'; E.kv.swing.positions[0].code = '9997'; E.kv.orders.date = day(3); t = await pick(); await shot('diff-code-market-date'); ok('接真的 Worker：代號、市場、掛單日期不同：都列出來，不說一致', /代號 現在 9997，備份是 9999/.test(t) && /市場 現在 上櫃，備份是 上市/.test(t) && /掛單日期 現在/.test(t) && !SAME.test(t), t);
+      E.kv.swing.positions = []; E.kv.swing.closed = []; E.kv.orders.rows = []; t = await pick(); await shot('diff-real-empty'); ok('接真的 Worker：現在確實是 0 筆：顯示 0，並列出重新輸入要用的買進日、買進價、股數、市場', /現在：持倉 0 筆/.test(t) && /只有備份裡有/.test(t) && /買進日/.test(t) && /買進價 100/.test(t) && /股數 777/.test(t) && /市場 上市/.test(t), t);
+      E.kv = JSON.parse(keep); fs.writeFileSync(raw, JSON.stringify({ positions: E.kv.swing.positions, closed: [] })); t = await pick(raw); await shot('raw'); ok('接真的 Worker：手動複製的原始資料：只說持倉一致，掛單表沒有比對', /掛單表沒有比對/.test(t) && /備份裡：持倉 1 筆、交易紀錄 0 筆、掛單表 不在檔案裡/.test(t) && !/。。/.test(t) && !SAME.test(t), t);
+      const evil = '<img src=x onerror=window.HIT=1>'; E.kv.swing.positions[0].name = evil; E.kv.swing.positions[0].split = { d: day(2), s: 2 }; t = await pick(); ok('接真的 Worker：名稱夾帶網頁碼：只當文字顯示', !(await x.p.evaluate(() => window.HIT)) && await x.p.locator('#bk-msg img').count() === 0 && /<img src/.test(t), t);
+      await x.p.route('**/backup/restore', async r => { const no = { added: [], gone: [], changed: [] }; await r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify({ status: 'diff', same: false, now: { positions: 1, closed: 0, orders: 1 }, after: { positions: 1, closed: 0, orders: 1 }, diff: { positions: no, closed: no, orders: no, table: [], unsold: [] } }) }); }); t = await pick(); await x.p.unroute('**/backup/restore'); ok('萬一 Worker 說不同、卻沒有列出哪裡不同：寫明仍有沒列出來的差異', /仍有沒列出來的差異，不能判定一致/.test(t) && !SAME.test(t), t);
+      E.kv = JSON.parse(keep); E.kv['bk:' + day(1)] = {}; E.kv.bkFail = { day: day(0), at: Date.now(), why: { orders: 'none' } }; await x.p.click('text=⚙ 設定'); await x.p.click('text=⚙ 設定'); await x.p.waitForTimeout(400); t = await x.p.innerText('#bk-auto'); await shot('auto-failed'); ok('設定頁：自動備份沒成功會寫哪一天、讀不到什麼，也寫最近一次成功', t.includes(`${day(0)} 的自動備份沒有成功：讀不到掛單表`) && t.includes(`最近一次成功的自動備份：${day(1)}`), t);
+      E.kv = JSON.parse(keep); }
     await x.p.evaluate(() => load()); await x.p.waitForTimeout(300); t = await x.p.innerText('#pos-list');
     ok('接真的 Worker：待核的舊持倉標先核對、掛單表停用', /先核對/.test(t) && E.kv.swing.positions[0].shares === 777 && E.kv.orders.chk === 'restored', t);
     down = true; await x.p.evaluate(() => load()); await x.p.waitForTimeout(300);

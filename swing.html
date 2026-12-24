@@ -35,6 +35,7 @@
     <div style="margin-top:12px"><b>推播測試</b>　<button class="btn" onclick="testPush()">送一則測試訊息</button> <span id="t-msg" class="muted"></span></div>
     <div style="margin-top:12px"><b>備份</b>（持倉、交易紀錄、掛單表）　<button class="btn" onclick="bkDown()">下載備份到這台電腦</button> <label class="btn">選備份檔來檢查<input type="file" accept=".json" style="display:none" onchange="bkCheck(this)"></label></div>
     <div class="muted" style="margin-top:4px">備份檔裡有你的持股和成本，請存在自己的電腦，不要放到公開或共用的資料夾。</div>
+    <div id="bk-auto" class="muted" style="margin-top:4px"></div>
     <div id="bk-msg" class="muted" style="margin-top:4px"></div>
   </div>
 
@@ -81,6 +82,7 @@ function toggleSet() {
     const c = W.swingCfg();
     $('s-key').value = W.getKey(); $('s-cap').value = c.capital || ''; $('s-risk').value = c.risk;
     $('s-worker').value = localStorage.getItem('ttProxy') || '';
+    if (W.getKey()) bkAuto();
   }
 }
 function saveSet() {
@@ -313,20 +315,27 @@ async function testPush() {
 }
 async function bkDown() {
   try {
-    const b = await W.call('/backup/export'), a = document.createElement('a');
+    const b = await W.call('/backup/export');
+    if (!b.data || !Array.isArray(b.data.positions) || !Array.isArray(b.data.closed) || !b.data.orders) { $('bk-msg').textContent = '⚠ 沒有下載：這次讀到的備份不完整，請等 1 分鐘再試'; return; }
+    const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: 'application/json' }));
     a.download = `war-room-backup-${W.todayYmd()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    $('bk-msg').textContent = `✅ 已下載：持倉 ${b.data.positions.length} 筆、交易紀錄 ${b.data.closed.length} 筆、掛單表 ${b.data.orders ? b.data.orders.rows.length : 0} 檔`;
+    $('bk-msg').textContent = `✅ 已下載：持倉 ${b.data.positions.length} 筆、交易紀錄 ${b.data.closed.length} 筆、掛單表 ${b.data.orders.rows.length} 檔`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
-// 逐筆列出備份跟現在差在哪裡
+// 每天自動備份的狀況
+async function bkAuto() {
+  try {
+    const r = await W.call('/backup/list'), x = r.list.map(k => k.key.slice(3)).sort().pop();
+    $('bk-auto').textContent = (r.fail ? `⚠ ${r.fail.day} 的自動備份沒有成功：讀不到${r.fail.names}。` : '') + (x ? `最近一次成功的自動備份：${x}` : '還沒有成功的自動備份（平常每天 18:00 存一份）');
+  } catch (e) { $('bk-auto').textContent = '⚠ 看不到自動備份的狀況：' + e.message; }
+}
+// 逐筆列出備份跟現在差在哪裡。沒有列出差異不等於一樣，一不一樣只看 Worker 的 status
 function bkDiff(r) {
-  if (!r.diff) return '';
-  const v = x => (x == null ? '沒有' : W.esc(x)), one = (t, d) => [
-    ...d.added.map(x => `＋ ${t} ${W.esc(x)}（只有備份裡有）`), ...d.gone.map(x => `－ ${t} ${W.esc(x)}（備份裡沒有）`),
-    ...d.changed.map(c => `改 ${t} ${W.esc(c.name)}：${c.f.map(([k, a, b]) => `${W.esc(k)} 現在 ${v(a)}，備份是 ${v(b)}`).join('、')}`)];
-  const L = [...one('持倉', r.diff.positions), ...one('交易紀錄', r.diff.closed), ...one('掛單表', r.diff.orders)];
-  return L.length ? `<b>逐筆差異：</b><br>${L.join('<br>')}<br>` : '跟現在的資料完全一樣。<br>';
+  const v = x => (x == null ? '沒有' : W.esc(x)), all = x => `${W.esc(x.name)}：${x.f.map(([k, a]) => `${W.esc(k)} ${v(a)}`).join('、')}`, two = f => f.map(([k, a, b]) => `${W.esc(k)} 現在 ${v(a)}，備份是 ${v(b)}`).join('、');
+  const one = (t, d) => [...d.added.map(x => `＋ ${t}（只有備份裡有）${all(x)}`), ...d.gone.map(x => `－ ${t}（備份裡沒有）${all(x)}`), ...d.changed.map(c => `改 ${t} ${W.esc(c.name)}：${two(c.f)}`)];
+  const L = [...one('持倉', r.diff.positions), ...one('交易紀錄', r.diff.closed), ...(r.diff.table.length ? [`改 掛單表：${two(r.diff.table)}`] : []), ...one('掛單表', r.diff.orders)];
+  return L.length ? `<b>逐筆差異：</b><br>${L.join('<br>')}<br>` : r.status === 'diff' ? '⚠ 仍有沒列出來的差異，不能判定一致。<br>' : '';
 }
 // 只檢查、列差異。這一版不能用備份寫回資料，要改就到頁面上重新輸入
 async function bkCheck(inp) {
@@ -336,10 +345,12 @@ async function bkCheck(inp) {
   try { b = JSON.parse(await f.text()); } catch (e) { $('bk-msg').textContent = '⚠ 這不是備份檔'; return; }
   try {
     const r = await W.call('/backup/restore', { backup: b });
-    const t = x => `持倉 ${x.positions}、交易紀錄 ${x.closed}、掛單表 ${x.orders} 檔`;
-    const how = r.same ? '<b>✅ 現在的資料跟這份備份一致，不用處理。</b>'
-      : '<b>這裡只看差異，沒有改任何資料，也不能用備份寫回。</b>如果是現在的資料錯了，請先核對券商 App，再照上面的差異重新輸入：持倉在這一頁的「補登以前已經成交的持倉」，掛單表在處理帳頁。';
-    $('bk-msg').innerHTML = `${r.note ? '⚠ ' + W.esc(r.note) : '備份檔沒問題'}${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>現在：${t(r.now)}<br>備份裡：${t(r.after)}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡。<br>` : ''}${r.unsold ? `⚠ 備份裡有 ${r.unsold} 筆還持有，但現在已經記錄賣出：${r.diff.unsold.map(W.esc).join('、')}<br>` : ''}${bkDiff(r)}${how}`;
+    const t = (x, no) => `持倉 ${x.positions == null ? no : x.positions + ' 筆'}、交易紀錄 ${x.closed == null ? no : x.closed + ' 筆'}、掛單表 ${x.orders == null ? no : x.orders + ' 檔'}`;
+    const redo = '<b>這裡只看差異，沒有改任何資料，也不能用備份寫回。</b>如果是現在的資料錯了，請先核對券商 App，再照上面的差異重新輸入：持倉在這一頁的「補登以前已經成交的持倉」，掛單表在處理帳頁。';
+    const how = r.status === 'same' && r.same === true ? '<b>✅ 現在的資料跟這份備份一致，不用處理。</b>'
+      : r.status === 'partial' ? '<b>持倉和交易紀錄一致。掛單表沒有比對，不能說全部一致。</b>'
+      : r.status === 'diff' ? redo : '<b>⚠ 有讀不到的部分，不能判定一不一致。先不要照這裡重新輸入，等 1 分鐘再選一次檔案。</b>';
+    $('bk-msg').innerHTML = `備份檔格式沒問題${r.at ? `（${W.esc(new Date(r.at).toLocaleString('zh-TW', { hour12: false }))} 存的）` : ''}。<br>${r.note ? '⚠ ' + W.esc(r.note) + '<br>' : ''}現在：${t(r.now, '不知道')}<br>備份裡：${t(r.after, '不在檔案裡')}<br>${r.lost ? `⚠ 現在有 ${r.lost} 筆不在備份裡。<br>` : ''}${r.unsold ? `⚠ 備份裡有 ${r.unsold} 筆還持有，但現在已經記錄賣出：${r.diff.unsold.map(W.esc).join('、')}<br>` : ''}${bkDiff(r)}${how}<br>存表時間和「先核對」標記不列入比對。`;
   } catch (e) { $('bk-msg').textContent = '⚠ ' + e.message; }
 }
 

@@ -129,10 +129,10 @@ const T = require('./fake.js'), { D, PREV, NEXT, at, mk, go, P, Q, F60 } = T;
   await sec('四之 2：待核的舊資料，和只看差異的比對', async () => {
     const cur = { swing: { scan: scan({}, PREV), positions: [P({ shares: 500 }), P({ id: 'n', code: '5555', name: '新的' })], closed: [], rev: 'r2' }, orders: orders({ b1: 96 }), swingFired: { 'a:near': D, tr: { day: D, k: { 'a:close': { status: 'unknown', tries: 2, first: 1, at: 1, unsure: 1, extra: 1 } } } }, ordersFired: { sum: D } };
     const led = E => JSON.stringify([E.kv.swingFired, E.kv.ordersFired]), plant = T.plant(call);
-    const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j, none = (await call(mk({ swing: src.kv.swing }), '/backup/export')).j;
+    const src = mk({ swing: { ...cur.swing, positions: [P()] }, orders: orders({ b1: 94, stop: 90 }) }), bk = (await call(src, '/backup/export')).j, none = await T.file({ positions: src.kv.swing.positions, closed: [], orders: null });
     for (const [name, b] of [['有掛單表', bk], ['沒有掛單表', none]]) {
       E = mk(cur); const l0 = led(E); r = await plant(E, b);
-      ok(`${name}：放進待核的舊資料，比對逐欄一致、持倉待核、通知紀錄不動`, r.j.match.swing && r.j.match.orders && E.kv.swing.positions[0].shares === 777 && E.kv.swing.positions[0].chk === 'restored' && (b === bk ? E.kv.orders.chk === 'restored' : !E.kv.orders) && led(E) === l0, [r.t, E.kv]);
+      ok(`${name}：放進待核的舊資料，有比的都一致、持倉待核、通知紀錄不動`, r.j.match.swing && (b === bk ? r.j.match.orders && r.j.same : r.j.match.orders === null && !r.j.same && r.j.status === 'partial') && E.kv.swing.positions[0].shares === 777 && E.kv.swing.positions[0].chk === 'restored' && (b === bk ? E.kv.orders.chk === 'restored' : !E.kv.orders) && led(E) === l0, [r.t, E.kv]);
     }
     E = mk(cur); const same = JSON.stringify(E.kv); E.env.MAINT = '維護中'; for (const f of [b => { b.data.positions[0].price = 1; }, b => { b.app = 'x'; }, b => { b.data.positions = 1; }]) { const b = JSON.parse(JSON.stringify(bk)); f(b); r = await call(E, '/backup/restore', { body: { backup: b } }); if (r.status !== 400 || /rescue/.test(r.t)) break; } ok('損壞的備份：拒絕，資料不動', r.status === 400 && JSON.stringify(E.kv) === same, r.t);
     E = mk(cur); E.kv.swing = '{壞掉'; r = await call(E, '/backup/restore', { body: { backup: bk } }); ok('現在的持倉資料壞掉讀不出來：還是看得到備份裡有什麼，不說一致，也不改資料', r.status === 200 && !r.j.match.swing && !r.j.same && r.j.after.positions === 1 && /讀不出來/.test(r.j.note) && E.kv.swing === '{壞掉', r.t);

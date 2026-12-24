@@ -57,6 +57,13 @@
     if (sc.lost) sc.lost.forEach(([tf, back]) => { const s = K.slotsOf(days[DAYS - 1 - back], tf)[0]; inp[tf].bars.delete(s.start); inp[tf].lost = { ...inp[tf].lost, [s.start]: s.end + 28.5 * 3600000 }; });
     // 同一根收到兩個同樣可信、收盤不同的版本
     if (sc.dup) sc.dup.forEach(([tf, back, c]) => { const k = K.slotsOf(days[DAYS - 1 - back], tf)[0].start, b = inp[tf].bars.get(k), v = { ...b, h: Math.max(b.h, c), l: Math.min(b.l, c), trusted: true }; inp[tf].bars.set(k, [v, { ...v, c }]); });
+    // 舊棒的資料在最後一天 11:05 才有變化：conflict 收到不同版本；fill 補到原本確認補不到的那根
+    if (sc.late) sc.late.forEach(([tf, back, what, c]) => {
+      const s = K.slotsOf(days[DAYS - 1 - back], tf)[0], b = inp[tf].bars.get(s.start), t = Date.parse(`${LAST}T11:05:00+08:00`);
+      if (what === 'conflict') { const v = { ...b, h: Math.max(b.h, c), l: Math.min(b.l, c) }; inp[tf].bars.set(s.start, [v, { ...v, c, arr: t }]); }
+      else { inp[tf].bars.set(s.start, { ...b, arr: t }); inp[tf].lost = { [s.start]: s.end + 28.5 * 3600000 }; }
+    });
+    if (sc.short) { inp[sc.short].days = [LAST]; inp[sc.short].bars = cut(inp[sc.short].bars, 1); inp[sc.short].opt = { fixedA: 2 }; }   // 這個週期從最後一天才開始有資料
     if (sc.noEv) inp[sc.noEv] = { ...inp[sc.noEv], events: {} };
     if (sc.empty) inp[sc.empty].bars = new Map();
     if (sc.part) sc.part.forEach(([tf, slot, h]) => { const k = K.slotsOf(LAST, tf)[slot].start, b = inp[tf].bars.get(k), t = Date.parse(`${LAST}T${h}:00+08:00`); inp[tf].bars.set(k, { ...b, arr: t, src: t }); });
@@ -87,6 +94,12 @@
     { id: 'clash', name: '除息資料不一致', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), ex: { back: 0, ratio: 0.9 }, noEv: 'd1' },
     { id: 'exgap', name: '除息日缺日線收盤', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), ex: { back: 0, ratio: 0.9 }, drop: [['d1', 0]], at: '14:10' },
     { id: 'm15wait', name: '15 分等更新', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), part: [['m15', 7, '10:55']], at: '11:01' },
+    { id: 'before', name: '舊資料起爭議以前', seed: 2, way: UP.concat([[10, 114], [2.5, 98.5], [0, 97.8]]), late: [['d1', 2, 'conflict', 112]], at: '11:04' },
+    { id: 'dispute', name: '舊資料起爭議以後', seed: 2, way: UP.concat([[10, 114], [2.5, 98.5], [0, 97.8]]), late: [['d1', 2, 'conflict', 112]] },
+    { id: 'backfill', name: '補件剛到', seed: 1, way: [[112, 84], [104, 80], [94, 92], [86, 86], [72, 106], [65, 99.5], [54, 114], [46, 97], [38, 92], [30, 96], [20, 88], [13, 97], [8, 93], [1, 100], [0, 100.5]], late: [['d1', 42, 'fill']] },
+    { id: 'gaptwo', name: '缺口後又缺一根', seed: 2, way: UP.concat([[17, 114], [13, 98], [9, 96], [4, 101], [0, 99]]), lost: [['d1', 9]], drop: [['d1', 4]] },
+    { id: 'h1risk', name: '60 分失守後缺資料', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), drop: [['h1', 2, 2]] },
+    { id: 'exfirst', name: '60 分第一天就除息', seed: 4, noise: 0.005, way: UP.concat([[12, 112], [5, 103], [2, 105.5], [1, 103.5], [0, 104.5]]), ex: { back: 0, ratio: 0.9 }, noEv: 'd1', short: 'h1' },
     { id: 'gapwarm', name: '缺口後累積中', seed: 2, way: UP.concat([[17, 114], [13, 98], [9, 96], [4, 101], [0, 99]]), lost: [['d1', 9]] },
     { id: 'gapref', name: '缺口後獨立參考', seed: 1, way: [[112, 84], [104, 80], [94, 92], [86, 86], [72, 106], [65, 99.5], [54, 114], [46, 97], [38, 92], [30, 96], [20, 88], [13, 97], [8, 93], [1, 100], [0, 100.5]], lost: [['d1', 42]] },
   ];

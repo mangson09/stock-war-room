@@ -41,16 +41,20 @@
     return b.src != null && b.src >= s.end ? 'final' : 'partial';
   }
   const isFinal = (b, s) => grade(b, s) === 'final';
-  // 優先級：官方核實過的在前；同級裡，只有來源標明是正式更正的（rev 1、2…）才能取代舊版
-  const rank = b => (b.trusted ? 1e6 : 0) + (Number.isInteger(b.rev) && b.rev > 0 ? b.rev : 0);
+  // 優先級分兩層，不能相加：先比官方核實過沒有，同一層裡才比正式更正序號（rev 1、2…）。
+  // trusted 只認真正的 true／false；填成文字之類的，這一筆的可信標記和更正序號都不採用
+  const tier = b => (b.trusted === true ? 1 : 0);
+  const revNo = b => ((b.trusted == null || typeof b.trusted === 'boolean') && Number.isSafeInteger(b.rev) && b.rev > 0 ? b.rev : 0);
+  // 撤回時間要是有限的數字，而且不早於到手時間；空白、文字、過早的都當成沒有撤回
+  const goneBy = (b, t) => num(b.gone) && num(b.arr) && b.gone >= b.arr && b.gone <= t;
 
   // 站在時間 t，這一根有沒有唯一可信的答案。結果只看內容，跟資料排列順序無關
   function resolve(o, s, t) {
-    const got = list(o.bars.get(s.start)).filter(b => !(b.arr > t) && !(b.gone <= t)), nt = o.noTrade && o.noTrade[s.start];
+    const got = list(o.bars.get(s.start)).filter(b => !(b.arr > t) && !goneBy(b, t)), nt = o.noTrade && o.noTrade[s.start];
     if (num(nt) && nt >= s.end && nt <= t) return got.length ? { why: 'trade' } : { skip: true };   // 說沒成交，卻又有成交資料
     const fin = got.filter(b => isFinal(b, s));
     if (!fin.length) return { why: got.some(b => grade(b, s) === 'time') ? 'time' : got.length ? 'partial' : 'gap' };
-    const best = Math.max(...fin.map(rank)), g = fin.filter(b => rank(b) === best);
+    const top = Math.max(...fin.map(tier)), lv = fin.filter(b => tier(b) === top), best = Math.max(...lv.map(revNo)), g = lv.filter(b => revNo(b) === best);
     if (!g.every(E.validBar)) return { why: 'bad' };
     return g.every(b => same(b, g[0])) ? { bar: g[0], resent: Math.max(...g.map(b => b.arr)) } : { why: 'conflict' };
   }
@@ -62,6 +66,42 @@
       if (r.skip ? q.skip : q.bar && same(q.bar, r.bar)) out.push([t, i + 1 < at.length ? at[i + 1] : Infinity]);
     });
     return out;
+  }
+  /*
+   * 哪些時候，已經說過的話被後來的資料動到了。回傳 [{at 幾點, slot 哪一根, kind, why, skip}]，照時間排
+   *   dispute 原本有答案（或收到就矛盾），之後答案改變：出現矛盾、被撤回、更正、矛盾排除
+   *   fill    原本缺棒，後面的棒都到了、或已確認補不到之後，這一根才到（含晚到的無成交確認）
+   * 按順序準時到、或只是最新一根晚一點到，都不算
+   */
+  function revisions(o, now, from) {
+    const keys = [...new Set([...o.bars.keys(), ...Object.keys(o.noTrade || {}).map(Number)])].sort((a, b) => b - a), out = [];
+    let later = Infinity;                                 // 更後面的棒，最早幾點就有終值
+    for (const k of keys) {
+      const s = slotsOf(ymdOf(k), o.tf).find(x => x.start === k);
+      if (!s || (from && k <= from.after)) continue;
+      const nt = o.noTrade && o.noTrade[k], all = list(o.bars.get(k)), lost = o.lost && o.lost[k];
+      const at = [...new Set(all.flatMap(b => [b.arr, b.gone]).concat(nt).filter(t => num(t) && t <= now))].sort((a, b) => a - b);
+      let prev = null, had = false;
+      for (const t of at) {
+        const r = resolve(o, s, t), sure = !!(r.bar || r.skip);
+        const moved = prev && (r.why !== prev.why || !!r.skip !== !!prev.skip || (r.bar && !same(r.bar, prev.bar)));
+        if (moved && (had || !['gap', 'partial'].includes(prev.why))) out.push({ at: t, slot: s, kind: 'dispute', why: r.why });
+        else if (!had && sure && (later < t || (num(lost) && lost <= t))) out.push({ at: t, slot: s, kind: 'fill', skip: r.skip });
+        had = had || sure; prev = r;
+      }
+      later = Math.min(later, ...all.filter(b => isFinal(b, s)).map(b => b.arr));
+    }
+    return (from ? out.filter(m => m.at > from.known) : out).sort((a, b) => a.at - b.at);
+  }
+  // 假裝某幾根的補件還沒到：拿掉 at 以後才到的資料，其他不動
+  function without(o, cuts) {
+    const bars = new Map(o.bars), noTrade = { ...o.noTrade };
+    cuts.forEach(({ k, at }) => {
+      const v = list(bars.get(k)).filter(b => b.arr < at);
+      if (v.length) bars.set(k, v); else bars.delete(k);
+      if (noTrade[k] >= at) delete noTrade[k];
+    });
+    return { ...o, bars, noTrade };
   }
   const overlap = (A, B) => A.flatMap(([a, b]) => B.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => a < b);
 
@@ -76,8 +116,9 @@
    * 站在時間 now 往回看，排出引擎可用的順序。
    * days     交易日清單；closed 確認休市的平日；cover 日曆核對到哪一天
    * events   公司事件 {日期: {prev, ref, split?, known} 或 {unknown:true}}；evCover 事件核對到哪一天
-   * bars     Map，鍵是棒的開始時間，值是一筆或多筆 {h,l,c, arr, src, trade?, trusted?, rev? 正式更正序號, gone? 來源撤回時間}
+   * bars     Map，鍵是棒的開始時間，值是一筆或多筆 {h,l,c, arr, src, trade?, trusted?, rev? 正式更正序號, gone? 來源撤回時間}。trusted 只認 true
    * noTrade  已確認整根沒有成交 {開始時間: 確認時間}，不造棒也不算缺口；確認時間要在收棒之後
+   * checked  補件已人工核對 {開始時間: 核對時間}；只恢復方向判斷，不解除舊警戒
    * lost     已確認永久補不到 {開始時間: 確認時間}。原紀錄仍停在這裡待核，只允許另起獨立參考
    * clash    不同週期說法不一致的事件日
    * lag      收棒後幾分鐘內還沒到算正常
@@ -122,8 +163,8 @@
         const r = resolve(o, s, now);
         if (r.why) {
           const due = s.end + (o.lag || 0) * MIN, miss = r.why === 'gap' || r.why === 'partial', lost = o.lost && o.lost[s.start];
-          pend = miss && due > now && !laterFinal(o, s, now) ? { why: 'wait', slot: s } : { why: r.why, slot: s };
-          if (miss && pend.why !== 'wait' && num(lost) && lost >= s.end && lost <= now) pend.lost = Math.max(lost, win[0][0]);
+          pend = miss && due > now && !laterFinal(o, s, now) && !list(o.bars.get(s.start)).some(b => goneBy(b, now)) ? { why: 'wait', slot: s } : { why: r.why, slot: s };
+          if (miss && pend.why !== 'wait' && num(lost) && lost >= s.end && lost <= now) Object.assign(pend, { lost: Math.max(lost, win[0][0]), lostAt: lost });
           break;
         }
         win = overlap(win, heldSince(o, s, now, r));
@@ -148,38 +189,44 @@
     return false;
   }
 
-  // 同一檔股票，兩個週期對公司事件的說法要一致。回傳兩邊都有舊價格、說法卻不同的日子
+  // 同一檔股票，兩個週期對公司事件的說法要一致。只要有一邊在那天以前有舊價格就要比，包含較短週期的第一天。
+  // 較短週期開始以前的事件，它沒有記是正常的；有記卻跟另一邊不同，仍算不一致
   function eventClash(a, b) {
     const key = e => (!e ? 'none' : e.unknown ? 'unknown' : [e.prev, e.ref, e.split ? e.split.num : 1, e.split ? e.split.den : 1].map(Number).join('/'));
-    const start = [a.days[0] || '', b.days[0] || ''].sort()[1], A = a.events || {}, B = b.events || {};
-    return new Set(Object.keys({ ...A, ...B }).filter(d => d > start && key(A[d]) !== key(B[d])));
+    const A = a.events || {}, B = b.events || {}, sa = a.days[0] || '', sb = b.days[0] || '', first = sa < sb ? sa : sb;
+    const absent = (e, start, d) => !e && d < start;
+    return new Set(Object.keys({ ...A, ...B }).filter(d => d > first && key(A[d]) !== key(B[d]) && !absent(A[d], sa, d) && !absent(B[d], sb, d)));
   }
 
   /*
    * Yahoo 回傳 → 棒。
    * 只收「剛好在棒的開始時間」的那筆，和 13:30 的收盤撮合（併進尾棒，只算一次）；其他時間（盤中快照、盤後）都不收。
    * 同一時間重複且內容相同只算一次，內容不同就是衝突，兩筆都留給 asOf 判成待核。
+   * 高低收先驗原始型別、範圍和大小關係，才取小數、併尾棒；不合格的留一筆無效紀錄，asOf 會判成高低收不合理，不會被換算成合法數字。
    * 空值不略過：那根沒有可信值，asOf 會看成缺口。
    * Yahoo 只給最後成交時間（trade），不能證明資料已完整涵蓋到收棒，所以 src 要由呼叫的人另外提出證明；沒有就留空，一律不當終值。
    */
   function parseYahoo(json, tf, fetchedAt, coveredTo) {
     const r = json && json.chart && json.chart.result && json.chart.result[0];
     if (!r || !r.timestamp) throw new Error('Yahoo 沒有資料');
-    const q = r.indicators.quote[0], meta = r.meta || {}, trade = meta.regularMarketTime ? meta.regularMarketTime * 1000 : null, src = coveredTo == null ? null : coveredTo;
-    const px = v => (v == null ? null : Math.round(v * 1e4) / 1e4);   // Yahoo 的小數帶有尾差，取到小數四位
+    const q = r.indicators.quote[0], meta = r.meta || {}, trade = num(meta.regularMarketTime) ? meta.regularMarketTime * 1000 : null, src = coveredTo == null ? null : coveredTo;
+    const px = v => Math.round(v * 1e4) / 1e4;            // Yahoo 的小數帶有尾差，取到小數四位
+    const raw = (h, l, c) => [h, l, c].every(v => num(v) && v > 0) && h >= l && c <= h && c >= l;
+    const read = (h, l, c) => ([h, l, c].some(v => v == null) ? { none: true } : raw(h, l, c) ? { h: px(h), l: px(l), c: px(c) } : { h: NaN, l: NaN, c: NaN });   // 併尾棒後仍是 NaN，不會變合法
     const parts = new Map();
     r.timestamp.forEach((ts, i) => {
+      if (!num(ts)) return;
       const t = ts * 1000, slots = slotsOf(ymdOf(t), tf), tail = slots[slots.length - 1];
       const s = slots.find(x => x.start === t) || (t === tail.end ? tail : null);
       if (!s) return;
-      const v = { h: px(q.high[i]), l: px(q.low[i]), c: px(q.close[i]) }, p = parts.get(s.start) || { main: [], close: [] }, to = t === s.start ? p.main : p.close;
+      const v = read(q.high[i], q.low[i], q.close[i]), p = parts.get(s.start) || { main: [], close: [] }, to = t === s.start ? p.main : p.close;
       if (!to.some(x => same(x, v))) to.push(v);
       parts.set(s.start, p);
     });
     const out = new Map(), nulls = [];
     [...parts.keys()].sort((a, b) => a - b).forEach(k => {
       const { main, close } = parts.get(k);
-      if (!main.length || main.concat(close).some(v => v.h == null || v.l == null || v.c == null)) { nulls.push(k); return; }
+      if (!main.length || main.concat(close).some(v => v.none)) { nulls.push(k); return; }
       const got = [];
       main.forEach(m => (close.length ? close : [m]).forEach(z => got.push({ h: Math.max(m.h, z.h), l: Math.min(m.l, z.l), c: z.c, arr: fetchedAt, src, trade })));
       out.set(k, got.length > 1 ? got : got[0]);
@@ -246,6 +293,6 @@
     return null;
   }
 
-  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice, isFinal, eventClash };
+  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice, isFinal, eventClash, revisions, without };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TBARS = api;
 })(typeof window !== 'undefined' ? window : this);

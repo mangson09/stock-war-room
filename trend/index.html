@@ -135,7 +135,7 @@
     const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => (hi - lo) / s <= 6) || 1000, grid = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid.push(v);
     let s = grid.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#1e2d4a"/><text x="${W - R + 8}" y="${Y(v) + 4}" fill="#94a3b8" font-size="12">${+v.toFixed(2)}</text>`).join('');
-    [...new Set(part.length ? [0, m - 1, pts.length - 1] : [0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1])].forEach((i, k) => { s += `<text x="${X(at(i))}" y="${H - 6}" fill="#94a3b8" font-size="12" text-anchor="${k ? 'middle' : 'start'}">${md(pts[i].t)}</text>`; });
+    [...new Set(part.length ? [0, m - 1, pts.length - 1].filter(i => i !== m - 1 || X(at(pts.length - 1)) - X(m - 1) > 50) : [0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1])].forEach((i, k) => { s += `<text x="${X(at(i))}" y="${H - 6}" fill="#94a3b8" font-size="12" text-anchor="${k ? 'middle' : 'start'}">${md(pts[i].t)}</text>`; });
     [[old, 0, '#60a5fa'], [pts.slice(m), m, '#c4b5fd']].forEach(([a, k, color]) => { if (a.length) s += `<polyline points="${a.map((p, i) => X(at(i + k)) + ',' + Y(p.v)).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`; });
     if (part.length) s += `<rect x="${X(m - 1) + 2}" y="${T}" width="${X(m + hole) - X(m - 1) - 4}" height="${H - T - B}" fill="#f59e0b" opacity=".18"/>`;
     lines.forEach(l => { const y = Y(l.v), up = l.k === '轉好'; s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${up ? '#14b8a6' : '#e09a3a'}" stroke-width="2" stroke-dasharray="6 5"/><text x="${L + 2}" y="${up ? y - 7 : y + 17}" fill="#e2e8f0" font-size="13" font-weight="700" stroke="#111827" stroke-width="4" paint-order="stroke">${l.k} ${l.v}（${l.tf}收盤）</text>`; });
@@ -153,7 +153,7 @@
     svg.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
   }
 
-  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gapref'].includes(s.id);
+  const isData = s => ['nodaily', 'noh1', 'exunknown', 'wait', 'nobars', 'conflict', 'clash', 'exgap', 'm15wait', 'gapwarm', 'gaptwo', 'gapref', 'before', 'dispute', 'backfill', 'h1risk', 'exfirst'].includes(s.id);
   [['pick', s => !isData(s)], ['pick2', isData]].forEach(([id, f]) => {
     $(id).innerHTML = TDEMO.SCENES.filter(f).map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
     $(id).onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };

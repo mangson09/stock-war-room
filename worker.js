@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-24-b9';
+const VERSION = '2026-12-24-b10';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -76,7 +76,7 @@ async function frozen(env) {
   const mark = await env.KV.get('safeMode');
   if (mark) return { safe: true, ...(markOf(mark).why === 'rescue' ? { rescue: true } : {}) };
   const keep = await rescueBase(env);
-  if ((keep && (keep.bad || keep.state === 'open')) || await env.KV.get('rescue')) return { safe: true, rescue: true };      // 記號不見了、救回的底稿或計畫還在：一樣鎖住
+  if ((keep && (keep.bad || !baseEnd(keep))) || await env.KV.get('rescue')) return { safe: true, rescue: true };      // 記號不見了、救回的底稿或計畫還在：一樣鎖住
   const now = Date.now(), b = await readBeat(env, now);
   return !b ? { gap: true, first: true } : b.bad ? { gap: true, bad: true } : beatGap(b, now) ? { gap: true, at: b.at } : null;
 }
@@ -122,7 +122,8 @@ async function everyMinute(env, now, ctx) {
     }
     // 沒有記號也要看有沒有進行中的救回。讀不出來會丟出錯誤，這一分鐘什麼都不跑
     const L = await rescueLook(env);
-    if (L.open && !mark) { mark = JSON.stringify(rescueMark(L, now)); await putKV(env, 'safeMode', mark); }
+    //   已經結束、卻還看得到計畫：也走一次清理，不然網頁會一直鎖著
+    if ((L.open || L.plan) && !mark) { mark = JSON.stringify(rescueMark(L, now)); await putKV(env, 'safeMode', mark); }
     const stop = mark ? '' : await wasStopped(env, now);
     if (stop) { mark = JSON.stringify({ at: now, why: stop }); await putKV(env, 'safeMode', mark); }
     if (mark) {
@@ -607,12 +608,12 @@ async function putKV(env, key, val, opt) {
   catch (e) { await new Promise(r => setTimeout(r, 1200)); lastPut.set(key, Date.now()); await env.KV.put(key, val, opt); }
 }
 
-async function delKV(env, key) {      // 刪除也算一次寫入
+async function pace(key) {      // 同一個 key 一秒只能寫一次：先等到可以寫
   const wait = 1100 - (Date.now() - (lastPut.get(key) || 0));
   if (wait > 0 && wait <= 1100) await new Promise(r => setTimeout(r, wait));
   lastPut.set(key, Date.now());
-  await env.KV.delete(key);
 }
+async function delKV(env, key) { await pace(key); await env.KV.delete(key); }      // 刪除也算一次寫入
 
 // ── 每一則通知的送出紀錄（盤中提醒、收盤報告、雷達都用同一套）──
 //   { status: sending 送出中／sent 平台已接受／failed 明確沒送到／unknown 不知道有沒有送到, tries 試了幾輪, first 第一次的時間, at 最近一次,
@@ -1151,7 +1152,7 @@ async function backupApi(request, url, env, cors) {
   try { L = await rescueLook(env); }
   catch (e) { return jsonRes(cors, { error: '讀不到這次救回的紀錄，不能判斷貼好了沒有。先不要恢復提醒，也不要刪掉 MAINT 變數，等 1 分鐘再選一次檔案' }, 500); }
   // known = 還認得出來的那一次救回（哪一份檔案、開始之前的樣子）。底稿優先，底稿壞了才用完整的計畫
-  const known = !L.open ? null : L.base && !L.base.bad && (L.base.state === 'open' || !L.plan || L.plan.bad || L.plan.id === L.base.id) ? L.base : L.plan && !L.plan.bad ? L.plan : null;
+  const known = !L.open ? null : L.base && !L.base.bad && (!baseEnd(L.base) || !L.plan || L.plan.bad || L.plan.id === L.base.id) ? L.base : L.plan && !L.plan.bad ? L.plan : null;
   const broken = L.open && !L.intact;      // 三個紀錄對不起來：不能當成完成，也不能當成沒開始
   const MANUAL = '這次救回的紀錄讀不到或不完整，也認不出當初是哪一份備份檔，提醒會一直停著。先等 1 分鐘再選一次檔案；還是這樣，請照 SETUP.md「救回紀錄認不出來」的步驟人工核對。';
   const REDO = '這次救回的紀錄讀不到或不完整，不能確認貼好了沒有，提醒會一直停著。先等 1 分鐘再選一次檔案；還是這樣，就選當初那一份檔案，按「開始救回」重新做一次，全部重貼。';
@@ -1160,10 +1161,10 @@ async function backupApi(request, url, env, cors) {
       if (!known) return jsonRes(cors, { error: MANUAL }, 409);
       const w = await rescueWas(env);
       if (w.swing !== known.was.swing || w.orders !== known.was.orders) return jsonRes(cors, { error: '現在的資料跟開始救回之前不一樣。先把當初留下的原始內容貼回 Cloudflare 的 KV，等 1 分鐘再按一次；或把這次救回貼完' }, 409);
-      // 先記下「正式放棄」，再刪計畫。只有計畫不見、沒有這個紀錄，不會恢復
+      // 「正式放棄」最後才寫：中間斷掉，底稿還是進行中，會繼續鎖著，再按一次就好
       await putKV(env, 'safeMode', JSON.stringify(rescueMark({ base: known }, now)));
-      await putKV(env, 'rescueBase', JSON.stringify(await rescueSeal({ id: known.id, sum: known.sum, raw: known.raw, was: known.was, state: 'cancelled' })));
-      await env.KV.delete('rescue');
+      await delKV(env, 'rescue');
+      await putKV(env, 'rescueBase', JSON.stringify(await rescueSeal({ ...known, p: null, state: 'cancelled' })));
     }
     return jsonRes(cors, { ok: true, cancelled: true });
   }
@@ -1201,7 +1202,7 @@ async function backupApi(request, url, env, cors) {
   if (known && raw && sameFile && (await rescueWas(env)).orders !== known.was.orders)
     return jsonRes(cors, { ...base, note: `${diff.note || ''}救回期間掛單表變了，不能當成已經完成。請把開始之前留下的掛單表原始內容貼回去，等 1 分鐘再選一次檔案。`, guard: { ...none, swing: !!(L.parts && L.parts.swing) }, started: true, stuck: true, fine: false });
   if (broken && !b.start) return jsonRes(cors, { ...base, guard: none, canStart: true, fine: false });
-  const plan0 = L.intact && sameFile ? L.plan : null, kept = plan0 ? L.parts : broken ? { swing: false, orders: raw } : { swing: true, orders: true };
+  const plan0 = L.intact && sameFile ? L.use : null, kept = plan0 ? L.parts : broken ? { swing: false, orders: raw } : { swing: true, orders: true };
   const need = { swing: !match.swing || !kept.swing, orders: !raw && (!match.orders || !kept.orders) };
   if (!(need.swing || need.orders)) return jsonRes(cors, { ...base, guard: kept, started: !!plan0, fine: sure });
   if (!base.maint || (!plan0 && !b.start)) return jsonRes(cors, { ...base, guard: kept, canStart: base.maint, fine: false });      // 只看差異，不留任何紀錄
@@ -1216,13 +1217,13 @@ async function backupApi(request, url, env, cors) {
     try {
       // 先鎖住，再寫底稿（認得出是哪一份、開始之前的樣子），最後才寫計畫
       await putKV(env, 'safeMode', JSON.stringify(rescueMark({ base: keep }, now)));
-      if (!plan0) await putKV(env, 'rescueBase', JSON.stringify(keep));
+      if (!plan0 || L.base.state !== 'open') await putKV(env, 'rescueBase', JSON.stringify(keep));
       await putKV(env, 'rescue', JSON.stringify(plan));
     } catch (e) {
       if (!L.open) try {      // 沒有開始成功，改回去；改不回去就維持鎖定
         await putKV(env, 'rescueBase', JSON.stringify(await rescueSeal({ ...keep, state: 'cancelled' }))).catch(async e2 => {
           const x = await rescueBase(env);      // 底稿本來就沒寫進去，不用取消；已經寫進去又改不掉，才維持鎖定
-          if (x && (x.bad || x.state === 'open')) throw e2;
+          if (x && (x.bad || !baseEnd(x))) throw e2;
         });
         await putKV(env, 'safeMode', JSON.stringify({ at: now, why: (m0 && m0.why) || 'maint' }));
       } catch (e2) { console.log('救回紀錄改不回去，維持鎖定', errKind(e2)); }
@@ -1256,26 +1257,46 @@ async function rescuePlan(env) {
     return ok ? p : { bad: true };
   } catch (e) { return { bad: true }; }
 }
-// 救回底稿（KV 的 rescueBase）：哪一次、哪一份檔案、開始之前的樣子、進行到哪裡（open 進行中、done 完成、cancelled 放棄）。跟計畫和停用記號分開放
+// 救回底稿（KV 的 rescueBase）：哪一次、哪一份檔案、開始之前的樣子、進行到哪裡。跟計畫和停用記號分開放
+//   open 進行中 → closing 收尾核對中 → done 完成；或 open → cancelled 放棄。只要還沒寫成 done 或 cancelled，光靠底稿就會擋住提醒和修改
+//   closing、done 另外帶 p：兩項資料應該是什麼樣子（從計畫抄來的檢查碼）。所以計畫收掉之後，還是能自己核對
 //   它不會被刪掉，只會改狀態。所以計畫和記號同時不見，還是知道有一次救回沒做完
-const baseSum = b => dataSum([b.v, b.id, b.sum, b.raw, b.was.swing, b.was.orders, b.state]);
-async function rescueSeal({ id, sum, raw, was, state }) { const b = { v: 1, id, sum, raw, was: { swing: was.swing, orders: was.orders }, state }; b.d = await baseSum(b); return b; }
+const baseEnd = b => b.state === 'done' || b.state === 'cancelled';
+const partSum = p => (p ? [p.at, p.want.swing || '', p.want.orders || '', p.keep.swing || '', p.keep.orders || ''] : []);
+const baseSum = b => dataSum([b.v, b.id, b.sum, b.raw, b.was.swing, b.was.orders, b.state, ...partSum(b.p)]);
+const partOk = p => typeof p.at === 'number' && ['swing', 'orders'].every(k => !!p.want[k] !== !!p.keep[k]);
+async function rescueSeal({ id, sum, raw, was, state, p }) { const b = { v: 1, id, sum, raw, was: { swing: was.swing, orders: was.orders }, state, ...(p ? { p } : {}) }; b.d = await baseSum(b); return b; }
 async function rescueBase(env) {
   const t = await env.KV.get('rescueBase');
   if (t == null) return null;
-  try { const b = JSON.parse(t); return b.v === 1 && b.id && ['open', 'done', 'cancelled'].includes(b.state) && b.d === await baseSum(b) ? b : { bad: true }; } catch (e) { return { bad: true }; }
+  try {
+    const b = JSON.parse(t), full = b.state === 'closing' || b.state === 'done';
+    return b.v === 1 && b.id && (full ? partOk(b.p) : ['open', 'cancelled'].includes(b.state) && !b.p) && b.d === await baseSum(b) ? b : { bad: true };
+  } catch (e) { return { bad: true }; }
 }
 const rescueMark = (L, now) => ({ at: now, why: 'rescue', id: ((L.base && !L.base.bad ? L.base : L.plan) || {}).id || '' });
 const bothOk = r => r.swing && r.orders;
 // 所有地方都用這一個判斷：
-//   open = 有沒有還沒結束的救回（任何一個紀錄說有，就算有）  intact = 三個紀錄完整而且對得起來  parts = 每一項貼好了沒  ready = 可以證明已經完成
+//   open = 有沒有還沒結束的救回  intact = 紀錄完整而且對得起來  use = 這次要核對的內容  parts = 每一項貼好了沒  ready = 可以證明已經完成
+//   底稿寫了「完成」或「放棄」，卻還看得到同一次的計畫或停用記號 = 還沒收乾淨，這段時間資料不該變：再核對一次，不對就當作沒結束
 async function rescueLook(env) {
   const t = await env.KV.get('safeMode'), m = t ? markOf(t) : null, base = await rescueBase(env), plan = await rescuePlan(env);
-  const closed = !!base && !base.bad && base.state !== 'open', mine = m && m.why === 'rescue';
-  const open = !!plan || (!!base && !closed) || (!!mine && !(closed && m.id === base.id));
-  const intact = open && !!plan && !plan.bad && !!base && !base.bad && base.state !== 'cancelled' && plan.id === base.id && plan.sum === base.sum && plan.raw === base.raw && !(mine && m.id !== plan.id);
-  const parts = intact ? await rescueParts(env, plan) : null;
-  return { m, base, plan, open, intact, parts, ready: !!parts && bothOk(parts) };
+  const mine = !!m && m.why === 'rescue', out = { m, base, plan, open: true, intact: false, use: null, parts: null, ready: false };
+  if (!base) return { ...out, open: !!plan || mine };
+  if (base.bad) return out;
+  const same = !(mine && m.id !== base.id) && (!plan || (!plan.bad && plan.id === base.id && plan.sum === base.sum && plan.raw === base.raw));
+  if (baseEnd(base)) {
+    if (!plan && !mine) return { ...out, open: false };
+    if (!same) return out;
+    const w = base.state === 'cancelled' ? await rescueWas(env) : null;
+    if (w ? w.swing === base.was.swing && w.orders === base.was.orders : bothOk(await rescueParts(env, { id: base.id, ...base.p }))) return { ...out, open: false };
+    if (w) return out;
+  }
+  const use = !same ? null : base.p ? { v: 2, id: base.id, sum: base.sum, raw: base.raw, was: base.was, ...base.p } : plan;
+  if (!use) return out;
+  if (base.p) use.d = await planSum(use);
+  const parts = await rescueParts(env, use);
+  return { ...out, intact: true, use, parts, ready: bothOk(parts) };
 }
 // 每一項的樣子：要貼的，內容對、編號對、保護標記都在；不用動的，跟開始救回時一模一樣。讀不出來就是還沒好
 async function rescueParts(env, plan) {
@@ -1556,13 +1577,17 @@ function swingReport(env, s, doubt, did = [], late = false) {
 // 盤中（每分鐘）：持倉接近停損線、13:20 預估收盤會跌破、滿 60 天
 // 剛從停用恢復（安全退回版、維護模式、排程中斷）：停用之前沒送成功的全部作廢。每一步都可以重做，做完才刪記號
 //   還沒開始的（例如 08:00 恢復，08:35 的開盤前提醒還沒送過）不作廢，時間到照常送
-//   L = 剛才看到的救回狀態。清理前、清理後各重看一次，要跟 L 是同一份才繼續；記號刪掉之後再核對最後一次，變了就鎖回去
+//   L = 剛才看到的救回狀態。有救回要收尾的話，順序固定，最後一個寫入才是「完成」：
+//     底稿改成收尾核對中 → 清理 → 刪計畫 → 刪停用記號 → 重新讀回來核對 → 底稿寫成完成
+//   在「完成」寫進去之前，底稿自己就會擋住提醒和修改。中間不管哪一步斷掉，都是下一分鐘重新核對、接著做，不靠事後補鎖
 async function resumeFromSafe(env, now, L) {
   const still = async () => {
     const A = await rescueLook(env);
-    if (L.ready ? !(A.ready && A.plan.d === L.plan.d) : A.open) throw new Error('救回狀態在清理途中變了，先不恢復');
+    if (L.ready ? !(A.ready && A.use.d === L.use.d) : A.open) throw new Error('救回狀態在清理途中變了，先不恢復');
   };
   await still();
+  const sealed = state => rescueSeal({ ...L.use, state, p: { at: L.use.at, want: L.use.want, keep: L.use.keep } });
+  if (L.ready && L.base.state !== 'closing') await putKV(env, 'rescueBase', JSON.stringify(await sealed('closing')));
   const mark = markOf(await env.KV.get('safeMode'));      // 內容壞掉也要能往下走，不然會永遠鎖住
   const today = todayYmd(now), get = k => env.KV.get(k, 'json'), put = (k, v) => putKV(env, k, JSON.stringify(v));
   const kill = r => voidTry(r, now);
@@ -1590,13 +1615,14 @@ async function resumeFromSafe(env, now, L) {
   }
   await put('beat', { at: now });
   await still();
-  // 已經核對完：底稿先改成「已完成」，再刪計畫，最後才刪記號。中間斷掉，下一分鐘接得下去
-  if (L.ready) { await putKV(env, 'rescueBase', JSON.stringify(await rescueSeal({ ...L.base, state: 'done' }))); await env.KV.delete('rescue'); }
-  await delKV(env, 'safeMode');
-  if (L.ready && !(await rescueParts(env, L.plan).then(bothOk, () => false))) {      // 刪記號的那一刻資料又被換掉，或讀不到、不能確認
-    await put('safeMode', rescueMark(L, now)); await put('rescueBase', L.base); await put('rescue', L.plan);
-    throw new Error('救回的資料在恢復的時候變了，重新鎖住');
-  }
+  // 真正放行的那一步（有救回：寫「完成」；沒有：刪停用記號）：先把同一個 key 的間隔等完，核對之後馬上做，而且只做一次
+  //   失敗不在這一分鐘重試，因為重試隔了一秒，剛才的核對就不算數。下一分鐘整個重新核對
+  if (L.plan) await delKV(env, 'rescue');
+  if (L.ready) {
+    await delKV(env, 'safeMode');
+    const end = JSON.stringify(await sealed('done'));
+    await pace('rescueBase'); await still(); await env.KV.put('rescueBase', end);
+  } else { await pace('safeMode'); await still(); await env.KV.delete('safeMode'); }
 }
 async function resumeNotice(env, now) {
   if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID) return;

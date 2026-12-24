@@ -1,7 +1,7 @@
 /* 每日前三名的測試：node picks/test.js（不連網，用自己編的 K 棒檢查每一條規則） */
 'use strict';
 const assert = require('assert');
-const R = require('./rules.js'), { update } = require('./run.js');
+const R = require('./rules.js'), { update, listOf } = require('./run.js');
 const T0 = Date.parse('2024-01-01T00:00:00+08:00');
 let n = 0;
 const ok = (name, f) => { f(); n++; console.log('✓', name); };
@@ -68,4 +68,18 @@ ok('盤中不選今天；隔天開盤後才補的會標記補選', () => {
 });
 ok('第一次在開盤後才執行：不回頭補前一天', () => { const db = update(null, mk(D), M(D), at(D + 1, 10)); assert.equal(db.days.length, 0); });
 ok('當天資料不齊就先不選', () => { const L = mk(D); L.slice(5).forEach(x => x.bars.pop()); const db = update({ version: R.VERSION, start: R.ymd(cal[D]), days: [] }, L, M(D), at(D, 16)); assert.equal(db.days.length, 0); });
-console.log(`全部 ${n} 項通過`);
+
+// 官方名單連不上時改用存檔
+(async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), zlib = require('zlib');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'picks-')), now = Date.parse('2026-12-24T15:41:00+08:00');
+  const rows = k => Array.from({ length: k }, (_, i) => ({ code: String(1000 + i), name: '測' + i, mkt: 'otc', date: '2026-12-24' }));
+  const save = (d, k) => fs.writeFileSync(path.join(dir, `${d}-otc.csv.gz`), zlib.gzipSync(['code,name,open,high,low,close,volume_shares,value', ...rows(k).map(r => `${r.code},${r.name},1,1,1,1,1000,1000`)].join('\n')));
+  const down = async () => { throw new Error('HTTP 525'); };
+  const okA = async (name, f) => { await f(); n++; console.log('✓', name); };
+  await okA('官方名單正常就用官方的', async () => { save('2026-12-23', 800); const L = await listOf('otc', async () => rows(900), dir, now); assert.equal(L.length, 900); assert.equal(L[0].date, '2026-12-24'); });
+  await okA('官方連不上或名單不完整，改用最近一次存檔', async () => { save('2026-12-22', 700); for (const f of [down, async () => rows(50)]) { const L = await listOf('otc', f, dir, now); assert.equal(L.length, 800); assert.deepEqual([L[0].code, L[0].mkt, L[0].date], ['1000', 'otc', '2026-12-23']); } });
+  await okA('存檔太舊或沒有存檔就停，不用殘缺名單', async () => { await assert.rejects(listOf('otc', down, dir, now + 20 * 864e5)); await assert.rejects(listOf('tse', down, dir, now)); });
+  fs.rmSync(dir, { recursive: true });
+  console.log(`全部 ${n} 項通過`);
+})().catch(e => { console.error(e); process.exit(1); });

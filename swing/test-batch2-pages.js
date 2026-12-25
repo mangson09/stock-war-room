@@ -48,6 +48,15 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   let x = await open('index.html', { st: st(), radar: radar() }), d2 = await x.text('#health'); await x.p.unroute(() => true).catch(() => {}); await x.p.route(u => !u.href.startsWith(base), r => r.abort()); await x.p.clock.runFor(65000); await x.p.waitForTimeout(300); await x.p.clock.runFor(1000); t = await x.text('#health');
   ok('打開時是綠的，Worker 之後連不上：下一分鐘就變紅', /🟢 系統正常/.test(d2) && /🔴 系統異常/.test(t), [d2, t]); await x.ctx.close();
 
+  // 56-B2-1：網頁讀即時價跟 Worker 用同一套規則
+  x = await open('swing.html', { st: st() }); const LP = o => x.p.evaluate(async o => { const f = window.fetch; window.fetch = async () => new Response(JSON.stringify({ msgArray: [{ c: '9999', z: '80', b: '79_', y: '98', u: '107.5', w: '88.2', v: '1000', ...o }] })); const r = (await WAR.livePrices([{ code: '9999', mkt: 'tse' }]))['9999']; window.fetch = f; return { ...r, word: WAR.closeWord(r) }; }, o);
+  const tl = (hm, d = 0) => ({ tlong: String(Date.parse(`${day(d)}T${hm}:00+08:00`)) });
+  let v = await LP(tl('13:30')); ok('即時價正例：13:30 有價有量，寫收盤', v.z === 80 && !v.bid && v.word === '收盤', JSON.stringify(v));
+  v = await LP(tl('13:33')); ok('即時價正例：13:33 延後收盤，寫收盤', v.word === '收盤', JSON.stringify(v));
+  v = await LP({ ...tl('14:45'), v: '0', ts: '0' }); ok('56 的反例：14:45、成交量 0、價格 80：網頁也不寫收盤，不當成成交價', v.bid && v.word !== '收盤' && v.trd == null, JSON.stringify(v));
+  for (const [name, o] of [['14:45 有量', tl('14:45')], ['13:30 成交量 0', { ...tl('13:30'), v: '0' }], ['13:30 沒寫成交量', { ...tl('13:30'), v: '-' }], ['13:31', tl('13:31')], ['08:59 試撮', tl('08:59')]]) { v = await LP(o); ok(`即時價 ${name}：不寫收盤`, v.word !== '收盤' && (name === '13:31' || name === '13:30 沒寫成交量' || v.bid), JSON.stringify(v)); }
+  await x.ctx.close();
+
   const gap = { partial: ['上櫃清單抓不到，整個上櫃都沒算進去'] };
   t = await one('swing.html', { st: st({ scan: scan(gap), cfg: { newBuys: true } }) }, 'body', 'partial'); ok('名單不完整（就算解除限制）：沒有買進名單，寫出缺什麼', /名單不完整，今天先不買/.test(t) && /上櫃清單抓不到/.test(t) && !/明天買|✓ 已買|51\.5/.test(t), t);
   t = await one('swing.html', { st: st({ cfg: { newBuys: true } }) }); ok('正例：名單完整、已解除限制，照原本顯示', /明天買/.test(t), t);

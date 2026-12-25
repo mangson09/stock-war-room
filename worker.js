@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-25-c2';
+const VERSION = '2026-12-25-c3';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -324,8 +324,10 @@ function dayState(f) {
 // 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
 function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
 // 這筆成交時間（t）是不是收盤那一次撮合？close = 今天 13:30。一般是 13:30；暫緩收盤的股票 13:30 不撮合，13:33 才收盤
-//   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料，不能當收盤價
-function closeOk(t, close) { return t >= close && (t < close + 60000 || t >= close + 180000); }
+//   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料。13:34 以後的是盤後交易或來源的更新時間，也不能當收盤價
+function closeOk(t, close) { return (t >= close && t < close + 60000) || (t >= close + 180000 && t < close + 240000); }
+// 成交時間在不在一般交易時段裡（09:00 到延後收盤）？盤前試撮、盤後定價、零股都不是，不拿來判斷停損，也不當成今天的成交價
+function inSession(t, close) { return t >= close - 270 * 60000 && t < close + 240000; }
 const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
@@ -504,8 +506,9 @@ function quoteDoubt(t, now) {
 //   fin：z 是不是收盤那一次撮合的價格（延後收盤的股票要等到 13:33）
 const posNum = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
 function factsOf(m, now) {
-  const t = tradeAt(m), z = String(m.ts) === '1' ? null : posNum(m.z), v = tradedOf(m.v), day = !!t && dayStart(t) === dayStart(now);
-  return { t, z, trd: !day ? undefined : z != null ? true : v === false && (posNum(m.h) != null || posNum(m.l) != null) ? undefined : v, fin: day && z != null && closeOk(t, closeAt(now)) };
+  const t = tradeAt(m), v = tradedOf(m.v), day = !!t && dayStart(t) === dayStart(now), odd = v === false && posNum(m.z) != null;      // odd = 說整天沒有成交，卻有成交價：兩邊矛盾，這個價格不能用
+  const z = String(m.ts) === '1' || odd || (t && !inSession(t, closeAt(t))) ? null : posNum(m.z);
+  return { t, z, trd: !day || odd ? undefined : z != null ? true : v === false && (posNum(m.h) != null || posNum(m.l) != null) ? undefined : v, fin: day && z != null && v === true && closeOk(t, closeAt(now)) };      // 收盤價要有成交價、有成交量、時間在收盤那一次撮合，三樣都對
 }
 // 一檔的即時行情 → 狀態表要的事實。只有買價、沒有成交價，跟成交價過期一樣，不能拿來判斷。13:35 之後才算整個時段結束
 const lvFacts = (lv, now, more = {}) => ({ seen: !!lv && 'trd' in lv, traded: lv ? lv.trd : undefined, stale: !lv || lv.z == null || !!lv.bid || !!quoteDoubt(lv.t, now), closed: now >= closeAt(now) + SESSION_END * 60000, ...more });

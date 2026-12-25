@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-25-c2';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-25-c3';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -180,9 +180,10 @@
   function closedToday(more = 0) { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810 + more; }
 
   // 收盤後看到的價格能不能叫「收盤」：成交時間要到 13:30（跟 worker.js 收盤總結同一個標準）
+  const closeMs = t => { const d = new Date(t + 8 * 3600e3); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + (810 - 480) * 60000; };      // t 那一天的 13:30
   function closeWord(lv) {
     const d = lv && lv.t ? new Date(lv.t + 8 * 3600e3) : null;
-    return d && root.STATES.closeOk(lv.t, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + (810 - 480) * 60000) ? '收盤' : `還沒看到 13:30 的收盤價，最後看到的成交價${d ? `（${d.toISOString().slice(11, 16)}）` : ''}`;
+    return d && lv.fin ? '收盤' : `還沒看到 13:30 的收盤價，最後看到的成交價${d ? `（${d.toISOString().slice(11, 16)}）` : ''}`;
   }
   // 滿 60 天：掃描已確認的（expire）照規則賣；今天盤中才剛滿的，要有可靠的成交價，收盤後改等收盤整理
   //   回傳 '' = 還沒滿、'sell' = 照規則賣、其他文字 = 先不要賣的原因
@@ -206,10 +207,10 @@
     const j = await r.json();
     const out = {};
     for (const m of j.msgArray || []) {
-      const T = root.STATES, at = tradeAt(m), real = String(m.ts) === '1' ? NaN : parseFloat(m.z), v = T.tradedOf(m.v), range = parseFloat(m.h) > 0 || parseFloat(m.l) > 0;      // ts = 1 是試撮，不算成交
-      const traded = real > 0 || v === true, trd = !at ? undefined : real > 0 ? true : v === false && range ? undefined : v, bid = !(real > 0);
+      const T = root.STATES, at = tradeAt(m), v = T.tradedOf(m.v), odd = v === false && parseFloat(m.z) > 0, real = String(m.ts) === '1' || odd || (at && !T.inSession(at, closeMs(at))) ? NaN : parseFloat(m.z), range = parseFloat(m.h) > 0 || parseFloat(m.l) > 0;      // ts = 1 是試撮，不算成交。沒有成交量卻有成交價、時間不在交易時段的也不算（跟 worker.js 的 factsOf 同一套）
+      const traded = real > 0 || v === true, fin = real > 0 && v === true && !!at && T.closeOk(at, closeMs(at)), trd = !at || odd ? undefined : real > 0 ? true : v === false && range ? undefined : v, bid = !(real > 0);
       const b = parseFloat(String(m.b || '').split('_')[0]), z = bid ? (b > 0 ? b : NaN) : real;   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, bid, traded, trd, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
+      if (z > 0) out[m.c] = { z, bid, traded, trd, fin, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
     }
     return out;
   }

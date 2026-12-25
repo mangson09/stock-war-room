@@ -36,7 +36,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
       }
       const now = o.live ? o.live.st : st;
       if (u.pathname === '/swing/state' && o.live && o.live.wait && o.live.wait.length) await new Promise(f => setTimeout(f, o.live.wait.shift()));
-      if (u.pathname === '/swing/state') return now ? J(now) : J({ error: '壞了' }, 500);
+      if (u.pathname === '/swing/state') return now ? J({ prevDay: ((now.positions || [])[0] || {}).lastDate || '', ...now }) : J({ error: '壞了' }, 500);
       if (u.pathname === '/radar/state') return J({ radar });
       if (u.pathname === '/orders') return J({ rows: [] });
       if (u.pathname === '/backup/export') return J({ app: 'war-room-backup', v: 1, at: new Date().toISOString(), data: { positions: st.positions, closed: [], orders: { date: day(0), rows: [] } }, sum: 'x' });

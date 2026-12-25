@@ -9,10 +9,10 @@ const ROOT = path.join(__dirname, '..'), SHOT = process.env.SHOT, S = require('.
 // 時鐘固定在 2026-12-22（二）10:00，不受執行時間影響
 const NOW = Date.parse('2026-12-22T10:00:00+08:00'), DAY = 86400e3, day = d => new Date(NOW + 8 * 3600e3 - d * DAY).toISOString().slice(0, 10);
 const cand = { code: '8888', name: '候選甲', mkt: 'tse', close: 50, rsi2: 10, rs60: 30, A: 2, ttLower: 40, limit: 51.5, stop: 46.5, riskPct: 9.7 };
-const beat = (t = NOW, o = {}) => ({ at: t, ok: { ...Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])), ...o }, bad: {} });
+const beat = (t = NOW, o = {}) => ({ v: 2, ver: VER, at: t, idle: {}, ok: { ...Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])), ...o }, bad: {} });
 const pos = o => ({ id: 'a', code: '9999', name: '範例甲', mkt: 'tse', date: day(80), price: 100, shares: 777, A: 4, adj: 1, days: 20, lastDate: day(1), last: 98, stop: 90, initStop: 90, hiClose: 105, broke: false, ...o });
 const scan = o => ({ date: day(1), made: `${day(1)}T06:50:00.000Z`, buyOk: true, cands: [cand], nearMiss: [], hold: [], universe: { fresh: 850, want: 860 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1, rs60: 5, flip: day(5) }, ...o });
-const st = o => ({ ver: VER, now: NOW, beat: beat(), scan: scan(), positions: [pos()], closed: [], lost: { unsure: 0, failed: 0, void: 0, okAt: NOW - 3600e3 }, cfg: { newBuys: false }, watch: { list: [], bad: [] }, ...o });
+const st = o => ({ ver: VER, prevDay: day(1), now: NOW, beat: beat(), scan: scan(), positions: [pos()], closed: [], lost: { unsure: 0, failed: 0, void: 0, okAt: NOW - 3600e3 }, cfg: { newBuys: false }, watch: { list: [], bad: [] }, ...o });
 const radar = o => ({ v: 1, mode: 'eve', date: day(1), score: -4, state: { icon: '🔴', label: '防守', lvl: 'red' }, tt: { trend: 1 }, head: 'x', A: { swing: 'x', swingMult: 0, swingHeld: '看收盤。', hold: '照掛單表。' }, lights: [{ k: 'usd', name: '美元指數', g: '資金', v: -1, w: 1, why: '測試' }], levels: null, ...o });
 const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u: '107.5', w: '88.2', v: '100', tlong: String(NOW), ...o }] });
 
@@ -68,6 +68,17 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   const od = k => ({ date: day(k), set: new Date(NOW - k * DAY).toISOString(), rows: [{ code: '9999', name: '範例甲', b1: 104, b2: null, keep: null, stop: 95, stopBy: '1h' }] });
   t = await one('holdings.html', { st: st(), orders: od(6) }, '#orders-box', 'orders'); ok('掛單表過期：頁面上講清楚不會提醒', /已經過了 6 天/.test(t) && /都不會照表提醒/.test(t), t);
   t = await one('holdings.html', { st: st(), orders: od(1) }, '#orders-box'); ok('掛單表 1 天：寫過了幾天，不嚇人', /過了 1 天/.test(t) && !/⚠/.test(t), t);
+  t = await one('index.html', { st: st({ maint: true }) }, '#health'); ok('維護中：寫停用中，不是綠燈', /停用中，沒有任何自動提醒/.test(t) && !/🟢 系統正常/.test(t), t);
+  t = await one('index.html', { st: st({ beat: { ...beat(), ver: 'other' } }) }, '#health'); ok('心跳是另一個版本留下的：未確認', /另一個版本/.test(t) && !/🟢 系統正常/.test(t), t);
+  t = await one('index.html', { st: st({ beat: beat(NOW, { swing: NOW + 3600e3 }) }) }, '#health'); ok('單項工作的時間在未來：紅燈', /🔴 系統異常/.test(t) && /比現在還晚/.test(t), t);
+  t = await one('index.html', { st: st(), radar: radar() }, '#health'); ok('寫清楚不是全天候監看', /不是全天候監看/.test(t), t);
+  t = await one('swing.html', { st: st({ prevDay: '' }), live: quote(89) }, '#pos-list'); ok('不能確定上一個交易日、又跌到停損線下：先核對，不說 13:20 就賣', /先核對/.test(t) && /上一個交易日/.test(t) && !/看 13:20/.test(t), t);
+  t = await one('swing.html', { st: st({ positions: [pos({ last: 88, broke: true, brokeOn: day(4), zero: true })] }), live: quote('-', { b: '', v: '0' }) }, '#pos-list'); ok('跌破寫原本的日期', new RegExp(`收盤跌破停損（${day(4).slice(5).replace('-', '/')} 起）`).test(t), t);
+  // 參考價確認
+  const need = { ...od(0), need: [{ code: '9999', name: '範例甲', d: day(0), ref: 25, why: '今天參考價跟上次收盤差太多', chg: true }] };
+  x = await open('holdings.html', { st: st(), orders: need }, 'confirm'); t = await x.text('#orders-box'); let sent = null; x.p.on('request', q => { if (q.method() === 'POST' && /orders/.test(q.url())) sent = JSON.parse(q.postData()); });
+  await x.p.check('.orders-conv'); await x.p.click('text=存到 Worker'); await x.p.waitForTimeout(200); ok('處理帳頁：列出要確認的股票和參考價，勾選後一起送出代號、日期、參考價', /先核對/.test(t) && /參考價 25 換算過/.test(t) && sent && sent.conv.length === 1 && sent.conv[0].code === '9999' && sent.conv[0].ref === 25 && sent.conv[0].d === day(0) && !x.errs.length, [t, JSON.stringify(sent), x.errs]); await x.ctx.close();
+  t = await one('holdings.html', { st: st(), orders: { ...od(0), needLost: true } }, '#orders-box'); ok('參考價紀錄讀不到：寫出來，不當成沒事', /讀不到/.test(t), t);
   await b.close(); srv.close();
   console.log(bad ? `${n} 項，${bad} 項不符` : `${n} 項，全部通過`);
   process.exit(bad ? 1 : 0);

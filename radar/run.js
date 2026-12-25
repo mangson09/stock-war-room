@@ -63,7 +63,7 @@ function decide(ev, lv, prev) {
   // 一句話結論
   const head = weak ? '先照原本的停損和掛單表做' : s.lvl === 'red' || s.lvl === 'orange' ? '防守，反彈減碼' : ttLong ? '大盤偏多，只觀察' : '觀望';
   // 缺的燈不一樣時，燈號變了可能只是資料不見，不能寫成市場變化
-  const same = prev && prev.cover && ev.cover ? prev.cover.miss.map(x => x.k).join() === ev.cover.miss.map(x => x.k).join() : true;
+  const lack = x => (x.cover && Array.isArray(x.cover.miss) ? x.cover.miss.map(m => m.k).sort().join() : '不明'), same = !!prev && lack(prev) !== '不明' && lack(prev) === lack(ev);
   const change = !weak && same && prev && prev.state && prev.state.lvl !== s.lvl ? `${prev.state.icon}${prev.state.label} → ${s.icon}${s.label}` : null;
   // 觸發價：盤中加權指數或台幣碰到就重新判斷（Worker 每 5 分鐘檢查）
   const trig = [];

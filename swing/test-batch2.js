@@ -33,6 +33,9 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
       const r = S.dayState(f); ok(`${name}：${S.DAY_STATES[k].name}`, r.k === k && r.stop === stop && r.day === day && JSON.stringify(r) === JSON.stringify(W.dayState(f)), r);
     }
     ok('成交量：空白、「-」、文字都是不知道，不是 0', [null, undefined, '', '-', 'x'].every(v => S.tradedOf(v) === undefined) && S.tradedOf('0') === false && S.tradedOf(0) === false && S.tradedOf('12') === true);
+    ok('54 的反例：空格、布林值、陣列、負數、無限大、指數寫法、千分位都是不知道', [' ', false, true, [], [0], {}, NaN, Infinity, -1, '-1', '1e3', '1,000', ' 0', '0 ', '.', '1.'].every(v => S.tradedOf(v) === undefined && W.dayState({ seen: true, traded: S.tradedOf(v), closed: true }).k !== 'zero') && S.tradedOf('0.0') === false && S.tradedOf('0.5') === true && S.tradedOf(12) === true);
+    let r0 = S.dayState({ seen: true, traded: true, halt: true }); ok('公告整天停牌、卻有成交：兩邊矛盾，要核對；今天還是算一天', r0.k === 'check' && r0.stop === 'check' && r0.day === 1, r0);
+    const cl = at('13:30'); ok('收盤價：13:30 或 13:33 之後才算，13:29、13:31、13:32 不算', S.closeOk(cl, cl) && S.closeOk(cl + 180000, cl) && S.closeOk(at('14:30'), cl) && ![cl - 60000, cl + 60000, cl + 120000, null, undefined].some(x => S.closeOk(x, cl)));
     ok('滿 60 天只看確定的天數，加上待核才滿的是「待核」', S.dayCount({ days: 60 }, 60) === 'due' && S.dayCount({ days: 59, unk: 1 }, 60) === 'maybe' && S.dayCount({ days: 59 }, 60) === '' && S.dayCount({ days: 59 }, 60, 1) === 'due');
   });
 
@@ -42,10 +45,19 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
   const bars = (N, vol = {}) => { const q = { open: [], high: [], low: [], close: [], volume: [] }, ts = days(N);
     ts.forEach((t, i) => { const v = i in vol ? vol[i] : 5e6, c = 100, hi = v === 0 || v === null ? c : c + 1, lo = v === 0 || v === null ? c : c - 1, none = v === null; q.open.push(none ? null : c); q.high.push(none ? null : hi); q.low.push(none ? null : lo); q.close.push(none ? null : c); q.volume.push(v === 'x' ? null : v); });
     return scan.parseDaily({ meta: {}, timestamp: ts.map(t => t / 1000), indicators: { quote: [q] } }); };
-  const M = N => days(N).map(t => t - 3600e3 * 9), pos = o => P({ date: '2026-10-01', A: 4, ...o }), upd = (N, vol, o, halt) => scan.updatePos(pos(o), bars(N, vol), M(N), halt);
+  const M = N => days(N).map(t => t - 3600e3 * 9), pos = o => P({ date: '2026-10-01', A: 4, ...o }), upd = (N, vol, o, halt, ex = false) => scan.updatePos(pos(o), bars(N, vol), M(N), halt, ex);
   await sec('60 天計數（收盤掃描）', () => {
     let r = upd(59); ok('59 天都有成交：59，明天滿', r.days === 59 && r.expireTomorrow && !r.expire && r.unk === 0, r);
     r = upd(60, { 59: 0 }); ok('昨天 59，今天確認整天零成交：還是 59，不說跌破', r.days === 59 && !r.expire && r.unk === 0 && r.skip === 1 && !r.broke, r);
+    r = upd(60, { 59: 0 }, {}, false, null); ok('只有日線說零成交、還沒有交易所當天的清單：先核對，不算零成交', r.chk === 'data' && /交易所/.test(r.err), r);
+    r = upd(60, { 59: 0 }, {}, false, true); ok('日線說零成交、交易所說有：兩邊矛盾，先核對', r.chk === 'data' && /對不起來/.test(r.err), r);
+    r = upd(60, {}, {}, true); ok('公告停牌、日線卻有成交：先核對', r.chk === 'data' && /停牌/.test(r.err), r);
+    const L = days(60).map(scan.ymd), old = { lastDate: L[58], last: 100, stop: 101, adj: 1 };
+    r = upd(60, { 59: 0 }, old); ok('零成交那天：就算舊收盤低於現在的停損線，也不會變成今天新的跌破', !r.broke && !r.brokeOn && r.zero && r.lastDate === L[59], r);
+    r = upd(60, { 59: 0 }, { ...old, broke: true }); ok('昨天確認跌破、還沒處理：留著，寫昨天的日期', r.broke && r.brokeOn === L[58], r);
+    r = upd(60, { 59: 0 }, { ...old, lastDate: L[57] }); ok('最後成交那天沒掃描到：補認那一天的跌破，寫那一天', r.broke && r.brokeOn === L[58], r);
+    r = upd(60, {}, { ...old, broke: true, brokeOn: L[50] }); ok('一直在停損線下：寫第一次跌破的日期', r.broke && r.brokeOn === L[50], r);
+    r = upd(60, {}, old); ok('正例：今天有成交、收在停損線下：今天跌破', r.broke && r.brokeOn === L[59] && !r.zero, r);
     r = upd(60, { 59: null }, {}, true); ok('昨天 59，今天官方停牌：不判斷，並記下停牌日', r.chk === 'halt' && r.halts.length === 1, r);
     r = upd(61, { 59: null }, { halts: r.halts }); ok('停牌隔天恢復成交：剛好第 60 天，停牌那天不算、也不是待核', r.days === 60 && r.expire && r.unk === 0 && r.skip === 1, r);
     r = upd(61, { 59: null }); ok('同一天沒有資料、也沒有停牌公告：59 天＋待核', upd(60, { 30: null }).unk === 1 && r.days === 60 && r.unk === 1, r);
@@ -63,6 +75,10 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     E = mk(book({ days: 59 }, { halts: { day: D, tse: ['9999'] } })); E.rows = Q(85, 100, T('10:00')); await intra(E, '13:20'); ok('早上成交過、後來停牌：不能寫成整天停牌，過期價格只請核對', E.sent.length === 1 && !/⏸/.test(E.sent[0]) && /核對/.test(E.sent[0]) && !ACT.test(E.sent[0]), E.sent);
     E = mk(book({ days: 59 })); E.rows = Q('-', 100, { b: '85_84', v: '0' }); await intra(E, '13:25'); ok('只有買價沒有成交價：不叫賣，請核對', E.sent.length === 1 && !ACT.test(E.sent[0]) && /買價/.test(E.sent[0]), E.sent);
     E = mk(book({ days: 58, unk: 1 })); E.rows = Q(100, 100, T('13:20')); await intra(E, '13:20'); await intra(E, '13:24'); ok('天數待核：59 天確定、1 天查不到，只請核對一次', E.sent.length === 1 && /天數待核/.test(E.sent[0]) && !ACT.test(E.sent[0]), E.sent);
+    E = mk(book({ days: 59 })); E.rows = Q('-', 100, { v: '-' }); await intra(E, '13:20'); await intra(E, '13:25'); ok('以前都確定、只差今天一天，今天有沒有成交還不知道：清楚寫待核', E.sent.length === 1 && /今天就是第 60 天/.test(E.sent[0]) && !ACT.test(E.sent[0]), E.sent);
+    E = mk(book({}, { halts: { day: D, tse: ['9999'] } })); E.rows = Q(85, 100, T('13:20')); await intra(E, '13:20'); ok('公告停牌卻有新成交、又在停損線下：先核對，不叫賣', E.sent.length === 1 && /對不起來/.test(E.sent[0]) && !ACT.test(E.sent[0]), E.sent);
+    E = mk(book({})); E.rows = Q(85, 100, { ts: '1', ...T('13:27') }); await intra(E, '13:27'); ok('試撮的價格低於停損線：不當成成交，不叫賣', !E.sent.some(t => ACT.test(t)), E.sent);
+    E = mk(book({})); E.rows = Q(85, 100, { tlong: '' }); await intra(E, '13:21'); ok('價格沒有時間：不叫賣', !E.sent.some(t => ACT.test(t)) && E.sent.length === 1, E.sent);
     E = mk(book({ days: 58, unk: 1 })); E.rows = Q(85, 100, T('13:20')); await intra(E, '13:20'); ok('天數待核，但價格真的跌破：以停損為準，照樣叫', E.sent.length === 1 && /預估收盤跌破停損/.test(E.sent[0]) && ACT.test(E.sent[0]), E.sent);
     E = mk(book({})); E.rows = [{ c: 't00', z: '1', ...T('13:30', PREV) }, { ...Q(85)[1], ...T('13:30', PREV) }]; E.up = () => new Response(JSON.stringify({ chart: { result: [{ timestamp: [at('09:00', PREV) / 1000] }] } })); await intra(E, '13:10'); const a0 = E.sent.length; await intra(E, '13:25');
     ok('大盤和個股都停在昨天：先不吵，13:25 才說抓不到，不叫賣', a0 === 0 && E.sent.length === 1 && !ACT.test(E.sent[0]) && /可能是休市/.test(E.sent[0]), E.sent);
@@ -80,16 +96,42 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     await ow(E, '13:32'); ok('那一天的收盤總結：寫要先換算，不說停損、不叫明天賣', /價格要先換算，今天不對照表/.test(E.sent[2] || '') && !/照表賣|🔴/.test(E.sent[2]), E.sent[2]);
     E = mk({ orders: orders({ b1: 104, stop: 95 }), ref: ref(100) }); E.rows = Q(93, 97, { h: '97', l: '92', ...T('11:05') }); await ow(E, '11:05');
     ok('除息 3 元：寫出換算後的停損，比換算後還低就請馬上核對', conv(E).length === 1 && /低 3\.0%/.test(E.sent[0]) && /停損大約是 92\.2/.test(E.sent[0]) && !acts(E).length, E.sent);
-    E = mk({ orders: O }); E.rows = Q(200, 200, { h: '205', l: '198', ...T('09:10') }); await ow(E, '09:10'); ok('還沒有收盤價紀錄（剛上線）：用漲跌停範圍也擋得住', conv(E).length === 1 && !acts(E).length && /漲跌停/.test(E.sent[0]), E.sent);
+    E = mk({ orders: O, ref: null }); E.rows = Q(200, 200, { h: '205', l: '198', ...T('09:10') }); await ow(E, '09:10'); ok('還沒有收盤價紀錄（剛上線）：用漲跌停範圍也擋得住', conv(E).length === 1 && !acts(E).length && /漲跌停/.test(E.sent[0]), E.sent);
     E = mk({ orders: orders({ stop: 95, b1: 104 }), ref: ref(100) }); E.rows = [Q(94)[0], { ...Q(94)[1], y: '-', u: '-', w: '-', l: '94', h: '99', ...T('11:05') }]; await ow(E, '11:05');
     ok('缺參考價：碰到停損只請核對，不叫賣', E.sent.length === 1 && /查不到參考價/.test(E.sent[0]) && !acts(E).length, E.sent);
     E.rows = Q(25, 25, { h: '25.5', l: '24.5', ...T('11:06') }); await ow(E, '11:06'); ok('先缺參考價、後來才看出是分割：不會補一則叫賣', !acts(E).length && E.sent.length <= 2, E.sent);
     E = mk({ orders: orders({ stop: 95, b1: 104 }), ref: ref(100) }); E.rows = [Q(94)[0], { ...Q(98)[1], y: '-', u: '-', w: '-', l: '97', h: '99', ...T('11:05') }]; await ow(E, '11:05'); ok('缺參考價、但沒有碰到任何價位：不吵', !E.sent.length, E.sent);
     E = mk({ orders: orders({ stop: 80 }) }); E.rows = Q(100, 100, T('10:05')); await ow(E, '10:05'); E.kv.orders = orders({ b1: 130 }); await ow(E, '10:06'); ok('只剩很低的停損、或只有很高的減碼價：是正常的表，不誤報要換算', !E.sent.length, E.sent);
-    // 重新存過換算好的表
-    E = mk({ orders: O, ref: ref(100) }); E.rows = Q(25, 25, { h: '25.5', l: '24.5', ...T('09:10') }); await ow(E, '09:10'); const k = E.sent.length;
-    E.kv.orders = orders({ b1: 26, b2: 27, stop: 24 }, { set: new Date(at('09:20')).toISOString() }); E.rows = Q(26, 25, { h: '26', l: '24.5', ...T('09:40') }); await ow(E, '09:40'); ok('收到通知後存了換算好的新表：恢復照表提醒', k === 1 && acts(E).length === 1 && /第一批 26/.test(E.sent[1]), E.sent);
-    E = mk({ orders: O, ref: ref(100) }); E.rows = Q(25, 25, { h: '25.5', l: '24.5', ...T('09:10') }); await ow(E, '09:10'); E.kv.orders = { ...O, set: new Date(at('09:20')).toISOString() }; await ow(E, '09:40'); ok('只是把舊表再存一次、沒有換算：還是不照表提醒', !acts(E).length, E.sent);
+    // 重新存表不等於確認。要勾選，而且檔、日期、參考價、表的版本都對
+    const NEW = { b1: 26, b2: 27, stop: 24 }, save = (E, o, conv, hm = '09:20') => call(E, '/orders', { body: { date: D, rows: [row(o)], ...(conv ? { conv } : {}) } }, at(hm)), C = o => [{ code: '9999', d: D, ref: 25, ...o }];
+    const split = async () => { E = mk({ orders: O, ref: ref(100) }); E.rows = Q(25, 25, { h: '25.5', l: '24.5', ...T('09:10') }); await ow(E, '09:10'); return E; }, later = async (hm = '09:40') => { E.rows = Q(26, 25, { h: '26', l: '24.5', ...T(hm) }); await ow(E, hm); };
+    await split(); let r = await save(E, NEW, C()); await later(); ok('正例：換算好、也勾了確認：恢復照新表提醒', r.status === 200 && !r.j.need && acts(E).length === 1 && /第一批 26/.test(E.sent[1]), [r.j, E.sent]);
+    ok('確認紀錄寫明哪一天、參考價、時間、哪一次存的表', E.kv.orders.ok['9999'].d === D && E.kv.orders.ok['9999'].ref === 25 && E.kv.orders.ok['9999'].set === E.kv.orders.set && E.kv.orders.ok['9999'].at, E.kv.orders);
+    await split(); r = await save(E, NEW); await later(); ok('換算了、但沒有勾確認：不會因為重存就恢復', r.j.need.length === 1 && r.j.need[0].ref === 25 && !acts(E).length, [r.j, E.sent]);
+    await split(); r = await save(E, O.rows[0], C()); ok('舊價位原封不動、卻勾了確認：不讓存', r.status === 409 && /第一批還是/.test(r.j.error) && E.kv.orders.rows[0].b1 === 104, r.j);
+    await split(); r = await save(E, NEW, C({ ref: 26 })); const r2 = await save(E, NEW, C({ d: PREV })); ok('參考價或日期跟紀錄不一樣：不讓存', r.status === 409 && r2.status === 409, [r.j, r2.j]);
+    await split(); await save(E, NEW, C()); E.rows = Q(26, 24, { h: '26', l: '24.5', ...T('09:40') }); await ow(E, '09:40'); ok('確認之後參考價又變了：舊的確認不算數', !acts(E).length, E.sent);
+    await split(); await save(E, NEW, C()); E.kv.orders.set = 'x'; await later(); ok('確認只對那一次存的表有效', !acts(E).length, E.sent);
+    await split(); await save(E, NEW, C()); r = await save(E, { ...NEW, b1: 26.5 }, null, '09:30'); const r3 = await save(E, O.rows[0], null, '09:35'); ok('之後存別的新價位：沿用確認；把舊價位貼回來：又要核對', !r.j.need && r3.j.need.length === 1, [r.j, r3.j]);
+    // 隔天參考價正常了，前一天沒確認的變動還是算數
+    const nx = async (o, hm = '10:05') => { E.kv.ref = { ...E.kv.ref, day: D, done: true, days: [PREV, D], c: { 9999: { c: 25, d: D } } }; E.rows = Q(26, 25, { h: '26.5', l: '24.5', ...T(hm, NEXT) }); await ow(E, hm, NEXT); };
+    await split(); await nx(); ok('昨天的分割沒有人確認：今天參考價正常，也不會照舊表叫賣', !acts(E).length && /還沒確認/.test(E.sent[1]), E.sent);
+    await split(); await save(E, NEW, C()); await nx(); ok('昨天確認過：今天照常', acts(E).length === 1, E.sent);
+    // 沒有可以比對的基準：一律先核對
+    const T98 = { stop: 100 }, L98 = { z: 98, y: 98, u: 107, w: 88, t: at('10:00') }, RD = (o, lv, R) => W.refDoubt({ code: '9999', ...o }, { ...L98, ...lv }, R, D), base = (c, d, prev = PREV) => ({ prev, c: c ? { 9999: { c, d } } : {} });
+    ok('54 的反例：紀錄讀不到、停損 100、現價 98 都在漲跌停裡面', !!RD(T98, {}, { lost: true, c: {}, prev: PREV }).why && !!RD(T98, {}, { lost: true, c: {} }).why);
+    ok('沒有前收、前收不是上一個交易日、不知道上一個交易日、沒有參考價：都先核對', [[{}, base()], [{}, base(98, '2026-12-18')], [{}, base(98, PREV, '')], [{ y: null }, base(98, PREV)], [{ y: null, u: null, w: null }, base()]].every(([lv, R]) => RD(T98, lv, R).why));
+    ok('正例：上一個交易日收 98、今天參考價 98：可以照表', RD(T98, {}, base(98, PREV)).why === '');
+    ok('只差 0.1 元的小額除息：也看得出來', RD(T98, { y: 97.9 }, base(98, PREV)).chg === true && RD(T98, { y: 97.9 }, base(98, PREV)).k < 1);
+    E = mk({ orders: orders({ b1: 104, stop: 100 }), ref: null, state: { sym: { 9999: { hBar: { e: at('10:00'), c: 98 } } } } }); E.rows = Q(98, 98, { h: '101', l: '97', ...T('10:02') }); await ow(E, '10:02'); await ow(E, '13:36');
+    ok('剛上線、遇到小額除息：盤中和收盤總結都不照舊停損叫賣', E.sent.length >= 1 && !acts(E).length && !E.sent.some(t => /停損成立|明天照表賣/.test(t)) && /先核對/.test(E.sent[0]), E.sent);
+    const E9 = E;
+    E = mk({ orders: orders({ stop: 95 }), ref: ref(100), state: { sym: { 9999: { hBar: { e: at('10:00'), c: 93 } } } } }); E.tg = 'fail'; E.rows = Q(93, 100, { h: '99', l: '92', ...T('10:02') }); await ow(E, '10:02'); const f0 = E.sent.length; E.tg = 'ok'; E.rows = Q(93, 97, { h: '97', l: '92', ...T('10:03') }); await ow(E, '10:03');
+    ok('叫賣沒送出去、下一分鐘參考價接不上：不補送舊的叫賣，改請核對', f0 === 0 && !acts(E).length && conv(E).length === 1, E.sent); E = E9;
+    r = await save(E, { b1: 104, stop: 100 }, C({ ref: 98 }), '13:50'); ok('沒有看到變動、只是沒有基準：看過參考價之後可以用原本的價位確認', r.status === 200 && !r.j.need, r.j);
+    E = mk({ orders: orders({ stop: 95 }), ref: { ...ref(100), days: ['2026-12-18'], c: { 9999: { c: 100, d: '2026-12-18' } } }, state: { sym: { 9999: { hBar: { e: at('10:00'), c: 93 } } } } }); const yh = d => () => new Response(JSON.stringify({ chart: { result: [{ timestamp: d.map(x => at('09:00', x) / 1000) }] } }));
+    E.up = yh(['2026-12-17', '2026-12-18', D]); E.rows = Q(93, 100, { h: '99', l: '92', ...T('10:02') }); await ow(E, '10:02'); ok('正例：昨天國定假日（另一個來源確認），參考價沒變：真的跌破照樣叫', acts(E).length === 1 && E.kv.prevDay.prev === '2026-12-18', E.sent);
+    E = mk({ orders: orders({ stop: 95 }), ref: { ...ref(100), days: ['2026-12-18'], c: { 9999: { c: 100, d: '2026-12-18' } } }, state: { sym: { 9999: { hBar: { e: at('10:00'), c: 93 } } } } }); E.up = yh(['2026-12-18', PREV, D]); E.rows = Q(93, 100, { h: '99', l: '92', ...T('10:02') }); await ow(E, '10:02'); ok('昨天有開盤、只是沒記到收盤價：先核對', !acts(E).length && E.sent.length === 1 && /12\/18，不是上一個交易日 12\/21/.test(E.sent[0]), E.sent);
     E = mk({ orders: orders({ stop: 95 }), ref: ref(100), state: { sym: { 9999: { hBar: { e: at('10:00'), c: 93 } } } } }); E.rows = Q(93, 100, { h: '99', l: '92', ...T('10:02') }); await ow(E, '10:02'); ok('真的跌破（參考價正常）：照樣 🔴 提醒', E.sent.some(t => /🔴/.test(t) && /停損成立/.test(t)), E.sent);
     E = mk({ orders: orders([{ stop: 95 }, { code: '9998', name: '測試乙', stop: 50 }]), ref: { ...ref(100), c: { 9999: { c: 100, d: PREV }, 9998: { c: 52, d: PREV } } }, state: { sym: { 9998: { hBar: { e: at('10:00'), c: 49 } } } } });
     E.rows = [...Q(25, 25, { h: '25.5', l: '24.5', ...T('10:02') }), { ...Q(49, 52)[1], c: '9998', h: '52', l: '48.5', ...T('10:02') }]; await ow(E, '10:02'); ok('一檔要換算，不會擋掉另一檔確定的跌破', E.sent.some(t => /🔴/.test(t) && /測試乙/.test(t)) && conv(E).length === 1, E.sent);
@@ -107,6 +149,14 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     const w0 = E.n.ref; await go(E, at('13:40'), () => W.saveRef(E.env, at('13:40'))); ok('記好就不再重寫', E.n.ref === w0);
     E = mk({ orders: orders({ stop: 95 }), ref: ref(100) }, { WATCH_LIST: '' }); E.rows = [Q(1)[0], { ...Q('-')[1], v: '0' }]; await go(E, at('13:36'), () => W.saveRef(E.env, at('13:36'))); await go(E, at('13:36', NEXT) - DAY, () => W.saveRef(E.env, at('13:35') + 60000 * 3)); ok('整天沒成交：留著上一次的收盤價', E.kv.ref.c['9999'].c === 100 && E.kv.ref.c['9999'].d === PREV, E.kv.ref);
     E = mk({ orders: orders({ stop: 95 }), ref: ref(100) }, { WATCH_LIST: '' }); E.rows = [{ ...Q(1)[0], ...T('13:30', PREV) }, { ...Q(98)[1], ...T('13:30', PREV) }]; await go(E, at('13:36'), () => W.saveRef(E.env, at('13:36'))); ok('休市（行情停在昨天）：不記', !E.n.ref);
+    // 收盤價一定要是收盤那一次撮合的
+    const cap = async (o, hm = '13:36') => { E = mk({ orders: orders({ stop: 95 }), ref: ref(100) }, { WATCH_LIST: '' }); E.rows = [{ ...Q(1)[0], ...T('13:30') }, { ...Q(98)[1], ...o }]; await go(E, at(hm), () => W.saveRef(E.env, at(hm))); return E.kv.ref.c['9999'].c; };
+    ok('收盤價紀錄：13:24 的成交、13:31～13:32 的價格、試撮、只有買價都不記', (await Promise.all([1])).length && await cap(T('13:24')) === 100 && await cap(T('13:31')) === 100 && await cap(T('13:32')) === 100 && await cap({ ts: '1', ...T('13:30') }) === 100 && await cap({ z: '-', b: '98_', ...T('13:30') }) === 100);
+    ok('正例：13:30 收盤、延後到 13:33 收盤：都會記', await cap(T('13:30')) === 98 && await cap(T('13:33')) === 98);
+    // 收盤總結遇到延後收盤
+    E = mk({ orders: orders({ stop: 95, stopBy: 'close' }) }); E.rows = Q(96, 100, { h: '100', l: '96', ...T('13:24') }); await ow(E, '13:32'); const s0 = E.sent.length; E.rows = Q(94, 100, { h: '100', l: '94', ...T('13:33') }); await ow(E, '13:34'); ok('延後收盤：13:32 先等，13:33 收盤價出來才寫（跌破照樣講）', s0 === 0 && E.sent.length === 1 && /收 94/.test(E.sent[0]) && /🔴 收盤 < 停損 95/.test(E.sent[0]), E.sent);
+    E = mk({ orders: orders([{ stop: 95 }, { code: '9998', name: '測試乙', stop: 50, stopBy: 'close' }]) }); E.rows = [...Q('-', 100, { v: '0', h: '-', l: '-' }), { ...Q(49, 52)[1], c: '9998', h: '52', l: '49', ...T('13:30') }]; await ow(E, '13:33'); const s1 = E.sent.length; await ow(E, '13:36'); ok('整天零成交要等 13:35 之後才說；另一檔真的跌破照樣列出', s1 === 0 && E.sent.length === 1 && /今天整天沒有成交/.test(E.sent[0]) && /🔴 收盤 < 停損 50/.test(E.sent[0]), E.sent);
+    E = mk({ orders: orders({ stop: 95 }) }); E.rows = Q('-', 100, { v: '0', h: '101', l: '99' }); await ow(E, '13:36'); ok('成交量寫 0、卻有最高最低價：不能說零成交', /收盤價待核/.test(E.sent[0]) && !/整天沒有成交/.test(E.sent[0]), E.sent);
     // 停牌名單
     const H = o => ({ Code: '9999', Name: 'x', TradingHaltDate: '1151220', TradingHaltTime: '0900', TradingResumptionDate: '', TradingResumptionTime: '', ...o });
     ok('停牌名單：還沒恢復的算停牌', W.haltCodes([H()], D).length === 1 && W.haltCodes([H({ TradingHaltDate: '20261220' })], D).length === 1);
@@ -132,13 +182,18 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
 
   await sec('A3 名單不完整', async () => {
     const mkt = { close: 30000, upper: 31000, lower: 29000, trend: 1 }, c = { code: '8888', name: '候選甲', mkt: 'tse', close: 50, rsi2: 10, rs60: 30, A: 2, ttLower: 40, limit: 51.5, stop: 46.5, riskPct: 9.7 };
-    ok('上櫃整個抓不到（HTTP 502）：寫出是哪一個市場', scan.gapsOf({ tse: { n: 1000 }, otc: { n: 0, err: 'Error HTTP 502' } }, 542, 542, 542).join() === '上櫃清單抓不到，整個上櫃都沒算進去', scan.gapsOf({ tse: { n: 1000 }, otc: { n: 0, err: 'x' } }, 542, 542, 542));
-    const g = (a, b, x, y, z) => scan.gapsOf({ tse: { n: a }, otc: { n: b } }, x, y, z);
-    ok('完整、清單太少、日線缺太多、個股都停在昨天：分開判斷', !g(1000, 800, 860, 855, 850).length && /上市清單只有 699/.test(g(699, 800, 860, 860, 860)) && /只抓到 700 檔/.test(g(1000, 800, 860, 700, 700)) && /只有 0 檔有今天/.test(g(1000, 800, 860, 860, 0)));
+    const cov = (a = [500, 498, 495], b = [360, 358, 355]) => ({ tse: { want: a[0], fetched: a[1], fresh: a[2] }, otc: { want: b[0], fetched: b[1], fresh: b[2] } }), MK = (a = {}, b = {}) => ({ tse: { n: 1000, date: D, ...a }, otc: { n: 800, date: D, ...b } }), G = (m, c) => scan.gapsOf(m, D, c || cov());
+    ok('正例：兩邊都是當天、數量夠：沒有缺口', !G(MK()).length, G(MK()));
+    ok('上櫃整個抓不到（HTTP 502）：寫出是哪一個市場', G(MK({}, { n: 0, err: 'Error HTTP 502' })).join() === '上櫃清單抓不到，整個上櫃都沒算進去', G(MK({}, { n: 0, err: 'x' })));
+    ok('54 的反例：兩邊清單都是舊日期', G(MK({ n: 700, date: PREV }, { n: 600, date: PREV })).length === 2 && /上市清單是 12\/21 的，不是 12\/22/.test(G(MK({ date: PREV })).join()));
+    ok('清單沒有日期、日期混在一起、代號重複：都待核', [MK({ date: '' }), MK({ date: undefined }), MK({}, { dup: 3 })].every(m => G(m).length === 1));
+    ok('94.6% 不會被四捨五入成 95%，89.5% 不會變成 90%', G(MK(), cov([1000, 946, 946])).length === 1 && G(MK(), cov([1000, 1000, 895])).length === 1 && !G(MK(), cov([1000, 950, 855])).length);
+    ok('上櫃缺一半、合起來看還有 95%：照樣抓得到', /上櫃 40 檔裡只抓到 20 檔/.test(G(MK(), cov([960, 960, 960], [40, 20, 20])).join()), G(MK(), cov([960, 960, 960], [40, 20, 20])));
+    ok('分母是 0、缺數字、對不起來：不能算完整', [cov([0, 0, 0]), { tse: cov().tse }, cov([10, 20, 5]), 1000].every(c => G(MK(), c).length), 1);
     // 兩個市場分開抓：一邊壞掉，另一邊照樣有，而且記得是哪邊壞
     const T0 = globalThis.fetch, st = globalThis.setTimeout, L0 = console.log; globalThis.setTimeout = (f, ms, ...a) => st(f, 1, ...a); console.log = () => {};
-    globalThis.fetch = async u => (/tpex/.test(decodeURIComponent(u)) ? new Response('', { status: 502 }) : new Response(JSON.stringify(Array.from({ length: 900 }, (_, i) => ({ Code: String(1101 + i), Name: '甲', TradeVolume: '500000', ClosingPrice: '20' })))));
-    const u = await scan.universe(); globalThis.fetch = T0; globalThis.setTimeout = st; console.log = L0; ok('缺整個市場：剩下的照算，但標記上櫃失敗', u.list.size === 900 && u.mk.tse.n === 900 && u.mk.otc.err, u.mk);
+    globalThis.fetch = async u => (/tpex/.test(decodeURIComponent(u)) ? new Response('', { status: 502 }) : new Response(JSON.stringify(Array.from({ length: 901 }, (_, i) => ({ Code: String(1101 + Math.min(i, 899)), Date: '1151222', Name: '甲', TradeVolume: '500000', ClosingPrice: '20' })))));
+    const u = await scan.universe(); globalThis.fetch = T0; globalThis.setTimeout = st; console.log = L0; ok('缺整個市場：剩下的照算，但標記上櫃失敗', u.list.size === 900 && u.mk.tse.n === 900 && u.mk.tse.dup === 1 && u.mk.tse.date === D && u.mk.otc.err, u.mk);
     const body = more => ({ v: 1, date: D, made: `${D}T06:50:00.000Z`, buyOk: true, cands: [c], nearMiss: [], hold: [], universe: { fresh: 542, want: 542 }, market: mkt, posRead: true, positions: [{ id: 'a', code: '9999', A: 4, adj: 1, sf: 1, hiClose: 105, stop: 90, initStop: 90, last: 85, lastDate: D, days: 11, skip: 0, unk: 0, expire: false, expireTomorrow: false, pnlPct: -15 }], ...more });
     const ing = async (more, env) => { E = mk(book({}), env); await call(E, '/swing/ingest', { body: body(more) }); return E.sent[0] || ''; };
     let t = await ing({}, { NEW_BUYS: '解除限制' }); ok('正例：名單完整、已解除限制，買進名單照出', /候選甲/.test(t), t);
@@ -160,6 +215,9 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     const ev = usd => RU.evaluate(days, 69, RU.prep({ TWII: bar(70, end), DXY: bar(70, usd) }), 'eve'); ok('美元資料停在兩週前：當作缺，不拿舊值算', ev(end).lights.some(x => x.k === 'usd') && !ev(new Date(Date.parse(end) - 14 * DAY).toISOString().slice(0, 10)).lights.some(x => x.k === 'usd'));
     const e = m => { const cover = RU.coverOf(L(m)); return { cover, state: { lvl: 'red', icon: '🔴', label: '防守', mult: 0 }, lights: [], tt: { trend: 1 }, score: -4 }; }, prev = { cover: RU.coverOf(L([])), state: { lvl: 'green', icon: '🟢', label: '進攻' } };
     ok('因為缺燈造成的燈號不同：不寫成「燈號變化」', !RUN.decide(e(['yield']), null, prev).change && RUN.decide(e([]), null, prev).change);
+    const pv = m => ({ cover: m && RU.coverOf(L(m)), state: { lvl: 'green', icon: '🟢', label: '進攻' } });
+    ok('上次缺燈、這次補齊：不寫成市場變化；兩次都缺同一盞才能比', !RUN.decide(e([]), null, pv(['yield'])).change && !RUN.decide(e([]), null, pv(['trend'])).change && !!RUN.decide(e(['yield']), null, pv(['yield'])).change);
+    ok('上次是舊格式、不知道缺不缺：不寫燈號變化', !RUN.decide(e([]), null, pv(null)).change);
     const weak = RUN.decide(e(['trend']), null, prev); ok('資料不足：結論和處理帳做法都不跟著燈號走', /先照原本的停損/.test(weak.head) && /不照燈號/.test(weak.A.hold), weak);
     const rep = async m => { E = mk({ swing: { positions: [], closed: [] } }); const x = e(m); return go(E, at('21:45'), () => W.radarReport(E.env, { v: 1, mode: 'eve', date: D, ...x, ...RUN.decide(x, null, null), levels: null, us: {} })); };
     let t = await rep(['trend']); ok('推播：寫 17 盞只有 16 盞、缺哪一盞、不下結論，沒有「防守」', /17 盞中只有 16 盞/.test(t) && /大盤日線＋季線（重要）/.test(t) && /資料不足，先不判斷/.test(t) && !/🔴 防守/.test(t), t);
@@ -168,9 +226,9 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
   });
 
   await sec('A1 心跳：由 Worker 以外的程式判斷', async () => {
-    const quiet = E => { E.up = () => new Response('[]'); return E; }, beat = async (E, hm, d) => (await call(E, '/beat', { headers: {} }, at(hm, d))).j;
+    const chart = () => ({ chart: { result: [{ meta: { gmtoffset: 28800 }, timestamp: [], indicators: { quote: [{ open: [], high: [], low: [], close: [], volume: [] }] } }] } }), quiet = E => { E.env.WATCH_LIST = ''; E.rows = Q(100); E.up = u => new Response(JSON.stringify(/chart/.test(u) ? chart() : [])); return E; }, U = b => new Set([...Object.keys(b.ok), ...Object.keys(b.idle), ...Object.keys(b.bad)]), beat = async (E, hm, d) => (await call(E, '/beat', { headers: {} }, at(hm, d))).j;
     E = quiet(mk({ swing: { positions: [], closed: [] } })); await tick(E, '10:00'); let b = await beat(E, '10:01');
-    ok('跑過一分鐘：每一項工作都有紀錄，名字跟 states.js 一樣', b.beat && Object.keys(b.beat.ok).sort().join() === Object.keys(S.JOBS).sort().join() && S.beatJudge(b.beat, at('10:01')).level === 'ok', b);
+    ok('跑過一分鐘：每一項工作都有紀錄，名字跟 states.js 一樣', b.beat && [...U(b.beat)].sort().join() === Object.keys(S.JOBS).sort().join() && S.beatJudge(b.beat, at('10:01')).level === 'ok', b);
     ok('/beat 只有版本、狀態、時間，不用密碼，也沒有個人資料', Object.keys(b).sort().join() === 'beat,mode,now,ver' && !/999|範例|swing_|stop/.test(JSON.stringify(b)), b);
     ok('Worker 整個停掉：10:12 還可以，10:13 起一定變異常', S.beatJudge(b.beat, at('10:12')).level === 'ok' && S.beatJudge(b.beat, at('10:13')).level === 'bad' && /13 分鐘沒有心跳/.test(S.beatJudge(b.beat, at('10:13')).text));
     // 故意停掉一項：把波段盤中檢查從排程拿掉（其他照跑）
@@ -179,15 +237,24 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     b = await beat(E, '10:20'); let j = S.beatJudge(b.beat, at('10:20')); ok('只停一項工作：20 分鐘內變異常，寫出是哪一項', src !== read('worker.js') && j.level === 'bad' && j.bad.join() === 'swing' && /波段帳盤中停損/.test(j.text), j);
     // 一直出錯的工作
     E = quiet(mk({ swing: { positions: [], closed: [] } })); await tick(E, '10:00'); const get = E.env.KV.get; E.env.KV.get = async (k, t) => { if (k === 'radar') throw new Error('KV GET failed: 500'); return get(k, t); };
-    for (let m = 5; m <= 20; m += 5) await tick(E, `10:${String(m).padStart(2, '0')}`); j = S.beatJudge(E.kv.jobs, at('10:20')); ok('一項工作一直出錯：也變異常，其他工作照跑', j.bad.includes('radar') && E.kv.jobs.ok.orders === at('10:20') && E.kv.jobs.bad.radar, [j, E.kv.jobs]);
-    ok('沒有紀錄 = 未確認；時間在未來 = 異常；都不能是正常', S.beatJudge(null, at('10:00')).level === 'unknown' && S.beatJudge({ at: at('12:00') }, at('10:00')).level === 'bad');
-    const all = t => ({ at: t, ok: Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])) });
+    for (let m = 5; m <= 20; m += 5) await tick(E, `10:${String(m).padStart(2, '0')}`); j = S.beatJudge(E.kv.jobs, at('10:20')); ok('一項工作一直出錯：也變異常，其他工作照跑', j.bad.includes('radar') && E.kv.jobs.idle.orders === at('10:20') && E.kv.jobs.bad.radar, [j, E.kv.jobs]);
+    ok('沒有紀錄 = 未確認；時間在未來 = 異常；都不能是正常', S.beatJudge(null, at('10:00')).level === 'unknown' && S.beatJudge({ v: 2, ok: {}, idle: {}, bad: {}, at: at('12:00') }, at('10:00')).level === 'bad');
+    // 54：錯誤被工作自己處理掉、提早結束，都不能算做成功
+    E = quiet(mk({ swing: { positions: [P()], closed: [] }, orders: orders({ stop: 95 }) })); await tick(E, '10:00'); j = S.beatJudge(E.kv.jobs, at('10:00'), { ver: W.VERSION }); ok('正例：有持倉、有掛單表、行情正常：寫做成功', j.level === 'ok' && ['orders', 'swing'].every(k => j.done.includes(k)) && j.idle.includes('backup'), [j, E.kv.jobs]);
+    E.down = true; await tick(E, '10:01'); j = S.beatJudge(E.kv.jobs, at('10:01')); ok('行情連不上（程式自己接住了錯誤）：馬上記成沒成功，紅燈', j.level === 'bad' && ['orders', 'swing'].every(k => j.bad.includes(k)), [j, E.kv.jobs]);
+    E.down = false; await tick(E, '10:02'); ok('恢復後馬上變回正常', S.beatJudge(E.kv.jobs, at('10:02')).level === 'ok', E.kv.jobs);
+    E = quiet(mk({ swing: { positions: [], closed: [] } })); await tick(E, '10:00'); j = S.beatJudge(E.kv.jobs, at('10:00')); ok('沒有持倉、沒有掛單表：寫「現在沒有要做的」，不說做成功', j.idle.includes('swing') && j.idle.includes('orders') && !/做成功：[^。]*波段帳/.test(j.text), j);
+    const J1 = E.kv.jobs, jj = (o, a) => S.beatJudge({ ...J1, ...o }, at('10:00'), a).level;
+    ok('單項時間在未來 = 異常；看不懂、舊格式 = 未確認', jj({ ok: { ...J1.ok, swing: at('12:00') } }) === 'bad' && jj({ idle: { ...J1.idle, swing: 'x' } }) === 'unknown' && jj({ v: 1 }) === 'unknown' && jj({ ok: null }) === 'unknown' && S.beatJudge('x', at('10:00')).level === 'unknown');
+    ok('讀不到、版本對不上 = 未確認；維護中單獨寫', S.beatJudge({ lost: true }, at('10:00')).level === 'unknown' && jj({}, { ver: 'other' }) === 'unknown' && jj({}, { ver: '' }) === 'unknown' && jj({}, { ver: W.VERSION }) === 'ok' && jj({}, { maint: true }) === 'maint');
+    const g0 = E.env.KV.get; E.env.KV.get = async (k, t) => { if (k === 'jobs') throw new Error('x'); return g0(k, t); }; b = await beat(E, '10:01'); E.env.KV.get = g0; ok('心跳紀錄讀取出錯：/beat 說讀不到，不是「沒有紀錄」', b.beat.lost === true, b);
+    const all = t => ({ v: 2, ver: W.VERSION, at: t, idle: {}, bad: {}, ok: Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])) });
     ok('收盤後、週末：每小時一次的心跳算正常，超過 75 分鐘就異常', S.beatJudge(all(at('20:00')), at('21:10')).level === 'ok' && S.beatJudge(all(at('20:00')), at('21:20')).level === 'bad');
     ok('整晚停掉，早上打開網頁就看得出來', S.beatJudge(all(at('20:00', PREV)), at('07:00')).level === 'bad');
     ok('剛換到盤中標準：08:20 的心跳在 08:39 還可以，08:40 起不行', S.beatJudge(all(at('08:20')), at('08:39')).level === 'ok' && S.beatJudge(all(at('08:20')), at('08:40')).level === 'bad');
     // 寫入次數
-    E = quiet(mk({ swing: { positions: [], closed: [] } })); for (let m = 0; m < 1440; m += 1) { const t = at('00:00') + m * 60000; await go(E, t, () => W.saveJobs(E.env, t, { orders: t }, {})); } ok('一天最多寫 100 次以內（免費額度 1,000 次）', E.n.jobs > 60 && E.n.jobs < 100, E.n.jobs);
-    let worst = 0, last = 0; E = quiet(mk({})); for (let m = 0; m < 1440; m += 1) { const t = at('00:00') + m * 60000; await go(E, t, () => W.saveJobs(E.env, t, Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])), {})); if (S.beatJudge(E.kv.jobs, t).level !== 'ok') worst++; last = t; } ok('正常跑一整天，沒有任何一分鐘被誤判成異常', worst === 0 && last > 0, worst);
+    E = quiet(mk({ swing: { positions: [], closed: [] } })); for (let m = 0; m < 1440; m += 1) { const t = at('00:00') + m * 60000; await go(E, t, () => W.saveJobs(E.env, t, { ok: { orders: t }, idle: {}, bad: {} })); } ok('一天最多寫 100 次以內（免費額度 1,000 次）', E.n.jobs > 60 && E.n.jobs < 100, E.n.jobs);
+    let worst = 0, last = 0; E = quiet(mk({})); for (let m = 0; m < 1440; m += 1) { const t = at('00:00') + m * 60000; await go(E, t, () => W.saveJobs(E.env, t, { ok: Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])), idle: {}, bad: {} })); if (S.beatJudge(E.kv.jobs, t).level !== 'ok') worst++; last = t; } ok('正常跑一整天，沒有任何一分鐘被誤判成異常', worst === 0 && last > 0, worst);
     ok('版本：網頁、Worker 一起改', read('war.js').match(/PAGE_VER = '([^']+)'/)[1] === W.VERSION, W.VERSION);
   });
 

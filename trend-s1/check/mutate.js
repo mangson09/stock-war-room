@@ -65,7 +65,7 @@ const M = [
   ['Z2 蓋章者沒權限也用', 'contract.js', '!(c.types || []).includes(r.type) ||', ''],
   ['Z2 商品版本衝突取第一筆', 'adapter.js', 'if (tip.why || segs.some(', 'if (!seg && segs.some(', ['adapter.js', 'seg = tip.at;', 'seg = tip.at || segs[0];']],
   ['Z2 同代號不看市場', 'adapter.js', 'same.filter(r => r.market === market)', 'same'],
-  ['Z2 沒寫市場照收', 'adapter.js', "same.filter(r => !r.market).forEach(r => flag(r, 'market'));", ''],
+  ['Z2 沒寫市場照收', 'adapter.js', "same.filter(r => !r.market).forEach(r => flag(r, 'market'));", '', ['contract.js', 'c.markets.includes(market)) &&', "c.markets.includes(market) || market == null) &&"]],
   ['Z2 正式入口吃測試設定', 'adapter.js', 'opt = (synthetic && opt) || {};', 'opt = opt || {};'],
   ['Z3 承接輪結束就跟著結束', 'alerts.js', "if (why) push(key", "if (why || (r.heir && Object.values(rounds).some(q => q !== r && q.tf === r.tf && q.state === '結束'))) push(key"],
   ['Z3 原輪改用現在的資料判斷', 'alerts.js', 'C.diagnose(b.o, now)', 'C.diagnose(o, now)'],

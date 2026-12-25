@@ -27,7 +27,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
       // E.full = 兩個市場的清單都完整，結果才算合格；沒給就是清單抓不到內容
-      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', TradingShares: '5000000', Close: '100' } : { Code: String(1101 + i), Name: '甲', TradeVolume: '5000000', ClosingPrice: '100' })))); }
+      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: '5000000', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: '5000000', ClosingPrice: '100' })))); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));
@@ -43,6 +43,11 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   for (const [tg, word] of [['fail', /推播失敗/], ['reset', /不確定推播有沒有送到/]]) {
     E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; E.full = true; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
     ok(`名單存好但${tg === 'fail' ? '推播失敗' : '結果不明'}：紀錄不會寫「已經送過」`, /已存好/.test(a.log) && !/平台已接受/.test(a.log) && word.test(b.log) && !/已經送過|平台已接受/.test(b.log), [a, b]);
+  }
+  // 市場清單是空的（原本這三項用的假資料）：結果不合格，備援一定要重跑，紀錄也不能寫成已經完成
+  for (const tg of ['ok', 'fail', 'reset']) {
+    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E), rid = E.kv.swing.scan.rid; E.tg = 'ok'; const b = await scan(E, true);
+    ok(`空市場、第一次推播${{ ok: '成功', fail: '失敗', reset: '結果不明' }[tg]}：不算合格，備援會重跑，不寫「不重新計算」`, !E.kv.swing.scan.okAt && !E.kv['ok:' + day(0)] && E.kv.swing.scan.rid !== rid && !/不重新計算|已經送過/.test(b.log) && (tg === 'ok' || !/平台已接受/.test(a.log)) && !E.sent.some(x => /✅/.test(x)), [a, b, E.sent]);
   }
   // 主要觸發、備援、手動差不多同時送來：只留一份有效結果
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); r = await scan(E); const p0 = E.kv.swing.scan;

@@ -60,6 +60,14 @@ function renderHealth() {
   if (open !== null && h.level === 'ok' && HL === 'ok') $('health-box').open = open;      // 一直正常時，照你上次點開或收起的樣子；從不正常變正常就收起來
   HL = h.level;
 }
+// 人工確認某一天休市：有開盤證據的那天，Worker 會拒絕
+$('health').addEventListener('click', async e => {
+  const b = e.target.closest('.day-off');
+  if (!b) return;
+  b.disabled = true;
+  try { S = await W.api('closed', { date: b.dataset.d }); renderHealth(); }
+  catch (x) { b.disabled = false; b.insertAdjacentText('afterend', ' ' + x.message); }
+});
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 async function loadRadar() {
   try {
@@ -144,8 +152,8 @@ function render() {
   for (const p of P) {
     const lv = LIVE[p.code], now = lv ? lv.z : p.last, stop = W.liveStop(p, lv);
     const chk = W.needCheck(p, lv);
-    if (chk) sell.push(`🟡 <b>${W.esc(p.name)}</b> 先核對，不要直接照舊的停損線賣：${W.esc(chk)}${p.broke ? `（${W.md(p.lastDate)} 收盤曾跌破當時的停損線）` : ''}`);
-    else if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> 收盤跌破停損線 ${W.px(p.stop)} → 開盤前掛零股賣出`);
+    if (chk) sell.push(`🟡 <b>${W.esc(p.name)}</b> 先核對，不要直接照舊的停損線賣：${W.esc(chk)}${p.broke ? `（${W.md(p.brokeOn || p.lastDate)} 收盤曾跌破當時的停損線）` : ''}`);
+    else if (p.broke) sell.push(`🔴 <b>${W.esc(p.name)}</b> ${W.brokeTxt(p)} → 開盤前掛零股賣出`);
     else if (W.dueState(p, lv) && W.dueState(p, lv) !== 'sell') sell.push(`🟡 <b>${W.esc(p.name)}</b> 今天滿 60 天，但${W.esc(W.dueState(p, lv))} → 先核對`);
     else if (W.dueState(p, lv) || p.expireTomorrow) sell.push(`⏰ <b>${W.esc(p.name)}</b> ${W.dueState(p, lv) ? '已' : '下一個有成交的交易日'}滿 60 天 → 當天 13:20 前賣出`);
     else if (lv && W.quoteDoubt(lv) && now < stop) sell.push(`🟡 <b>${W.esc(p.name)}</b> ${W.quoteDoubt(lv)}，${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 先核對，等真的成交價`);

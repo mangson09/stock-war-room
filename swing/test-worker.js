@@ -20,10 +20,10 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, Math.min(ms, 1), ...a);     // 程式裡「等 1 秒再寫」不用真的等
   let n = 0, bad = 0;
   const env0 = (swing, kv = { swing }) => ({ kv: Object.defineProperty(kv, 'beat', { get: () => ({ at: Date.now() - 60000 }), set() {}, enumerable: true, configurable: true }),      // 排程正常：假時鐘的一分鐘前剛跑過
-     BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', KV: { get: async (k, t) => (kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(kv[k])) : typeof kv[k] === 'string' ? kv[k] : JSON.stringify(kv[k])), put: async (k, v) => { try { kv[k] = JSON.parse(v); } catch (e) { kv[k] = v; } } } });
+     BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', KV: { get: async (k, t) => (k === 'ref' && !('ref' in kv) ? require('./fake.js').baseRef([]) : kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(kv[k])) : typeof kv[k] === 'string' ? kv[k] : JSON.stringify(kv[k])), put: async (k, v) => { try { kv[k] = JSON.parse(v); } catch (e) { kv[k] = v; } } } });
   // seq = [[日期, 時間, 行情（null = 這檔沒資料）, 其他設定]]，每個時間點連跑兩分鐘，檢查會不會重複
   async function run(pos, seq, o = {}) {
-    const env = env0({ positions: [].concat(pos) }), sent = [];
+    const env = env0({ positions: [].concat(pos) }, { swing: { positions: [].concat(pos) }, ...o.kv }), sent = [];
     let fail = o.fail || 0;
     for (const [d, hm, q, m = {}] of seq) for (let i = 0; i < 2; i++) {
       const now = Date.parse(`${d}T${hm}:00+08:00`) + i * 60000;
@@ -65,7 +65,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   log('── 停牌日不算進 60 天');
   await t('59 天、今天沒行情：不叫賣，只報一則', P({ last: 100, stop: 90, days: 59 }), [[D, '13:15', null], [D, '13:21', null]], CHK, { has: ['先不算一天'], not: ['天數已滿'] });
   await t('59 天、第一次檢查就是 13:21', P({ last: 100, stop: 90, days: 59 }), [[D, '13:21', null]], CHK);
-  await t('59 天、只有買價沒成交', P({ last: 100, stop: 90, days: 59 }), [[D, '13:21', Q('-', 100, { b: '100_', v: '-' })]], '無');
+  await t('59 天、只有買價沒成交', P({ last: 100, stop: 90, days: 59 }), [[D, '13:21', Q('-', 100, { b: '100_', v: '-' })]], CHK, { has: ['今天就是第 60 天'], not: ['掛零股'] });
   await t('59 天、今天有成交：滿 60 天', P({ last: 100, stop: 80, days: 59 }), day(Q(100, 100)), EXP);
   await t('58 天、今天有成交：還沒滿', P({ last: 100, stop: 80, days: 58 }), day(Q(100, 100)), '無');
 
@@ -76,7 +76,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   await t('查不到參考價但離停損線很遠：不吵', P({ last: 100, stop: 80 }), day(Q(100, null)), '無');
   await t('只有買價、低於停損線', P({ last: 100, stop: 90 }), day(Q('-', 100, { b: '89_', v: '-' })), CHK + '＋' + CHK, { has: ['還沒看到成交'] });
   await t('放假後第一天、參考價有變', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 95)), CHK + '＋' + CHK, { has: ['除權息'] });
-  await t('放假後第一天、參考價沒變：照常', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 100)), NEAR + '＋' + SELL);
+  await t('放假後第一天、參考價沒變、確定昨天休市：照常', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 100)), NEAR + '＋' + SELL, { kv: { ref: null, prevDay: { day: D, prev: '2026-12-18' } } });
+  await t('同樣情況、不能確定上一個交易日：先核對', P({ last: 100, stop: 95, lastDate: '2026-12-18' }), day(Q(94, 100)), CHK + '＋' + CHK, { has: ['上一個交易日'] });
   await t('整天沒行情，只有這檔', P({ last: 100, stop: 90 }), day(null), CHK);
   await t('整批行情抓不到：兩檔只報一則', [P({ last: 100, stop: 90 }), P({ id: 'b', code: '8888', last: 50, stop: 45 })], [[D, '10:00', null, { down: 1 }], [D, '13:26', null, { down: 1 }]], BATCH);
   await t('休市日、就算已滿 60 天也不吵', P({ last: 100, stop: 90, days: 60 }), [[D, '10:00', Q(80, 100), { holiday: 1 }], [D, '13:21', Q(80, 100), { holiday: 1 }]], '無');
@@ -91,7 +92,8 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   await t('13:21 剛好沒成交、只有買價：先等，不叫賣', P({ last: 100, stop: 90 }), day(Q('-', 100, { b: '89_' })), NEAR);
   await t('13:26 還是只有買價：請先核對，不叫賣', P({ last: 100, stop: 90 }), [[D, '13:26', Q('-', 100, { b: '89_' })]], CHK, { has: ['別人掛的買價'] });
   await t('跌破＋滿 60 天：合成一則', P({ last: 100, stop: 90, days: 59 }), [[D, '13:21', Q(89, 100)]], SELL, { has: ['也滿 60 天'] });
-  await t('新買進還沒掃描，跌破', P({ last: 100, stop: 95, adj: undefined, err: '還沒有買進日之後的日線' }), day(Q(93, 100)), NEAR + '＋' + SELL);
+  await t('新買進還沒掃描，跌破', P({ last: 100, stop: 95, adj: undefined, err: '還沒有買進日之後的日線' }), day(Q(93, 100)), CHK + '＋' + CHK, { has: ['還沒有收盤掃描過'] });
+  await t('今天才買、還沒掃描，跌破：照常', P({ last: 100, stop: 95, adj: undefined, date: D, lastDate: D }), day(Q(93, 100)), NEAR + '＋' + SELL);
   await t('核對通過後，隔天真的跌破照常叫賣', P({ last: 100, stop: 90, sf: 4 }), day(Q(89, 100)), NEAR + '＋' + SELL, { has: ['股數請看券商 App'], not: ['777'] });
   await t('推播失敗，下一分鐘補送一次', P({ last: 90, stop: 84, err: H, chk: 'split', ...OLD }), [[D, '10:00', Q(110, 120)]], CHK, { fail: 1 });
   await t('輕的沒送出、風險先變高：只送最新的', P({ last: 100, stop: 90, err: H, chk: 'split' }), [[D, '10:00', Q(95, 100)], [D, '10:05', Q(85, 100)]], CHK, { fail: 2, has: ['🟠'] });

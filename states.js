@@ -20,45 +20,87 @@ const DAY_STATES = {
 };
 // f 是已經看到的事實，沒看到的就不要填（不能把「不知道」填成 false）：
 //   seen 有今天的資料、traded 今天有沒有成交（true／false／沒填 = 不知道）、stale 成交價過期或只有買價
-//   convert 參考價接不上，可能減資、分割或除權息、halt 官方公告停牌、closed 已經收盤
+//   convert 參考價接不上，可能減資、分割或除權息、halt 官方公告整天停牌、closed 整個交易時段都結束了（含延後收盤）
 function dayState(f) {
-  const k = f.convert ? 'convert' : f.traded === true ? (f.stale ? 'stale' : 'ok') : f.halt ? 'halt' : !f.seen ? 'missing' : f.traded === false && f.closed ? 'zero' : f.stale ? 'stale' : 'check';
-  // 早上成交過、後來停牌或行情斷掉：今天還是算一天，只是價格不能用。換算沒確認之前先不算
+  const k = f.convert ? 'convert' : f.traded === true ? (f.stale ? 'stale' : f.halt ? 'check' : 'ok') : f.halt ? 'halt' : !f.seen ? 'missing' : f.traded === false && f.closed ? 'zero' : f.stale ? 'stale' : 'check';
+  // 早上成交過、後來停牌或行情斷掉：今天還是算一天，只是價格不能用。說整天停牌卻有成交 = 兩邊矛盾，也要核對。換算沒確認之前先不算
   return { k, ...DAY_STATES[k], ...(f.traded === true && k !== 'convert' ? { day: 1 } : {}) };
 }
-// 成交量的文字或數字 → 今天有沒有成交。空白、「-」、看不懂 = 不知道（undefined），不能當成 0
-function tradedOf(v) { const x = v === null || v === '' ? NaN : Number(v); return x > 0 ? true : x === 0 ? false : undefined; }
+// 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
+function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
+// 這筆成交時間（t）是不是收盤那一次撮合？close = 今天 13:30。一般是 13:30；暫緩收盤的股票 13:30 不撮合，13:33 才收盤
+//   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料，不能當收盤價
+function closeOk(t, close) { return t >= close && (t < close + 60000 || t >= close + 180000); }
+const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
+const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
+// 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, date 哪一天, err }；day = 這次掃描的收盤日
+//   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
+function gapsOf(mk, day, cov) {
+  const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
+  for (const k of ['tse', 'otc']) {
+    const m = (mk || {})[k] || {}, c = (cov || {})[k] || {}, N = name[k];
+    if (m.err) { out.push(`${N}清單抓不到，整個${N}都沒算進去`); continue; }
+    if (!int(m.n) || m.n < MIN_LIST[k]) out.push(`${N}清單只有 ${int(m.n) ? m.n : '不明'} 檔（平常至少 ${MIN_LIST[k]} 檔）`);
+    if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
+    if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
+    if (!int(c.want) || !int(c.fetched) || !int(c.fresh) || !c.want || c.fetched > c.want || c.fresh > c.fetched) { out.push(`${N}的檔數對不起來，不能確認抓到多少`); continue; }
+    if (c.fetched * 100 < c.want * 95) out.push(`${N} ${c.want} 檔裡只抓到 ${c.fetched} 檔的日線`);
+    if (c.fresh * 100 < c.fetched * 90) out.push(`${N}抓到日線的 ${c.fetched} 檔裡，只有 ${c.fresh} 檔有當天的資料`);
+  }
+  return out;
+}
 // ── 共用狀態表 結束 ──
 
   // ── 心跳判斷：在 Worker 以外的地方跑（網頁、GitHub 掃描）。Worker 自己停掉時，只有外面的程式看得出來 ──
-  //   b = Worker 記的工作紀錄 { at, ok: { 工作: 最後一次跑完的時間 }, bad: { 工作: 最近一次出錯的時間 } }
+  //   只有打開網頁、或收盤掃描跑的那一刻才會檢查，不是全天候監看
+  //   b = Worker 記的工作紀錄 { v: 2, at, ver, ok, idle, bad }，後三個是 { 工作: 時間 }
   //   平日 08:30～14:00 每 5 分鐘記一次，其他時間每小時一次。工作的名字要跟 worker.js 的 everyMinute 一樣，測試會比對
   const JOBS = { orders: '處理帳掛單表', watch: '處理帳監控股', swing: '波段帳盤中停損', radar: '總經雷達盯盤', report: '報告補送', morning: '開盤前提醒', kick: '收盤掃描觸發', ref: '收盤價紀錄', halt: '停牌名單', backup: '每日備份' };
   const LIMIT = { on: 12, off: 75, onJob: 17, offJob: 90 };      // 分鐘
-  // level：ok 正常、bad 異常、unknown 未確認（不能當成正常）
-  function beatJudge(b, now) {
+  // 每項工作記四種時間：ok 真的做成功、idle 有執行但現在還沒輪到或沒有要做的、bad 做了但沒成功（含程式自己處理掉的錯誤）
+  // level：ok 正常、bad 異常、unknown 未確認（不能當成正常）、maint 維護中
+  //   o = { ver 線上 Worker 的版本, maint 是不是維護中 }，有給才比對
+  function beatJudge(b, now, o = {}) {
     const t = new Date(now + 8 * 3600e3), min = t.getUTCHours() * 60 + t.getUTCMinutes(), w = t.getUTCDay(), on = w >= 1 && w <= 5 && min >= 520 && min < 840;      // 08:40 起才用盤中標準，留時間給開盤前第一次紀錄
-    if (!b || !(b.at > 0)) return { level: 'unknown', text: '沒有心跳紀錄，不能確認排程有沒有在跑', bad: [] };
-    if (b.at > now + 60000) return { level: 'bad', text: '心跳時間比現在還晚，紀錄不正常', bad: [] };
+    const no = (level, text, bad = []) => ({ level, text, bad, done: [], idle: [] }), time = v => typeof v === 'number' && isFinite(v) && v > 0, obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (o.maint) return no('maint', '維護中，排程的工作全部停用，沒有任何自動提醒');
+    if (b && b.lost) return no('unknown', '心跳紀錄讀不到，不能確認排程有沒有在跑');
+    if (!b) return no('unknown', '沒有心跳紀錄，不能確認排程有沒有在跑');
+    if (!obj(b) || !time(b.at) || b.v !== 2 || !obj(b.ok) || !obj(b.idle) || !obj(b.bad)) return no('unknown', '心跳紀錄的格式不對或是舊版，不能確認排程有沒有在跑');
+    if (b.at > now + 60000) return no('bad', '心跳時間比現在還晚，紀錄不正常');
+    const all = Object.keys(JOBS), names = L => L.map(k => JOBS[k]).join('、'), T = k => ['ok', 'idle', 'bad'].map(x => b[x][k]).filter(v => v !== undefined);
+    const odd = all.filter(k => T(k).some(v => !time(v))), ahead = all.filter(k => T(k).some(v => v > now + 60000));
+    if (ahead.length) return no('bad', `${names(ahead)}的時間比現在還晚，紀錄不正常`, ahead);
+    if (odd.length) return no('unknown', `${names(odd)}的紀錄看不懂，不能確認`, odd);
     const late = Math.floor((now - b.at) / 60000), long = m => (m >= 120 ? Math.floor(m / 60) + ' 小時' : m + ' 分鐘');
-    if (late > (on ? LIMIT.on : LIMIT.off)) return { level: 'bad', text: `排程已經 ${long(late)}沒有心跳，提醒可能沒有在跑`, bad: [] };
-    const lim = on ? LIMIT.onJob : LIMIT.offJob, bad = Object.keys(JOBS).filter(k => !((b.ok || {})[k] > 0 && now - b.ok[k] <= lim * 60000));
-    if (bad.length) return { level: 'bad', text: `${bad.map(k => JOBS[k]).join('、')}沒有在跑，或一直出錯`, bad };
-    return { level: 'ok', text: `排程有在跑，${late < 1 ? '剛剛' : long(late) + '前'}有心跳`, bad: [] };
+    if (late > (on ? LIMIT.on : LIMIT.off)) return no('bad', `排程已經 ${long(late)}沒有心跳，提醒可能沒有在跑`);
+    if ('ver' in o && (!o.ver || b.ver !== o.ver)) return no('unknown', '心跳是另一個版本的 Worker 留下的，還不能確認現在這一版有沒有在跑');
+    const lim = (on ? LIMIT.onJob : LIMIT.offJob) * 60000, stop = all.filter(k => !T(k).some(v => now - v <= lim)), err = all.filter(k => !stop.includes(k) && (b.bad[k] || 0) > (b.ok[k] || 0));
+    if (stop.length || err.length) return no('bad', [stop.length && `${names(stop)}沒有在跑`, err.length && `${names(err)}最近一次沒有成功`].filter(Boolean).join('；'), [...stop, ...err]);
+    const done = all.filter(k => b.ok[k] && now - b.ok[k] <= lim), idle = all.filter(k => !done.includes(k));
+    return { level: 'ok', text: `排程有在跑，${late < 1 ? '剛剛' : long(late) + '前'}有心跳。${done.length ? `剛確認做成功：${names(done)}。` : ''}${idle.length ? `現在沒有要做的：${names(idle)}。` : ''}`, bad: [], done, idle };
   }
 
-  // 收盤掃描的兩個成績，最近 10 個有開盤的日子：told 15:15 前有明確結果（合格完成，或延遲、缺資料的警告）、ok 15:15 前合格完成
-  //   gap = 第一筆到最後一筆之間沒有紀錄的平日（休市那天 Worker 也會留紀錄，沒有紀錄通常是 Worker 停掉），不算成功
+  // 收盤掃描的兩個成績，最近 10 個「確認有開盤」和「還不能確認」的平日。時間都是推播平台真正接受的時間，不是算好或存好的時間
+  //   told 15:15 前平台接受了一則明確的通知（合格的收盤整理、寫明缺資料的收盤整理、或延遲警告）
+  //   ok   15:15 前平台接受了「合格」那一版的收盤整理。延遲警告、缺資料那一版、不知道有沒有送到的都不算
+  //   每個平日都列出來：open 確認有開盤、unk 不能確認是不是休市、gap 沒有任何紀錄。只有人工確認休市、而且沒有開盤證據的才不算進分母
   function runScore(L, now) {
-    const due = d => Date.parse(d + 'T15:15:00+08:00'), all = (L || []).filter(x => x && !x.off && now >= due(x.d)).slice(-10), days = new Set((L || []).map(x => x.d));
-    let gap = 0;
-    if (all.length) for (let t = due(all[0].d); t <= due(all[all.length - 1].d); t += 864e5) { const d = new Date(t + 8 * 3600e3); if (d.getUTCDay() % 6 && !days.has(d.toISOString().slice(0, 10))) gap++; }
-    const on = k => all.filter(x => x[k] > 0 && x[k] <= due(x.d)).length;
-    return { n: all.length, told: on('told'), ok: on('ok'), gap };
+    const due = d => Date.parse(d + 'T15:15:00+08:00'), by = new Map((L || []).filter(x => x && x.d).map(x => [x.d, x])), first = [...by.keys()].sort()[0], days = [];
+    if (first) for (let t = now; days.length < 10; t -= 864e5) {
+      const d = new Date(t + 8 * 3600e3), k = d.toISOString().slice(0, 10), x = by.get(k);
+      if (k < first) break;
+      if (!(d.getUTCDay() % 6) || now < due(k) || (x && x.man && x.day !== 'open')) continue;
+      const on = v => typeof v === 'number' && v > 0 && v < due(k);
+      days.push({ d: k, st: !x || !x.ask ? 'gap' : x.day === 'open' ? 'open' : 'unk', told: !!x && on(x.told), ok: !!x && on(x.ok), late: !!x && x.ok >= due(k) });
+    }
+    const n = f => days.filter(f).length;
+    return { n: days.length, open: n(x => x.st === 'open'), unk: n(x => x.st === 'unk'), gap: n(x => x.st === 'gap'), told: n(x => x.told), ok: n(x => x.ok), days };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, dayCount, JOBS, beatJudge, runScore };
+  const api = { DAY_STATES, dayState, tradedOf, closeOk, SESSION_END, dayCount, gapsOf, JOBS, beatJudge, runScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

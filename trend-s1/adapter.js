@@ -11,22 +11,44 @@
 
   function weekdays(a, b) { const o = []; for (let t = K.dayMs(a); t <= K.dayMs(b); t += 86400000) { const w = new Date(t + 8 * 3600000).getUTCDay(); if (w && w < 6) o.push(K.ymdOf(t)); } return o; }
   // 只有下面兩個入口能產生卡片，畫面拿 issued() 檢查。reg 是核准過的來源表，資料裡夾帶的契約不算
-  const made = new WeakSet();
+  const made = new WeakMap(), halt = why => Object.assign(new Error('資料不合規定：' + why), { halt: why });
+  // 發出去的卡片整張凍結：標記和內容之後都改不了
+  const freeze = v => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); Object.values(v).forEach(freeze); } return v; };
   function entry(reg, synthetic) {
-  function assemble(recs, sel, opt) {
-    opt = opt || {};
-    if (!Array.isArray(recs) || recs.some(r => !num(r.known) || !r.type)) throw new Error('紀錄缺少得知時間');
-    const seg = recs.find(r => r.type === 'symbol' && r.seg === sel.seg);
+  const contracts = reg.filter(c => c.kind !== 'issuer'), issuers = reg.filter(c => c.kind === 'issuer');
+  /*
+   * opt.now：站在哪個時間。之後才得知的紀錄（商品、日曆、場次、公告、核對、證明……）在這裡就先拿掉，後面的程式根本看不到。
+   * opt 的 fixedA、ticks、start、lag 只有測試入口有效，正式入口一律忽略
+   */
+  function assemble(all, sel, opt) {
+    const now = opt && num(opt.now) ? opt.now : Infinity; opt = (synthetic && opt) || {};
+    if (!Array.isArray(all) || all.some(r => !num(r.known) || !r.type)) throw new Error('紀錄缺少得知時間');
+    const violations = [], flag = (r, why) => violations.push({ id: r.id, why, known: r.known });
+    // 中介紀錄要有核准的發出者蓋章。人工確認類沒有章就不採用；其他的少了會讓資料看起來更正常，所以整條線停下。
+    // 正式入口沒有任何發出者：核對範圍和對帳都不算數，日曆就沒有一天核對過，整張卡待核
+    const recs = all.filter(r => {
+      if (r.known > now) return false;
+      if (!Q.FACTS.includes(r.type) && !Q.HUMAN.includes(r.type)) return true;
+      const v = Q.stamped(r, issuers); if (v === 'ok') return true;
+      if (Q.HUMAN.includes(r.type)) return false;
+      if (issuers.length) flag(r, 'stamp');
+      return !issuers.length && r.type !== 'check' && r.type !== 'recon';
+    });
+    // 商品紀錄也有版本。說法衝突就停，不取第一筆；改版不能換成另一個市場、代號或類別，那是另一檔
+    const segs = recs.filter(r => r.type === 'symbol' && r.seg === sel.seg), tip = Q.chainAt(segs, Infinity), seg = tip.at;
+    if (tip.none && all.some(r => r.type === 'symbol' && r.seg === sel.seg && r.known <= now)) throw halt('stamp');           // 有商品紀錄，但沒有一筆章是對的
+    if (tip.why || segs.some(r => ['market', 'code', 'cls'].some(k => r[k] !== seg[k]))) throw halt('symbol');
     if (!seg || !KINDS.includes(seg.cls) || !['TWSE', 'TPEX'].includes(seg.market)) throw new Error('不支援的商品');
     // 起算日固定寫在商品紀錄裡，不隨手上資料的多寡移動
     const base = { ...seg.start, ...(opt.start || {}) }; if (TFS.some(tf => !Q.realDay(base[tf]) || base[tf] < base.d1)) throw new Error('沒有固定的起算日');
-    const { market, code: symbol, cls } = seg, contracts = reg, inSeg = d => d >= seg.from && (!seg.to || d <= seg.to);
-    const mine = recs.filter(r => r.symbol === symbol && inSeg(r.day || seg.from)), sess = S.sessions(recs, market, symbol), cal = S.calendar(recs, market), events = V.events(recs, symbol);
+    const { market, code: symbol, cls } = seg, inSeg = d => d >= seg.from && (!seg.to || d <= seg.to);
+    // 同代號要連市場一起對。沒寫市場的分不出是誰的，停下；寫了別的市場就不是這一檔
+    const same = recs.filter(r => r.symbol === symbol && r.type !== 'symbol'); same.filter(r => !r.market).forEach(r => flag(r, 'market'));
+    const own = same.filter(r => r.market === market), mine = own.filter(r => inSeg(r.day || seg.from)), sess = S.sessions(recs, market, symbol), cal = S.calendar(recs, market), events = V.events(own, symbol);
     const allDays = [...new Set(recs.filter(r => r.type === 'calendar' && r.market === market && r.confirmed).map(r => r.day))].filter(d => inSeg(d) && d >= base.d1).sort();
     if (!allDays.length) throw new Error('沒有日曆紀錄');
-    const violations = [];
-    recs.filter(r => r.type === 'contract' || r.type === 'card').forEach(r => violations.push({ id: r.id, why: 'contract' }));
-    mine.filter(r => Q.claims(r)).forEach(r => violations.push({ id: r.id, why: 'preset' }));
+    recs.filter(r => r.type === 'contract' || r.type === 'card').forEach(r => flag(r, 'contract'));
+    mine.filter(r => Q.claims(r)).forEach(r => flag(r, 'preset'));
     // 證明比行情晚到：那一刻起才算數，不倒填
     const lateProof = mine.filter(r => r.type === 'proof').map(p => { const b = mine.find(r => r.type === 'bars' && r.id === p.bars); return b && !b.proof && p.known >= b.known ? { ...b, id: `${b.id}+${p.id}`, known: p.known, got: b.known, proof: p.proof } : null; }).filter(Boolean);
 
@@ -37,10 +59,9 @@
     };
     const maps = { d1: new Map(), h1: new Map(), m15: new Map() }, doubts = { d1: [], h1: [], m15: [] }, used = [];
     const put = (tf, k, b) => { const v = maps[tf].get(k); maps[tf].set(k, v ? v.concat(b) : [b]); };
-    const formalRev = r => { const c = contracts.find(x => r.proof && x.id === r.proof.contract); return (r.proof && r.proof.kind === 'official') || (c && c.numbered) ? r.rev : undefined; };   // 自己編的序號不算
     const flood = Object.fromEntries(TFS.map(tf => [tf, G.countRevised(mine, symbol, tf, Infinity)]));     // 修訂過多：從超過的那一刻起不再收新版本，整個週期停住
     mine.concat(lateProof).filter(r => r.type === 'bars' && TFS.includes(r.tf) && !(flood[r.tf].stop && r.known > flood[r.tf].at)).forEach(r => {
-      if (r.adjusted !== false) { violations.push({ id: r.id, why: 'adjusted' }); return; }            // 只收未還原的原始價
+      if (r.adjusted !== false) { flag(r, 'adjusted'); return; }            // 只收未還原的原始價
       const groups = new Map(); let badTime = false;
       (r.rows || []).forEach(x => {
         const t = r.tf === 'd1' ? (Q.realDay(x.t) && x.t === r.day ? { ms: K.slotsOf(x.t, 'd1')[0].start } : { why: 'time' }) : Q.time(x.t, r.unit, r.day);
@@ -52,8 +73,8 @@
       });
       groups.forEach(g => {
         const day = r.day, tails = K.slotsOf(day, r.tf), isTail = tails[tails.length - 1].start === g.s.start, se = sess(day, r.known), slot = { ...g.s, tail: isTail, end: isTail && se.state === 'closed' ? se.close : g.s.end };
-        const p = Q.prove(r, slot, contracts, se, market); if (p.violation) { violations.push({ id: r.id, why: p.why }); return; }
-        const base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(Number.isSafeInteger(formalRev(r)) ? { rev: r.rev } : {}), ...(num(r.gone) ? { gone: r.gone } : {}) };
+        const p = Q.prove(r, slot, contracts, se, market); if (p.violation) { flag(r, p.why); return; }
+        const base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(p.src && p.rev != null ? { rev: p.rev } : {}), ...(p.src ? { by: p.terms.publisher, basis: p.terms.basis } : {}), ...(r.snapshot != null ? { snapshot: r.snapshot } : {}), ...(num(r.gone) ? { gone: r.gone } : {}) };
         const cell = y => { const v = ['h', 'l', 'c'].map(k => Q.price(y[k])); return v.some(q => q.bad) ? { h: NaN, l: NaN, c: NaN } : v.some(q => q.none) ? null : { h: v[0].n, l: v[1].n, c: v[2].n }; };
         // 收盤撮合有兩個不同時間，分不出是不是同一筆：不擇一
         const times = new Set(g.close.map(z => z.ms)), odd = badTime ? true : g.stray || times.size > 1 ? 'slot' : null;
@@ -77,11 +98,6 @@
     }));
     contracts.filter(c => c.disabled != null || c.until != null).forEach(c => TFS.forEach(tf => { const k = used.filter(u => u.tf === tf && u.contract === c.id).map(u => u.start), at = Math.min(...[c.disabled, c.until].filter(v => v != null).map(v => (num(v) ? v : 0))); if (k.length) blocks[tf].push({ from: Math.min(...k), at, why: 'contract' }); }));
     TFS.forEach(tf => { if (flood[tf].stop) blocks[tf].push({ from: K.dayMs(flood[tf].day), at: flood[tf].at, why: 'flood' }); });
-    // 對帳結果也是紀錄：{type:'recon', day, known, h1 從哪一根起, m15, supersedes…}，新的對帳取代舊的
-    [...S.group(mine.filter(r => r.type === 'recon'), r => r.day)].forEach(([, l]) => {
-      const seq = l.slice().sort((a, b) => a.known - b.known);
-      ['h1', 'm15'].forEach(tf => seq.forEach((r, i) => { if (r[tf] != null) blocks[tf].push({ from: r[tf], at: r.known, ...(seq[i + 1] ? { until: seq[i + 1].known } : {}), why: 'recon' }); }));
-    });
 
     // 日曆已改為休市、但手上有行情的那天，仍要排進去才停得下來
     const clashAt = t => blocks.d1.concat(blocks.h1, blocks.m15).filter(b => b.why === 'calclash' && b.at <= t && !(num(b.until) && b.until <= t)).map(b => b.day);
@@ -91,8 +107,8 @@
     const times = [...new Set(cal.times.concat(events.times, recs.filter(r => r.type === 'session').map(r => r.known)))];
     // 無成交、永久缺都要重新核對條件，不能只憑一筆紀錄說了算
     const slotAt = (r, t) => { const l = K.slotsOf(r.day, r.tf), v = l.find(x => x.start === r.start), se = sess(r.day, t), tail = v && l[l.length - 1] === v; return v && { ...v, tail, end: tail && se.state === 'closed' ? se.close : v.end }; };
-    const noTradeOf = tf => Object.fromEntries(mine.filter(r => r.type === 'noTrade' && r.tf === tf).filter(r => { const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market); return v && R.noTrade(v, p, r.volume, cls).ok; }).map(r => [r.start, r.known]));
-    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf).filter(r => { const v = slotAt(r, r.known); return v && R.lost(v, R.lostReady(v, (r.tries || []).filter(x => x.at <= r.known), cal.at(r.known).days, r.known), r.by, r.known).ok; }).map(r => [r.start, r.known]));
+    const noTradeOf = tf => Object.fromEntries(mine.filter(r => r.type === 'noTrade' && r.tf === tf).filter(r => { const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market); return v && R.noTrade(v, p, r.volume, cls, r.rows).ok; }).map(r => [r.start, r.known]));
+    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf).filter(r => { const v = slotAt(r, r.known); return v && R.lost(v, R.lostReady(v, (r.tries || []).filter(x => x.at <= r.known), cal.at(r.known).days, r.known, d => { const q = sess(d, r.known); return q.state === 'closed' ? q.close : null; }), r.by, r.known).ok; }).map(r => [r.start, r.known]));
     const make = tf => {
       const start = base[tf], from = K.dayMs(start), checked = {};
       mine.filter(r => r.type === 'checked' && r.tf === tf).forEach(r => { (checked[r.start] = checked[r.start] || []).push(r.known); });
@@ -109,37 +125,66 @@
       return day ? S.tickRule(market, cls, day, opt.ticks, t) : null;
     };
     const inp = { kind: cls, d1: make('d1'), h1: make('h1'), m15: make('m15'), tickAt };
-    return { inp, violations, seg, sess, cal, events, maps };
+
+    /*
+     * 對帳。答案一律由站在 t 已採用的資料推出來：
+     *   同口徑  看各來源契約寫的計算口徑是不是同一種
+     *   獨立    60 分這一根，除了 15 分的發布者以外，還有兩個不同發布者各自證明過、數字相同
+     */
+    const dayCheck = (day, t) => {
+      const se = sess(day, t), list = tf => K.slotsOf(day, tf).map((s, i, l) => { const v = i === l.length - 1 && se.state === 'closed' ? { ...s, end: se.close } : s; return { s: v, r: K.resolve(inp[tf], v, t) }; });
+      const d = list('d1')[0].r, h = list('h1'), m = list('m15'), cell = (tf, s, v) => (maps[tf].get(s.start) || []).filter(b => b.arr <= t && !(b.gone <= t) && b.by && R.same(b, v));
+      const rows = (l, f) => l.filter(x => x.r.bar || x.r.skip).map(x => ({ slot: x.s, skip: !!x.r.skip, ...(x.r.bar || {}), indep: !!(f && x.r.bar && f(x)) }));
+      const lone = x => { const fine = new Set(m.filter(y => y.r.bar && y.s.start >= x.s.start && y.s.start < x.s.end).flatMap(y => cell('m15', y.s, y.r.bar)).map(b => b.by)); return new Set(cell('h1', x.s, x.r.bar).map(b => b.by).filter(b => !fine.has(b))).size >= 2; };
+      const full = l => se.state === 'closed' && l.every(x => x.r.bar || x.r.skip), H = rows(h, lone), M = rows(m), use = [d.bar].concat(H, M).filter(b => b && b.ev), bases = new Set(use.map(b => b.basis));
+      const odd = d.why === 'conflict' || (d.skip && H.concat(M).some(b => !b.skip));                                    // 官方自己矛盾，或官方說整天沒成交、分鐘卻有成交
+      const o = R.day({ official: d.bar ? 'ok' : odd ? 'conflict' : 'none', d: d.bar, h: H, m: M, scope: bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed', full: { h1: full(h), m15: full(m) } });
+      if (o.status === 'official-conflict' || o.status === 'scope') { o.h1 = K.slotsOf(day, 'h1')[0].start; o.m15 = K.slotsOf(day, 'm15')[0].start; }
+      return { ...o, basis: Q.sha256(Q.stable(use.map(b => [b.start || b.slot && b.slot.start, b.ev, b.h, b.l, b.c]).concat([[d.why || null, d.skip ? 1 : 0]]))) };
+    };
+    /*
+     * 對帳紀錄 {type:'recon', v, supersedes, day, known, h1, m15, status, basis} 只代表「這個時間核對過」，結論照上面重算；寫的跟算的不同就是假的，停下。
+     * 先前的衝突，只有之後整天到齊、跟官方日線相符的核對才能解除；結果是空的、還沒到齊，都不能解除。版本接不起來就整天停
+     */
+    const recons = new Map();
+    [...S.group(mine.filter(r => r.type === 'recon'), r => r.day)].forEach(([day, l]) => {
+      const open = { h1: null, m15: null }, shut = (tf, t) => { if (open[tf]) { open[tf].until = t; open[tf] = null; } }, stop = (tf, from, t) => { const f = open[tf] ? Math.min(open[tf].from, from) : from; if (open[tf] && open[tf].from === f) return; shut(tf, t); open[tf] = { from: f, at: t, why: 'recon' }; blocks[tf].push(open[tf]); };
+      const log = [];
+      [...new Set(l.map(r => r.known))].sort((a, b) => a - b).forEach(t => {
+        const c = Q.chainAt(l, t); if (c.why) { ['h1', 'm15'].forEach(tf => stop(tf, K.slotsOf(day, tf)[0].start, t)); log.push('mismatch'); return; }
+        const r = c.at, o = dayCheck(day, r.known);
+        if (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15) { flag(r, 'recon'); return; }
+        ['h1', 'm15'].forEach(tf => { if (o[tf] != null) stop(tf, o[tf], t); else if (o.clear[tf]) shut(tf, t); });
+        log.push(open.h1 || open.m15 ? (o.status === 'official-conflict' || o.status === 'scope' ? o.status : 'mismatch') : o.status);
+      });
+      recons.set(day, log[log.length - 1]);
+    });
+    return { inp, violations, seg, sess, cal, events, maps, dayCheck, recons, own };
   }
 
-  /*
-   * 對帳：用站在 now 已採用的資料比，產生一筆 recon 紀錄。沒有這筆紀錄，畫面會寫「待對帳」。
-   * indep：有另外獨立證明的棒 {h1:Set, m15:Set}，預設沒有
-   */
-  function reconcile(recs, sel, day, now, indep) {
-    const a = assemble(recs.filter(r => r.known <= now), sel), se = a.sess(day, now), list = tf => K.slotsOf(day, tf).map((s, i, l) => ({ s: i === l.length - 1 && se.state === 'closed' ? { ...s, end: se.close } : s, r: K.resolve(a.inp[tf], i === l.length - 1 && se.state === 'closed' ? { ...s, end: se.close } : s, now) }));
-    const rows = tf => list(tf).filter(x => x.r.bar || x.r.skip).map(x => ({ slot: x.s, skip: !!x.r.skip, ...(x.r.bar || {}), snapshot: (recs.find(r => x.r.bar && r.id === x.r.bar.ev) || {}).snapshot, indep: !!(indep && indep[tf] && indep[tf].has(x.s.start)) }));
-    const d = list('d1')[0].r, full = tf => se.state === 'closed' && list(tf).every(x => x.r.bar || x.r.skip);
-    const out = R.day({ official: d.bar ? 'ok' : d.why === 'conflict' ? 'conflict' : 'none', d: d.bar, h: rows('h1'), m: rows('m15'), scope: 'same', full: { h1: full('h1'), m15: full('m15') } });
-    return { type: 'recon', id: `RC-${day}-${now}`, known: now, symbol: a.seg.code, day, h1: out.h1, m15: out.m15, status: out.status, indep: !!out.indep, notes: out.notes };
+  // 現在核對一次，產生一筆 recon 紀錄（要由核准的發出者蓋章才算數）。沒有這筆紀錄，畫面會寫「待對帳」
+  function reconcile(recs, sel, day, now, opt) {
+    const a = assemble(recs, sel, { ...opt, now }), o = a.dayCheck(day, now), c = Q.chainAt(a.own.filter(r => r.type === 'recon' && r.day === day), now), v = `RC-${day}-${now}`;
+    return { type: 'recon', id: v, v, ...(c.at ? { supersedes: c.at.v } : {}), known: now, market: a.seg.market, symbol: a.seg.code, day, h1: o.h1, m15: o.m15, status: o.status, indep: !!o.indep, notes: o.notes, basis: o.basis };
   }
 
   /* 唯一入口：回傳診斷卡，加上來源說明。出現「呼叫的人自己填涵蓋時間」之類的違規，整條線停下 */
   function diagnose(recs, sel, now, opt) {
-    const a = assemble(recs, sel, opt), v = a.violations.filter(x => (recs.find(r => r.id === x.id) || {}).known <= now);
-    if (v.length) return { stopped: true, violations: v };
-    const card = C.build(a.inp, now), first = Math.min(...recs.filter(r => r.type === 'bars' && r.symbol === a.seg.code && r.known <= now).map(r => r.known));
+    if (!num(now)) throw new Error('沒有指定時間');
+    let a; try { a = assemble(recs, sel, { ...opt, now }); } catch (e) { if (e.halt) return freeze({ stopped: true, violations: [{ why: e.halt, known: now }] }); throw e; }
+    const v = a.violations; if (v.length) return freeze({ stopped: true, violations: v });
+    const card = C.build(a.inp, now), first = Math.min(...a.own.filter(r => r.type === 'bars').map(r => r.known));
     const late = num(first) && [...a.maps.d1.keys()].some(k => k < first - 5 * 86400000);
     const notes = [];
     if (late) notes.push(`${K.ymdOf(first)} 以前的行情是之後才取得的，過去的警戒無法重建，不代表當時沒有警戒。`);
     // 最近一個有 60 分鐘資料的收盤日，對過帳沒有
-    const lastH = card.raw.h.last && card.raw.h.sn.code !== 'pending' ? card.raw.h.last.day : null, rc = lastH && recs.filter(r => r.type === 'recon' && r.symbol === a.seg.code && r.day === lastH && r.known <= now).sort((x, y) => x.known - y.known).pop();
-    const recon = !lastH || a.sess(lastH, now).state !== 'closed' ? null : rc ? rc.status : 'await';
+    const lastH = card.raw.h.last && card.raw.h.sn.code !== 'pending' ? card.raw.h.last.day : null;
+    const recon = !lastH || a.sess(lastH, now).state !== 'closed' ? null : a.recons.get(lastH) || 'await';
     if (recon === 'await' || recon === 'partial') notes.push(`${+lastH.slice(5, 7)}/${+lastH.slice(8)} 的 60 分鐘還沒和官方日線對完帳。`);
     if (card.raw.h.sn.pending === 'noproof') card.more.m15 = null;
     // 畫面上的距離＝顯示的價位減顯示的最近收盤，兩個數字看得到就對得起來。「距離較遠」仍用原始門檻判斷
     [card.good, card.bad].forEach(l => { if (l && l.price != null && card.price) l.dist = Math.round(Math.abs(l.price - card.price.value) * 100) / 100; });
-    const out = { ...card, notes, recon, seg: a.seg.seg, first, ...(synthetic ? { synthetic: true } : {}) }; made.add(out); return out;
+    const out = { ...card, notes, recon, seg: a.seg.seg, first, ...(synthetic ? { synthetic: true } : {}) }; made.set(freeze(out), synthetic ? 'synthetic' : 'official'); return out;
   }
   return { assemble, diagnose, reconcile };
   }
@@ -147,6 +192,6 @@
    * 正式入口：只認 Q.REGISTRY（目前是空的，所以沒有任何來源能產生終值）。
    * forTest：測試和示範頁專用，來源表由測試工具給，產生的卡片永遠帶 synthetic 標記，不能當成正式結果。
    */
-  const api = { ...entry(Q.REGISTRY, false), forTest: reg => entry(Object.freeze(reg.map(c => Object.freeze({ ...c }))), true), issued: c => made.has(c), weekdays };
+  const api = { ...entry(Q.REGISTRY, false), forTest: reg => entry(Object.freeze(reg.map(c => Object.freeze({ ...c }))), true), issued: c => made.has(c), origin: c => made.get(c) || null, weekdays };
   if (node) module.exports = api; else root.S1A = api;
 })(typeof window !== 'undefined' ? window : globalThis);

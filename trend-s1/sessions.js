@@ -23,14 +23,16 @@
     const stamps = mine.map(r => r.known).sort((a, b) => a - b), known = t => { let lo = 0, hi = stamps.length; while (lo < hi) { const m = (lo + hi) >> 1; if (stamps[m] <= t) lo = m + 1; else hi = m; } return lo; };
     return (day, t) => {
       const key = day + '|' + known(t); if (memo.has(key)) return memo.get(key);
-      const pick = list => {
-        const c = Q.chainAt(list, t); if (c.none) return null; if (c.why) return { state: 'unknown' };
+      const pick = (list, whole) => {
+        const c = Q.chainAt(list, t); if (c.none) return null; if (c.why) return !whole || list.some(y => y.known <= t && day >= y.from && day <= y.to) ? { state: 'unknown' } : null;
+        if (whole && !(c.at.complete === true && day >= c.at.from && day <= c.at.to)) return null;
         const x = c.at, d0 = K.dayMs(day), end = x.state === 'closed' ? (/^\d{2}:\d{2}(:\d{2})?$/.test(x.close || '') ? Date.parse(`${day}T${x.close}+08:00`) : NaN) : null;
-        if (x.state === 'closed' && !(end >= d0 + CLOSE * MIN && end <= d0 + (CLOSE + 30) * MIN && (x.known >= end))) return { state: 'unknown' };
+        if (x.state === 'closed' && !(end >= d0 + CLOSE * MIN && end <= d0 + (CLOSE + 30) * MIN && (x.known >= end) && (!whole || end === d0 + CLOSE * MIN))) return { state: 'unknown' };   // 整個市場只能說「正常 13:30 收」，延後收盤要有個股自己的紀錄
         return { state: x.state, close: end, known: c.since, id: x.v };
       };
       let r = own.has(day) ? pick(own.get(day)) : null;
-      if (!r) for (const l of (one.get(day) || []).concat(many)) if (l.some(x => day >= x.from && day <= x.to && x.complete === true)) { r = pick(l); if (r) break; }
+      // 剛好一條適用才用。兩條都說得通就不挑，也不看排列順序
+      if (!r) { const fit = (one.get(day) || []).concat(many).map(l => pick(l, true)).filter(Boolean); r = fit.length === 1 ? fit[0] : null; }
       r = r || { state: 'unknown' }; memo.set(key, r); return r;
     };
   }
@@ -67,7 +69,7 @@
   const both = (cls, from, to, bands, doc, known) => ['TWSE', 'TPEX'].map(market => ({ market, cls, from, to, bands, doc, known: known || 0 }));
   const TICKS = [
     ...both('stock', '2026-01-01', '2027-07-04', OLD, '第 62 條（修正前）'),
-    ...both('stock', '2027-07-05', '9999-12-31', NEW, '第 62 條（2026-11-18 修正，2027-07-05 施行）', Date.parse('2026-12-25T00:00:00+08:00')),       // 我方 12/25 才核對到條文，之前的畫面不能用
+    ...both('stock', '2027-07-05', '9999-12-31', NEW, '第 62 條（2026-11-18 修正，2027-07-05 施行）', Date.parse('2026-12-25T04:33:21+00:00')),       // 我方核對到條文、寫進程式的時間（有提交紀錄可查），之前的畫面不能用
     ...both('index', '2026-01-01', '9999-12-31', [[Infinity, 1]], '指數顯示到小數兩位，不是升降單位'),
   ];
   function tickRule(market, cls, day, table, t) {

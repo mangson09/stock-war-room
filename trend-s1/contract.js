@@ -11,24 +11,39 @@
 
   // SHA-256（瀏覽器和 Node 共用，不靠外部套件）
   const RK = [], H0 = []; for (let n = 2; RK.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) { p = false; break; } if (p) { const f = x => ((x - Math.floor(x)) * 4294967296) | 0; if (H0.length < 8) H0.push(f(Math.sqrt(n))); RK.push(f(Math.cbrt(n))); } }
+  const ENC = new TextEncoder();
   function sha256(text) {
-    const b = new TextEncoder().encode(text), len = b.length, n = ((len + 8) >> 6) + 1, w = new Int32Array(n * 16), h = H0.slice(), x = new Int32Array(64), r = (v, k) => (v >>> k) | (v << (32 - k));
+    const b = ENC.encode(text), len = b.length, n = ((len + 8) >> 6) + 1, w = new Int32Array(n * 16), h = H0.slice(), x = new Int32Array(64), r = (v, k) => (v >>> k) | (v << (32 - k));
     for (let i = 0; i < len; i++) w[i >> 2] |= b[i] << (24 - (i % 4) * 8);
     w[len >> 2] |= 0x80 << (24 - (len % 4) * 8); w[n * 16 - 1] = len * 8; w[n * 16 - 2] = Math.floor(len / 536870912);
     for (let o = 0; o < n; o++) {
       for (let i = 0; i < 16; i++) x[i] = w[o * 16 + i];
       for (let i = 16; i < 64; i++) { const p = x[i - 15], q = x[i - 2]; x[i] = (x[i - 16] + (r(p, 7) ^ r(p, 18) ^ (p >>> 3)) + x[i - 7] + (r(q, 17) ^ r(q, 19) ^ (q >>> 10))) | 0; }
-      let [a, c, d, e, f, g, k, l] = h;
+      let a = h[0], c = h[1], d = h[2], e = h[3], f = h[4], g = h[5], k = h[6], l = h[7];
       for (let i = 0; i < 64; i++) {
         const t1 = (l + (r(f, 6) ^ r(f, 11) ^ r(f, 25)) + ((f & g) ^ (~f & k)) + RK[i] + x[i]) | 0, t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & c) ^ (a & d) ^ (c & d))) | 0;
         l = k; k = g; g = f; f = (e + t1) | 0; e = d; d = c; c = a; a = (t1 + t2) | 0;
       }
-      [a, c, d, e, f, g, k, l].forEach((v, i) => { h[i] = (h[i] + v) | 0; });
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + c) | 0; h[2] = (h[2] + d) | 0; h[3] = (h[3] + e) | 0; h[4] = (h[4] + f) | 0; h[5] = (h[5] + g) | 0; h[6] = (h[6] + k) | 0; h[7] = (h[7] + l) | 0;
     }
     return h.map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
   }
-  // 一份回應的內容指紋。證明只對這一份內容有效，換了內容、商品、日期或週期都對不上
-  const contentHash = r => sha256(JSON.stringify([r.type, r.symbol, r.tf, r.day, r.dataset, r.endpoint, r.unit == null ? null : r.unit, r.start == null ? null : r.start, (r.rows || []).map(x => [x.t, x.h, x.l, x.c].map(v => (v == null ? null : String(v))))]));
+  // 鍵的順序不影響結果
+  function stable(v) {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    let s = ''; if (Array.isArray(v)) { for (const x of v) { const t = stable(x); s += (s && ',') + (t === undefined ? 'null' : t); } return `[${s}]`; }
+    for (const k of Object.keys(v).sort()) { const t = stable(v[k]); if (t !== undefined) s += (s && ',') + JSON.stringify(k) + ':' + t; } return `{${s}}`;
+  }
+  /*
+   * 一份回應的內容指紋。除了下面幾個欄位，紀錄裡的每個欄位都算進去：修訂序號、快照、成交種類、單位、市場……改一個就對不上。
+   * 沒算進去的：我方自己的編號和收到時間（id、known、got）、證明和蓋章本身、撤回時間 gone（只會讓資料不能用，不會變可信）
+   */
+  const FREE = new Set(['id', 'known', 'got', 'proof', 'stamp', 'gone']);
+  const contentHash = r => sha256(stable(Object.fromEntries(Object.entries(r).filter(([k]) => !FREE.has(k)))));
+  // 核准的權威要驗的原文。證明：除了簽記以外的每一欄；中介紀錄：除了蓋章以外的每一欄，連得知時間都算
+  const sealText = ({ seal, ...p }) => stable(p), stampText = ({ stamp, ...r }) => stable([r, stamp && stamp.issuer]);
+  // 場次身分：市場、日期、一般交易。盤中就能核對，不必等收盤紀錄
+  const sessionOf = (market, day) => `${market}:${day}:regular`;
 
   /*
    * 版本鏈。同一件事的每次改版各存一筆 {v 版本編號, known 我方得知時間, published? 官方公布時間, supersedes 取代哪一版}。
@@ -41,9 +56,13 @@
     if (seen.some(x => x.published != null && !(num(x.published) && x.published <= x.known))) return { why: 'time' };
     const ids = new Set(seen.map(x => x.v)), over = seen.filter(x => x.supersedes != null).map(x => x.supersedes);
     if (ids.size !== seen.length || over.some(v => !ids.has(v)) || new Set(over).size !== over.length) return { why: 'chain' };
-    const root0 = seen.filter(x => x.supersedes == null), leaf = seen.filter(x => !over.includes(x.v));
-    if (root0.length !== 1 || leaf.length !== 1) return { why: 'chain' };
-    return { at: leaf[0], since: Math.max(...seen.map(x => x.known)) };
+    const root0 = seen.filter(x => x.supersedes == null);
+    if (root0.length !== 1) return { why: 'chain' };
+    // 從唯一的第一版一路接上來，每一版都要接得到。自成一圈、跟主線不相連的也算斷鏈
+    const next = new Map(seen.filter(x => x.supersedes != null).map(x => [x.supersedes, x])); let x = root0[0], n = 1;
+    while (next.has(x.v)) { const y = next.get(x.v); if (x.published != null && y.published != null && y.published < x.published) return { why: 'time' }; x = y; n++; }
+    if (n !== seen.length) return { why: 'chain' };
+    return { at: x, since: Math.max(...seen.map(x => x.known)) };
   }
 
   // 價格：以十進位字串保存。回傳 {v 字串, n 數字}、{none} 沒有值、{bad} 不合法。不把空白當成 0，也不猜
@@ -86,23 +105,39 @@
    * rec: 一筆收到的資料；slot: 哪一根（end 是實際收盤）；回傳 {src, level, contract} 或 {why}
    * 收棒終點 ≤ 證明涵蓋到 ≤ 收到行情的時間 ≤ 可以採用的時間。證明晚到（rec.got 是行情先收到的時間），就從證明到的那一刻起才採用
    */
-  const NEED = ['kind', 'publisher', 'dataset', 'endpoint', 'symbol', 'day', 'from', 'to', 'scope', 'session', 'version', 'revision', 'doc', 'evidence', 'market', 'contract', 'contractVersion', 'hash'];
+  const NEED = ['kind', 'publisher', 'dataset', 'endpoint', 'symbol', 'day', 'from', 'to', 'scope', 'session', 'version', 'revision', 'doc', 'evidence', 'market', 'contract', 'contractVersion', 'hash', 'seal'];
   // 資料不能自己宣稱可信
-  const CLAIM = ['src', 'trusted', 'noproof', 'arr', 'ev', 'verified', 'testMode', 'fakeMode', 'synthetic', 'approvedBy'], claims = r => CLAIM.some(k => r[k] !== undefined) || (r.rows || []).some(x => CLAIM.some(k => x[k] !== undefined));
+  const CLAIM = ['src', 'trusted', 'noproof', 'arr', 'ev', 'verified', 'testMode', 'fakeMode', 'synthetic', 'approvedBy'], claims = r => CLAIM.some(k => r[k] !== undefined) || [r.proof].concat(r.rows).some(x => x && CLAIM.some(k => x[k] !== undefined));
   function prove(rec, slot, contracts, sess, market) {
     const p = rec.proof;
     if (claims(rec)) return { why: 'preset', violation: true };   // 呼叫的人不能自己填涵蓋時間
     if (!p || NEED.some(k => p[k] == null || p[k] === '')) return { why: 'noproof' };
     if (p.symbol !== rec.symbol || p.market !== market || p.hash !== contentHash(rec) || p.dataset !== rec.dataset || p.endpoint !== rec.endpoint || p.day !== slot.day || p.scope !== 'regular') return { why: 'noproof' };
     if (!num(p.from) || !num(p.to) || p.from > slot.start || p.to < slot.end || p.to > (num(rec.got) ? rec.got : rec.known) || rec.got > rec.known) return { why: 'noproof' };
-    if (slot.tail && !(sess && sess.state === 'closed' && sess.close === slot.end && p.session === sess.id && sess.known <= rec.known)) return { why: 'noproof' };
+    if (p.session !== sessionOf(market, slot.day)) return { why: 'noproof' };                 // 每一根都要是這個市場、這一天的一般交易
+    if (slot.tail && !(sess && sess.state === 'closed' && sess.close === slot.end && p.closing === sess.id && sess.known <= rec.known)) return { why: 'noproof' };
     if (p.kind !== 'supplier' && p.kind !== 'official') return { why: 'noproof' };
     const l = (contracts || []).filter(x => x.id === p.contract && x.version === p.contractVersion), c = l.length === 1 ? l[0] : null;
     if (!c || c.kind !== p.kind || c.approvedBy !== 'Manson' || !c.commitment || c.counterexample || !c.tfs.includes(rec.tf) || c.publisher !== p.publisher || c.dataset !== rec.dataset || c.endpoint !== rec.endpoint || c.scope !== p.scope || !(c.known <= rec.known) || (c.disabled != null && !(rec.known < c.disabled)) || (c.until != null && !(rec.known < c.until))) return { why: 'noproof' };
-    if (p.kind === 'official') return rec.tf === 'd1' && slot.tail && p.status === 'published' ? { src: p.to, level: '甲', contract: c.id, terms: c } : { why: 'noproof' };
-    return { src: p.to, level: '乙', contract: c.id, terms: c };
+    // 單位、資料版本、文件都以核准的契約為準，不是資料說了算；證明本身要由契約指定的權威驗過，自己算得出指紋不算
+    if (!c.unit || (rec.type === 'bars' && rec.unit !== c.unit) || !c.format || p.version !== c.format || !c.doc || p.doc !== c.doc || typeof c.verify !== 'function' || c.verify(sealText(p), p.seal) !== true) return { why: 'noproof' };
+    const rev = c.numbered === true && p.revision === 'numbered' && Number.isSafeInteger(rec.rev) ? rec.rev : null;   // 契約有編號制度，而且序號在驗過的內容裡，才算正式修訂
+    if (p.kind === 'official') return rec.tf === 'd1' && slot.tail && p.status === 'published' ? { src: p.to, level: '甲', contract: c.id, terms: c, rev } : { why: 'noproof' };
+    return { src: p.to, level: '乙', contract: c.id, terms: c, rev };
   }
 
-  const api = { chainAt, price, time, clock, prove, dayOf, realDay, NEED, REGISTRY, sha256, contentHash, claims };
+  /*
+   * 中介紀錄（商品、日曆、場次、公司事件、核對範圍、對帳、人工確認）也要有核准的發出者蓋章，不能因為欄位齊全就相信。
+   * 發出者登錄在同一張來源表：{kind:'issuer', id, types 能發哪些紀錄, person? 代表哪個人, approvedBy, verify}。
+   * 回傳 ok 可以用、forged 沒蓋章或章不對、scope 章是真的但沒有權限發這種紀錄
+   */
+  const FACTS = ['symbol', 'calendar', 'session', 'event', 'check', 'recon'], HUMAN = ['lost', 'checked'];
+  function stamped(r, issuers) {
+    const s = r.stamp, l = s ? issuers.filter(x => x.id === s.issuer) : [], c = l.length === 1 ? l[0] : null;
+    if (!c || c.approvedBy !== 'Manson' || typeof c.verify !== 'function' || c.verify(stampText(r), s.seal) !== true) return 'forged';
+    return (c.types || []).includes(r.type) && (!HUMAN.includes(r.type) || (c.person && r.by === c.person)) ? 'ok' : 'scope';
+  }
+
+  const api = { chainAt, price, time, clock, prove, dayOf, realDay, NEED, REGISTRY, sha256, stable, contentHash, claims, sealText, stampText, sessionOf, stamped, FACTS, HUMAN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.S1C = api;
 })(typeof window !== 'undefined' ? window : globalThis);

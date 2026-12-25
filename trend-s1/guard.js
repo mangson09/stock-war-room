@@ -87,13 +87,36 @@
    * 背景計算。spawn() 開一個可以中止的工作，回傳 {done: Promise, kill()}。
    * 逾時就中止；算完時證據版本已經變了就丟掉；都只回「待核」，不給半成品
    */
-  function run(spawn, version, limitMs) {
-    const v0 = version(), w = spawn(); let timer;
+  function run(spawn, version, limitMs, clock) {
+    const max = limitMs || LIMIT.hardMs, tell = clock || Date.now, v0 = version(), t0 = tell(); let timer, w;
+    if (v0 == null || v0 === false) return Promise.resolve({ ok: false, why: '來源已停用，待核' });
+    try { w = spawn(); } catch (e) { return Promise.resolve({ ok: false, why: '這個瀏覽器不能在背景計算，待核' }); }
+    // 休眠時計時器會停住，醒來可能先收到結果，所以另外用時鐘再量一次
+    const late = () => tell() - t0 > max || tell() < t0;
     return Promise.race([
-      w.done.then(out => (version() === v0 ? { ok: true, out } : { ok: false, why: '資料已更新，重新計算中' }), () => ({ ok: false, why: '計算失敗，待核' })),
-      new Promise(r => { timer = setTimeout(() => { w.kill(); r({ ok: false, why: '計算逾時，待核' }); }, limitMs || LIMIT.hardMs); }),
+      w.done.then(out => (late() ? { ok: false, why: '計算逾時，待核' } : version() === v0 ? { ok: true, out } : { ok: false, why: '資料已更新，重新計算中' }), () => ({ ok: false, why: '計算失敗，待核' })),
+      new Promise(r => { timer = setTimeout(() => { w.kill(); r({ ok: false, why: '計算逾時，待核' }); }, max); }),
     ]).finally(() => { clearTimeout(timer); });
   }
-  const api = { LIMIT, revisions, countRevised, budget, source, fresh, allow, rights, creds, run };
+  /*
+   * 畫面唯一的計算入口。一次只有最新的那個要求有效：換股票、來源停用、重新檢查，都會先中止舊的，舊結果就算之後回來也不發布。
+   * spawn(要求) 開背景工作；stamp() 回傳現在的證據版本，來源停用時回 null；accept(結果) 檢查來源標記；show({key, state:'busy'|'ok'|'fail', out, why})
+   */
+  function desk({ spawn, stamp, accept, show, limitMs, clock }) {
+    let token = 0, work = null;
+    const stop = () => { token++; if (work) work.kill(); work = null; };
+    return {
+      ask(key) {
+        stop(); const mine = token; show({ key, state: 'busy' });
+        return run(() => { work = spawn({ key, token: mine }); return work; }, stamp, limitMs, clock).then(r => {
+          if (mine !== token) return false;
+          work = null; const o = r.out, good = r.ok && !!o && o.token === mine && o.key === key && accept(o);
+          show(good ? { key, state: 'ok', out: o } : { key, state: 'fail', why: r.ok ? '結果的來源或編號不對，待核' : r.why }); return good;
+        });
+      },
+      drop(key, why) { stop(); show({ key, state: 'fail', why }); },
+    };
+  }
+  const api = { LIMIT, revisions, countRevised, budget, source, fresh, allow, rights, creds, run, desk };
   if (node) module.exports = api; else root.S1G = api;
 })(typeof window !== 'undefined' ? window : globalThis);

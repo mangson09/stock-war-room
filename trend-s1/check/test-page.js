@@ -1,0 +1,45 @@
+/*
+ * 示範頁的實際入口測試：真的開瀏覽器、真的背景工作（30z-6）。網頁檔案由測試程式直接交給瀏覽器，不開任何連線。
+ * 用法：unshare -rn node trend-s1/check/test-page.js
+ */
+'use strict';
+const fs = require('fs'), path = require('path'), { chromium } = require('playwright'), root = path.join(process.env.S1DIR ? path.resolve(process.env.S1DIR) : path.join(__dirname, '..'), '..'), BASE = 'http://s1.invalid/trend-s1/';
+let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v || process.argv.includes('--all')) console.log(`${v ? '✓' : '✗ 錯誤'}　Z6　${what}${got == null ? '' : '　→ ' + got}`); };
+(async () => {
+  const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: 390, height: 900 } }), outside = [], errs = []; let slow = 0, tamper = '', jobs = 0;
+  await ctx.route('**/*', r => {
+    const u = new URL(r.request().url()); if (u.host !== 's1.invalid') { outside.push(u.href); return r.abort(); }
+    const f = path.join(root, decodeURIComponent(u.pathname)); if (!f.startsWith(root) || !fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
+    let body = fs.readFileSync(f); const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(f)];
+    if (f.endsWith('demo-job.js')) { jobs++; body = `{const t=Date.now();while(Date.now()-t<${slow});}\n${body}`; if (tamper) body = String(body).replace('{ token, key, ...r, origin: self.S1A.origin(r.card) }', tamper); }
+    return r.fulfill({ status: 200, contentType: type, body });
+  });
+  const p = await ctx.newPage(); await p.addInitScript(() => { const r = Date.now; window.jump = 0; Date.now = () => r() + window.jump; }); p.on('pageerror', e => errs.push(e.message));
+  const st = () => p.evaluate(() => ({ s: document.getElementById('card').dataset.state, k: document.getElementById('card').dataset.key, t: document.getElementById('card').innerText, aged: !!document.querySelector('.aged'), old: !!document.querySelector('#card .old') })), done = (k, s, ms) => p.waitForFunction(([k, s]) => { const d = document.getElementById('card').dataset; return d.key === k && d.state === s; }, [k, s], { timeout: ms || 20000 }), nap = ms => p.waitForTimeout(ms), pick = k => p.click(`.pick button[data-id=${k}]`), source = on => p.evaluate(v => dispatchEvent(new CustomEvent('s1-source', { detail: { on: v } })), on);
+  await p.goto(BASE + 'index.html'); await done('daily', 'ok'); let v = await st();
+  ok('正常：背景算完才顯示，沒有待核橫幅', !v.aged && jobs === 1 && v.t.length > 80);
+  const ids = await p.$$eval('.pick button', l => l.map(x => x.dataset.id)), wide = []; for (const k of ids) { await pick(k); await done(k, 'ok'); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wide.push(k); }
+  ok(`${ids.length} 個情境都算得出來，手機寬度沒有橫捲動`, ids.length === 10 && !wide.length, wide.join());
+  // 換股票：舊的還沒算完
+  await p.reload(); await done('sleep', 'ok'); slow = 1200; await pick('ok'); await nap(100); slow = 0; await pick('cal'); await done('cal', 'ok'); const a = (await st()).t; await nap(1800); v = await st();
+  ok('連續切換：先要求的晚回來，不會蓋掉後要求的', v.k === 'cal' && v.t === a);
+  slow = 1200; await pick('delay'); await nap(200); v = await st(); ok('第一次看的股票還沒算完：不顯示方向和價位，也不留別檔的', v.k === 'delay' && v.s === 'busy' && /計算中/.test(v.t) && !/收盤/.test(v.t), v.t.slice(0, 40)); slow = 0;
+  // 來源停用
+  await pick('read'); await done('read', 'ok'); slow = 1200; await pick('ok'); await pick('read'); await nap(200); await source(false); v = await st(); const w0 = v.t; await nap(1800); const w1 = await st();
+  ok('計算到一半來源停用：結果作廢，標待核，舊警戒照列', v.s === 'fail' && v.aged && v.old && /來源已停用/.test(v.t) && w1.t === w0 && w1.s === 'fail');
+  slow = 0; await pick('cal'); await nap(1500); v = await st(); ok('停用期間換股票：不計算、不當成現況', v.s === 'fail' && v.k === 'cal' && v.aged && /來源已停用/.test(v.t));
+  await source(true); await done('cal', 'ok'); ok('來源恢復：重新算過才恢復顯示', !(await st()).aged);
+  // 逾時
+  slow = 7000; await pick('read'); await done('read', 'fail', 9000); v = await st(); ok('超過 5 秒：真的中止，標逾時待核，舊警戒照列', /逾時/.test(v.t) && v.aged && v.old); const w2 = v.t; await nap(3000); ok('逾時的工作之後不會冒出結果', (await st()).t === w2); slow = 0;
+  // 假結果
+  await pick('fix'); await done('fix', 'ok');
+  for (const [name, t] of [['正式入口以外的卡片（沒有來源標記）', '{ token, key, ...r }'], ['編號不對', '{ token: token - 1, key, ...r, origin: "synthetic" }'], ['別檔的結果', '{ token, key: "ok2", ...r, origin: "synthetic" }'], ['沒有自編標記', '{ token, key, ...r, card: { ...r.card, synthetic: undefined }, origin: "synthetic" }']]) { tamper = t; await pick('fix'); await done('fix', 'fail'); v = await st(); ok(`${name}：不當成現況`, v.aged && /待核/.test(v.t)); }
+  tamper = ''; await pick('fix'); await done('fix', 'ok');
+  // 休眠：把頁面的時鐘往前撥三小時再回到前景
+  await p.evaluate(() => { window.jump += 3 * 3600000; }); slow = 800; await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await nap(150); v = await st(); ok('休眠 3 小時醒來：先標待核、重算，不直接當現況', v.s === 'busy' && v.aged); await done('fix', 'ok'); ok('重算完成後恢復', !(await st()).aged);
+  await pick('fix'); await nap(100); await p.evaluate(() => { window.jump += 60000; }); await done('fix', 'fail'); ok('計算中休眠、醒來才收到結果：用時鐘判逾時，不發布', /逾時/.test((await st()).t)); slow = 0;
+  await pick('ok'); await p.reload(); await done('ok', 'ok'); await p.goto(BASE + 'index.html#不存在'); await p.reload(); await done('daily', 'ok'); ok('重新整理後從頭計算', !(await st()).aged);
+  await p.addInitScript(() => { delete window.Worker; }); await p.reload(); await done('daily', 'fail'); v = await st(); ok('瀏覽器不能開背景工作：待核，不改在畫面上硬算', /不能在背景計算/.test(v.t));
+  ok('沒有任何對外要求、沒有程式錯誤', !outside.length && !errs.length, outside.concat(errs).join());
+  await b.close(); console.log(`\n頁面入口：${n} 項，錯誤 ${bad} 項`); process.exitCode = bad ? 1 : 0;
+})().catch(e => { console.log('測具中斷：' + e.message); process.exit(3); });

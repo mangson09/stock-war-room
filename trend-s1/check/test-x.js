@@ -5,7 +5,7 @@
 const path = require('path'), crypto = require('crypto');
 const dir = process.env.S1DIR ? path.resolve(process.env.S1DIR) : path.join(__dirname, '..'), need = f => require(path.join(dir, f));
 const K = need('bars.js'), C = need('card.js'), Q = need('contract.js'), S = need('sessions.js'), V = need('events.js'), R = need('reconcile.js'), S1A = need('adapter.js'), EV = need('evidence.js'), N = need('alerts.js'), G = need('guard.js'), F = need('fake.js'), { LEAD, mk, feed } = need('cases.js');
-const SG = r => (r.forged ? r : F.sign(r)), A = Object.fromEntries(['assemble', 'diagnose', 'reconcile'].map(k => [k, (r, ...a) => F[k](r.map(SG), ...a)]));
+const SG = ({ forged, ...r }) => (forged ? r : F.sign(r.symbol && !r.market ? { market: 'TWSE', ...r } : r)), A = Object.fromEntries(['assemble', 'diagnose', 'reconcile'].map(k => [k, (r, ...a) => F[k](r.map(SG), ...a)]));
 const T = '2026-12-24', Y = '2026-12-23', at = (h, d) => F.at(d || T, h), sel = F.sel, sha = s => crypto.createHash('sha256').update(s).digest('hex'), OPT = { fixedA: 2, lag: { d1: 180, h1: 5, m15: 5 } };
 let n = 0, bad = 0; const ok = (id, what, v, got) => { n++; if (!v) bad++; if (!v || process.argv.includes('--all')) console.log(`${v ? '✓' : '✗ 錯誤'}　${id}　${what}${got == null ? '' : '　→ ' + got}`); };
 const D0 = LEAD(0.5), HL = D0.concat(mk([102, 103], 0.5));
@@ -35,7 +35,7 @@ const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTi
   ok('X1', '測試入口的卡片永遠帶標記，正式入口不帶；直接呼叫核心的卡片不被承認', fake.synthetic === true && !real.synthetic && S1A.issued(fake) && S1A.issued(real) && !S1A.issued(C.build(F.assemble(r, sel, OPT).inp, NOW)) && !S1A.issued({ ...fake }));
   const reg = z => r.map(x => (x.id === 'fake-contract' ? { ...x, ...z } : x));
   ok('X1', '契約到期、停用時間寫壞、同號兩份、沒有版本：不採用', [{ until: at('09:30') }, { disabled: '昨天' }, { version: undefined }].every(z => why(show(reg(z), NOW)) !== 'ok') && why(show(r.concat({ ...F.CONTRACT }), NOW)) === 'noproof');
-  ok('X1', '契約到期後才收到的資料，證明本身就不成立', !!Q.prove(b, H(T, 0), [F.CONTRACT], null, 'TWSE').src && Q.prove(b, H(T, 0), [{ ...F.CONTRACT, until: at('09:30') }], null, 'TWSE').why === 'noproof');
+  ok('X1', '契約到期後才收到的資料，證明本身就不成立', !!Q.prove(b, H(T, 0), F.plain([F.CONTRACT]), null, 'TWSE').src && Q.prove(b, H(T, 0), F.plain([{ ...F.CONTRACT, until: at('09:30') }]), null, 'TWSE').why === 'noproof');
   const st = EV.ledger(sha, A); byTime(r).filter(x => x.known <= at('11:00')).forEach(x => st.append(x)); st.publish({ sel, now: at('11:01'), code: 'c', opt: OPT, base: 0 });
   ok('X1', '假來源算出的存檔，用正式入口重新載入：不承認', EV.reopen(sha, S1A, st.dump(), 'c').ok === false && EV.reopen(sha, A, st.dump(), 'c').ok === true);
 }
@@ -125,6 +125,6 @@ const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTi
   let shown = '上一份', live = true; const wait = (ms, v) => new Promise(y => setTimeout(() => y(v), ms)), out = await G.run(() => ({ done: wait(60, '晚到的'), kill() {} }), () => 1, 20); if (out.ok) shown = out.out; await wait(80); ok('X5', '逾時後才算完：畫面仍是上一份', shown === '上一份' && !out.ok);
   const rv = await G.run(() => ({ done: wait(20, 'x').then(v => { live = false; return v; }), kill() {} }), () => live, 500); ok('X5', '計算到一半來源被停用：結果作廢', !rv.ok);
   ok('X5', '多個來源狀況分開算：一個停掉不影響另一個', (() => { const a = G.source(), c = G.source(); a.on({ status: 403 }, 0); return a.state === 'stopped' && c.on({ status: 200 }, 0).state === 'ok' && src.state === 'ok'; })());
-  const nets = Object.keys(require('os').networkInterfaces()).filter(x => x !== 'lo'); ok('X5', '沒有禁網就不算驗證過', !nets.length, nets.length ? '這次不是在禁網環境執行，結果無效' : '');
+  const { nets } = require('./net.js')(); ok('X5', '沒有禁網就不算驗證過', !!nets && !nets.length, !nets || nets.length ? '這次不是在禁網環境執行，結果無效' : '');
   console.log(`\nX 補充：${n} 項，錯誤 ${bad} 項`); process.exitCode = bad ? 1 : 0;
 })();

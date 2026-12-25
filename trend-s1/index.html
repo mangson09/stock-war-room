@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
+<!-- 只准讀同一個位置的檔案：共用樣式檔會去外面抓字型，這裡一起擋掉 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; worker-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>多週期趨勢診斷（S1 隔離候選）</title>
 <link rel="stylesheet" href="../war.css">
 <style>
@@ -105,19 +107,42 @@
     if (l.miss) return `<div class="lv"><span class="k">${k}</span><span class="v miss">${esc(l.text)}</span></div>`;
     return `<div class="lv"><span class="k">${k}要看</span><span class="v"><em>${esc(l.label)}收盤</em>${esc(l.reach)}</span><span class="m">${l.dist != null ? `離最近收盤 ${l.dist} 元${l.far ? '，距離較遠' : ''}。` : ''}${esc(l.mean)}。${l.price != null && l.ruleDay ? `價位依 ${+l.ruleDay.slice(5, 7)}/${+l.ruleDay.slice(8)} 的升降單位。` : ''}${l.note ? `<b>${esc(l.note)}</b>` : ''}</span></div>`;
   }
+  // 計算全部在背景做。這一頁只畫「最新那次要求」算完的整張卡，其他情形都不當成現況
+  const src = { ver: 1, on: true }, last = new Map();
+  const spawn = req => { const w = new Worker('demo-job.js'); return { done: new Promise((y, n) => { w.onmessage = e => { w.terminate(); y(e.data); }; w.onerror = e => { e.preventDefault(); w.terminate(); n(new Error('背景計算失敗')); }; w.postMessage(req); }), kill: () => w.terminate() }; };
+  const desk = S1G.desk({
+    spawn, stamp: () => (src.on ? src.ver : null),
+    accept: o => o.origin === 'synthetic' && !o.card.stopped && o.card.synthetic === true,      // 只畫轉接層發出、帶自編資料標記的卡片
+    show(r) {
+      if (r.state === 'ok') last.set(r.key, r.out);
+      const old = last.get(r.key);                                                                // 只留同一檔自己的上一份，不拿別檔的來墊
+      $('card').dataset.state = r.state; $('card').dataset.key = r.key;
+      if (old) { paint(old, r.state === 'ok' ? null : r.state === 'busy' ? '重新計算中' : r.why); return; }
+      view = null; $('card').className = 'box t-wait'; $('cols').innerHTML = '';
+      $('card').innerHTML = `<div class="head">${r.state === 'busy' ? '計算中……' : '待核'}</div><p>${esc(r.state === 'busy' ? '算完以前不顯示方向和價位。' : r.why)}</p>`;
+      $('chart').innerHTML = '<h2>日線收盤走勢</h2><div class="nodata"><b>還沒有可以畫的資料</b></div>';
+    },
+  });
   function show(id) {
     const sc = S1D.SCENES.find(s => s.id === id) || S1D.SCENES[0];
     cur = sc.id;
     document.querySelectorAll('.pick button').forEach(b => { const on = b.dataset.id === cur; b.setAttribute('aria-pressed', on); if (on) { const p = b.parentNode; p.scrollLeft = b.offsetLeft - (p.clientWidth - b.offsetWidth) / 2; } });
-    const { card: c, alerts, fresh } = S1D.build(sc);
-    // 只畫轉接層發出的卡片，而且要帶自編資料的標記
-    if (c.stopped || !S1A.issued(c) || !c.synthetic) { $('card').textContent = '資料來源不合規定，已停止。'; $('chart').textContent = ''; return; }
     $('say').textContent = sc.say;
+    desk.ask(cur);
+  }
+  // 來源狀態改變：停用就中止計算、現況待核，舊警戒照列；恢復或有新資料就重算
+  addEventListener('s1-source', e => { src.ver++; src.on = e.detail.on; if (src.on) desk.ask(cur); else desk.drop(cur, '來源已停用，待核'); });
+  // 休眠或切到別的分頁太久，醒來先標「待檢查」再重算
+  let tick = Date.now();
+  const wake = () => { if (document.hidden) { tick = Date.now(); return; } const f = S1G.fresh({ now: Date.now(), tick, source: 'ok', got: true, proof: true }); tick = Date.now(); if (!f.live) { src.ver++; desk.drop(cur, f.state); desk.ask(cur); } };
+  document.addEventListener('visibilitychange', wake); addEventListener('pageshow', wake); addEventListener('focus', wake);
+  function paint({ card: c, alerts, fresh }, hold) {
+    if (hold) fresh = { live: false, state: hold };
     view = c;
     const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}　<b>${esc(t)}</b></span>`;
     const tone = c.chips.d1[1];
     $('card').className = 'box' + (c.risk ? ' t-risk' : tone === 'wait' ? ' t-wait' : '');
-    $('card').innerHTML = `${fresh.live ? '' : `<div class="hold"><b>${esc(fresh.state)}</b>　下面是上次的判斷，還沒重新檢查，不代表現在。</div>`}<div class="${fresh.live ? '' : 'aged'}"><div class="chips">${chip('日線', c.chips.d1)}${chip('60 分鐘', c.chips.h1)}</div>
+    $('card').innerHTML = `${fresh.live ? '' : `<div class="hold"><b>${esc(fresh.state)}</b>　下面是上次的判斷，不代表現在。</div>`}<div class="${fresh.live ? '' : 'aged'}"><div class="chips">${chip('日線', c.chips.d1)}${chip('60 分鐘', c.chips.h1)}</div>
       <div class="head">${esc(c.headline)}</div>
       ${level('轉好', c.good)}
       ${c.price ? `<div class="lv now"><span class="k">最近收盤</span><span class="v">${esc(c.price.text)} 元</span><span class="m">${esc(c.price.note)}</span></div>` : ''}
@@ -135,6 +160,7 @@
 
   // 日線收盤走勢：藍線是日線收盤，白點是最近一根收完的 60 分鐘收盤，虛線是本次條件
   function draw() {
+    if (!view) return;
     const c = view, d = c.raw.d, all = d.bars.map((b, i) => ({ v: b.c / 1e8, t: d.seq[i].end })), part = d.ref && !d.stale && !d.ref.stale ? d.ref.bars.map((b, i) => ({ v: b.c / 1e8, t: d.ref.seq[i].end })) : [],
       room = Math.max(20, 75 - part.length), old = all.slice(-room), hole = part.length ? 3 : 0, pts = old.concat(part.slice(-75)), m = old.length, n = pts.length + hole, gap = d.sn.code === 'pending';
     if (!old.length) { $('chart').innerHTML = '<h2>日線收盤走勢</h2><div class="nodata"><b>日線待核</b>沒有可信的日線資料，所以不畫圖，也不用 60 分鐘代替。</div>'; return; }

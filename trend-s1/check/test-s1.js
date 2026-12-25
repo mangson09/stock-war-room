@@ -7,7 +7,7 @@ const path = require('path'), crypto = require('crypto'), fs = require('fs'), { 
 const dir = process.env.S1DIR ? path.resolve(process.env.S1DIR) : path.join(__dirname, '..'), need = f => require(path.join(dir, f));
 const E = need('engine.js'), K = need('bars.js'), C = need('card.js'), Q = need('contract.js'), S = need('sessions.js'), V = need('events.js'), R = need('reconcile.js'), S1A = need('adapter.js'), EV = need('evidence.js'), N = need('alerts.js'), G = need('guard.js'), F = need('fake.js'), X = need('demo.js'), { LEAD, LEAD_L2, mk, feed } = need('cases.js');
 // 測試裡改過內容的紀錄要重算指紋；forged 的不重算，用來測假證明
-const SG = r => (r.forged ? r : F.sign(r)), A = { weekdays: S1A.weekdays, ...Object.fromEntries(['assemble', 'diagnose', 'reconcile'].map(k => [k, (r, ...a) => F[k](r.map(SG), ...a)])) };
+const SG = ({ forged, ...r }) => (forged ? r : F.sign(r.symbol && !r.market ? { market: 'TWSE', ...r } : r)), A = { weekdays: S1A.weekdays, ...Object.fromEntries(['assemble', 'diagnose', 'reconcile'].map(k => [k, (r, ...a) => F[k](r.map(SG), ...a)])) };
 const T = '2026-12-24', Y = '2026-12-23', at = (h, d) => F.at(d || T, h), sel = F.sel, sha = s => crypto.createHash('sha256').update(s).digest('hex'), OPT = { fixedA: 2, lag: { d1: 180, h1: 5, m15: 5 } };
 let n = 0, bad = 0; const seen = new Set(), clone = v => JSON.parse(JSON.stringify(v));
 const ok = (id, what, v, got) => { n++; seen.add(id); if (!v) bad++; if (!v || process.argv.includes('--all')) console.log(`${v ? '✓' : '✗ 錯誤'}　${id}　${what}${got == null ? '' : '　→ ' + got}`); };
@@ -240,7 +240,7 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
 // ── V5 隔離、上限、逾時（要等計時器）──
 (async () => {
   let blocked = false; try { await fetch('https://example.com', { signal: AbortSignal.timeout(4000) }); } catch (e) { blocked = true; }
-  ok('V5-1', '故意對外連線：被環境擋下', blocked && !Object.keys(require('os').networkInterfaces()).some(x => x !== 'lo'), blocked ? '' : '要用 unshare -rn 執行');
+  ok('V5-1', '故意對外連線：被環境擋下', blocked && (z => !!z.nets && !z.nets.length)(require('./net.js')()), blocked ? '' : '要用 unshare -rn 執行');
   const W = [{ host: 'ok.example', path: '/data/' }]; ok('V5-2', '跳轉、內網、正式 Worker、寫入方法、路徑變形：都拒絕；S1 名單是空的', G.allow(W, 'GET', 'https://ok.example/data/a') && !G.allow(W, 'GET', 'https://ok.example/data/a', true) && ['https://10.0.0.1/data/a', 'https://localhost/data/a', 'https://stock-proxy.example.workers.dev/data/a', 'http://ok.example/data/a', 'https://ok.example/data/%2e%2e/x', 'https://ok.example/data/../secret', 'https://ok.example:8443/data/a', 'https://u:p@ok.example/data/a'].every(u => !G.allow(W, 'GET', u)) && !G.allow(W, 'POST', 'https://ok.example/data/a') && !G.allow([], 'GET', 'https://ok.example/data/a'));
   ok('V5-3', '發現正式憑證：啟動前就看得出來，只報名稱', G.creds({ BOT_TOKEN: 'zz', MAKE_WEBHOOK_URL: 'a', PATH: '/bin' }).join() === 'BOT_TOKEN,MAKE_WEBHOOK_URL' && !G.creds({ PATH: '/bin' }).length);
   const key = 'FAKEKEY_abcdefghijklmnopqrstuvwxyz0123456789', msg = EV.scrub(`GET https://x.example/a?apikey=${key}&s=1 x-api-key: ${key} Authorization: Bearer ${key} body ${key}`); ok('V5-4', '錯誤訊息裡找不到假金鑰與參數', !msg.includes('FAKEKEY') && !/s=1/.test(msg), msg);

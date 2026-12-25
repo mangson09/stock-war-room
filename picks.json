@@ -314,8 +314,22 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 12.3,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 225,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -7.92,
+        "hi": 1.11,
+        "lo": -7.33,
+        "idx": 1.55
+       }
+      ],
+      "first": null,
+      "firstDay": null,
+      "plan": null
      }
     },
     {
@@ -336,8 +350,22 @@
      "targetFrom": "前波高點",
      "atr": 1.86,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 53.3,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -0.21,
+        "hi": 2.63,
+        "lo": -6,
+        "idx": 1.55
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 2.04
      }
     },
     {
@@ -358,8 +386,22 @@
      "targetFrom": "前波高點",
      "atr": 0.97,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 22.5,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": -1.25,
+        "hi": 4.89,
+        "lo": -3.56,
+        "idx": 1.55
+       }
+      ],
+      "first": "gapup",
+      "firstDay": 1,
+      "plan": null
      }
     },
     {
@@ -380,8 +422,22 @@
      "targetFrom": "前波高點",
      "atr": 6.47,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-24",
+      "entry": 90.4,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-24",
+        "ret": 9.37,
+        "hi": 9.96,
+        "lo": 0,
+        "idx": 1.55
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 4.84
      }
     }
    ]
@@ -468,6 +524,6 @@
    ]
   }
  ],
- "updated": "2026-12-24T19:41:58.551Z",
+ "updated": "2026-12-25T03:22:28.212Z",
  "lastDate": "2026-12-24"
 }

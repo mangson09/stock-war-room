@@ -62,6 +62,10 @@
     // 證明比行情晚到：那一刻起才算數，不倒填
     const lateProof = mine.filter(r => r.type === 'proof').map(p => { const b = mine.find(r => r.type === 'bars' && r.id === p.bars); return b && !b.proof && p.known >= b.known ? { ...b, id: `${b.id}+${p.id}`, known: p.known, got: b.known, proof: p.proof, gone: Math.max(p.known, Math.min(...[goneOf(b), goneOf(p)].map(t => (num(t) ? t : Infinity)))), late: b } : null; }).filter(Boolean);
 
+    const sessTimes = day => recs.filter(r => r.type === 'session' && r.market === market && (r.symbol == null || r.symbol === symbol) && (r.day ? r.day === day : r.from <= day && day <= r.to)).map(r => r.known);
+    // 尾棒（有價格的、無成交的都一樣）的證明綁著某一筆場次。適用的場次換了一筆（就算收盤時間一樣）、改版或收盤時間改了，都證明不了兩者相同，從那一刻起失效，等新的證明
+    const movedAt = (r, v) => { const a = sess(r.day, r.known); return sessTimes(r.day).filter(t => t > r.known).filter(t => { const q = sess(r.day, t); return !(q.state === 'closed' && q.close === v.end && q.id === a.id && q.id === r.proof.closing); }); };
+
     // ── 收到的棒 ──
     const slotOf = (day, tf, ms) => {
       const list = K.slotsOf(day, tf), tail = list[list.length - 1];
@@ -84,7 +88,7 @@
       groups.forEach(g => {
         const day = r.day, tails = K.slotsOf(day, r.tf), isTail = tails[tails.length - 1].start === g.s.start, se = sess(day, r.known), slot = { ...g.s, tail: isTail, end: isTail && se.state === 'closed' ? se.close : g.s.end };
         const p0 = Q.prove(r, slot, contracts, se, market, hashOf(r)), p = p0.src && loose.has(r) ? { why: 'noproof' } : p0; if (p.violation) { flag(r, p.why); return; }
-        const base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(p.src && p.rev != null ? { rev: p.rev } : {}), ...(p.src ? { by: p.terms.publisher, basis: p.terms.basis } : {}), ...(r.snapshot != null ? { snapshot: r.snapshot } : {}), ...(num(gone) ? { gone } : {}) };
+        const ends = p.src && isTail ? [gone, ...movedAt(r, slot)].filter(num) : [gone].filter(num), base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(p.src && p.rev != null ? { rev: p.rev } : {}), ...(p.src ? { by: p.terms.publisher, basis: p.terms.basis } : {}), ...(r.snapshot != null ? { snapshot: r.snapshot } : {}), ...(ends.length ? { gone: Math.min(...ends) } : {}) };
         const cell = y => { const v = ['h', 'l', 'c'].map(k => Q.price(y[k])); return v.some(q => q.bad) ? { h: NaN, l: NaN, c: NaN } : v.some(q => q.none) ? null : { h: v[0].n, l: v[1].n, c: v[2].n }; };
         // 收盤撮合有兩個不同時間，分不出是不是同一筆：不擇一
         const times = new Set(g.close.map(z => z.ms)), odd = badTime ? true : g.stray || times.size > 1 ? 'slot' : null;
@@ -118,20 +122,25 @@
     // 無成交、永久缺都要重新核對條件，不能只憑一筆紀錄說了算
     const slotAt = (r, t) => { const l = K.slotsOf(r.day, r.tf), v = l.find(x => x.start === r.start), se = sess(r.day, t), tail = v && l[l.length - 1] === v; return v && { ...v, tail, end: tail && se.state === 'closed' ? se.close : v.end }; };
     // 無成交不是「確認過一次就永遠算數」。每一筆都有有效期間：證明撤回、契約停用或到期、尾棒的場次更正，從那一刻起失效；以前的回看不變
-    const sessTimes = day => recs.filter(r => r.type === 'session' && r.market === market && (r.symbol == null || r.symbol === symbol) && (r.day ? r.day === day : r.from <= day && day <= r.to)).map(r => r.known);
     const quiet = Object.fromEntries(TFS.map(tf => [tf, {}]));
     mine.filter(r => r.type === 'noTrade' && quiet[r.tf]).forEach(r => {
       const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market, hashOf(r)); if (!v || !R.noTrade(v, p, r.volume, cls, r.rows).ok) return;
-      const moved = v.tail ? sessTimes(r.day).filter(t => t > r.known && !(q => q.state === 'closed' && q.close === v.end)(sess(r.day, t))) : [], ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num);
+      const moved = v.tail ? movedAt(r, v) : [], ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num);
       (quiet[r.tf][r.start] = quiet[r.tf][r.start] || []).push([r.known, ends.length ? Math.min(...ends) : null]); used.push({ tf: r.tf, start: r.start, contract: p.contract });
     });
     halts();
     /*
      * 永久缺：人工確認只是最後一步，前面要有至少三筆各自獨立、收件端蓋章的重抓收據（編號、時間、範圍、結果、當時健康、回應指紋），確認紀錄逐筆列出編號。
-     * 判斷時看「當時全部的收據」，不是只看被列出來的：漏列一筆抓到資料的，也不能成立
+     * 湊數的只有列出來的那幾筆；反證看「當時全部的收據」：漏列一筆抓到資料的、最後一次是壞的，都不能成立。
+     * 確認當時成立還不夠，現在也要成立：收據後來被撤回、之後又抓到資料、日曆或場次改了，從知道的那一刻起不再算永久缺。以前的回看不變
      */
-    const triesAt = (r, v) => { const l = mine.filter(x => x.type === 'try' && x.tf === r.tf && x.known <= r.known && x.from <= v.start && x.to >= v.end && x.reply && !(goneOf(x) != null && goneOf(x) <= r.known)), ids = new Set(l.map(x => x.id)), said = Array.isArray(r.tries) ? r.tries : []; return ids.size === l.length && new Set(said).size === said.length && said.length >= 3 && said.every(id => ids.has(id)) ? l.map(x => ({ ...x, at: x.known })) : []; };
-    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf && alive(r)).filter(r => { const v = slotAt(r, r.known); return v && R.lost(v, R.lostReady(v, triesAt(r, v), cal.at(r.known).days, r.known, d => { const q = sess(d, r.known); return q.state === 'closed' ? q.close : null; }), r.by, r.known).ok; }).map(r => [r.start, r.known]));
+    const lostAt = (r, t) => {
+      const v = slotAt(r, t), said = Array.isArray(r.tries) ? r.tries : []; if (!v || new Set(said).size !== said.length || said.length < 3) return false;
+      const l = mine.filter(x => x.type === 'try' && x.tf === r.tf && x.from <= v.start && x.to >= v.end && x.known <= t && !(goneOf(x) != null && goneOf(x) <= t)).map(x => ({ ...x, at: x.known })), then = l.filter(x => x.known <= r.known), ids = new Map(then.map(x => [x.id, x]));
+      if (ids.size !== then.length || !said.every(id => ids.has(id) && ids.get(id).reply) || l.some(x => x.known > r.known && x.kind === 'data' && x.hit === true)) return false;
+      return R.lost(v, R.lostReady(v, said.map(id => ids.get(id)), cal.at(t).days, r.known, d => { const q = sess(d, t); return q.state === 'closed' ? q.close : null; }, then), r.by, r.known).ok;
+    };
+    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf && alive(r) && lostAt(r, r.known) && (now === Infinity || lostAt(r, now))).map(r => [r.start, r.known]));
     const make = tf => {
       const start = base[tf], from = K.dayMs(start), checked = {};
       mine.filter(r => r.type === 'checked' && r.tf === tf && alive(r)).forEach(r => { (checked[r.start] = checked[r.start] || []).push(r.known); });
@@ -161,14 +170,15 @@
       const lone = x => { const fine = new Set(m.filter(y => y.r.bar && y.s.start >= x.s.start && y.s.start < x.s.end).flatMap(y => cell('m15', y.s, y.r.bar)).map(b => b.by)); return new Set(cell('h1', x.s, x.r.bar).map(b => b.by).filter(b => !fine.has(b))).size >= 2; };
       const full = l => se.state === 'closed' && l.every(x => x.r.bar || x.r.skip), H = rows(h, lone), M = rows(m), use = [d.bar].concat(H, M).filter(b => b && b.ev), bases = new Set(use.map(b => b.basis));
       const odd = d.why === 'conflict' || (d.skip && H.concat(M).some(b => !b.skip));                                    // 官方自己矛盾，或官方說整天沒成交、分鐘卻有成交
-      const o = R.day({ official: d.bar ? 'ok' : odd ? 'conflict' : 'none', d: d.bar, h: H, m: M, scope: bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed', full: { h1: full(h), m15: full(m) } });
+      const o = R.day({ official: d.bar ? 'ok' : odd ? 'conflict' : d.skip ? 'quiet' : 'none', d: d.bar, h: H, m: M, scope: bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed', full: { h1: full(h), m15: full(m) } });
       if (o.status === 'official-conflict' || o.status === 'scope') { o.h1 = K.slotsOf(day, 'h1')[0].start; o.m15 = K.slotsOf(day, 'm15')[0].start; }
-      return quick ? o : { ...o, basis: Q.sha256(Q.stable(use.map(b => [b.start || b.slot && b.slot.start, b.ev, b.h, b.l, b.c]).concat([[d.why || null, d.skip ? 1 : 0]]))) };
+      return quick ? o : { ...o, basis: Q.sha256(Q.stable([[d, ...h.map(x => x.r), ...m.map(x => x.r)].map(r => (r.bar ? [r.bar.ev, r.bar.h, r.bar.l, r.bar.c] : r.skip ? 'skip' : r.why)), [se.state, se.close, se.id, se.known]])) };      // 每一根的答案（含無成交、缺、矛盾）和場次的有效版本，改一樣就不是同一份證據
     };
     /*
      * 擋下來不等人：證據一到就比，看得出矛盾的那一刻就停，不管有沒有對帳紀錄。
      * 對帳紀錄 {type:'recon', v, supersedes, day, known, h1, m15, status, basis} 只是「這個時間核對過」的留痕，結論照上面重算；寫的跟算的不同就是假的，停下。
-     * 解除比擋下嚴：要整天到齊、跟官方日線相符，而且有一筆對帳紀錄核對的正是現在這一份證據（basis 相同）。結果是空的、還沒到齊、資料又變過，都不能解除。版本接不起來就整天停
+     * 解除比擋下嚴：要整天到齊、跟官方日線相符，而且有一筆對帳紀錄核對的正是現在這一份證據（basis 相同），還要是證據最後一次變動以後才核對的。
+     * 數字繞一圈又回到原樣，衝突以前那筆舊紀錄不能拿來解除。結果是空的、還沒到齊、資料又變過，也不能解除。版本接不起來就整天停
      */
     const recons = new Map(), logs = S.group(mine.filter(r => r.type === 'recon'), r => r.day), dirty = new Map();
     // 每一天：有沒有分鐘資料、有沒有哪一根變過、哪些時間證據有變
@@ -180,12 +190,12 @@
       // 每一根都只收過一個版本、現在算起來沒有矛盾：之前也不會有，不用逐刻重算
       if (!l.length && !q.many && sessTimes(day).length <= 1) { const o = dayCheck(day, now, true); if (o.h1 == null && o.m15 == null) return; }
       const open = { h1: null, m15: null }, shut = (tf, t) => { if (open[tf]) { open[tf].until = t; open[tf] = null; } }, stop = (tf, from, t) => { const f = open[tf] ? Math.min(open[tf].from, from) : from; if (open[tf] && open[tf].from === f) return; shut(tf, t); open[tf] = { from: f, at: t, why: 'recon' }; blocks[tf].push(open[tf]); };
-      let seen = null;
+      let seen = null, was = null, turned = -Infinity;      // turned：這一天的證據最後一次改變是幾點
       [...new Set([...q.at, ...sessTimes(day), ...l.map(r => r.known)])].filter(t => t <= now).sort((a, b) => a - b).forEach(t => {
         const c = Q.chainAt(l, t); if (c.why) { ['h1', 'm15'].forEach(tf => stop(tf, K.slotsOf(day, tf)[0].start, t)); seen = 'mismatch'; return; }
-        const r = c.at, o = dayCheck(day, t, !r);
+        const r = c.at, o = dayCheck(day, t, !l.length); if (o.basis !== was) { was = o.basis; turned = t; }
         if (r && r.known === t && (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15)) { flag(r, 'recon'); return; }
-        const same = !!r && r.basis === o.basis;
+        const same = !!r && r.basis === o.basis && r.known >= turned;
         ['h1', 'm15'].forEach(tf => { if (o[tf] != null) stop(tf, o[tf], t); else if (o.clear[tf] && same) shut(tf, t); });
         seen = open.h1 || open.m15 ? (o.status === 'official-conflict' || o.status === 'scope' ? o.status : 'mismatch') : same ? o.status : null;      // 核對過之後資料又變了：回到「還沒對帳」
       });

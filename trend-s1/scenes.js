@@ -13,7 +13,7 @@
     const recs = [F.symbol({ d1: use[0], h1: T0, m15: T0 }), F.OFFICIAL, ...F.checks(use[0], T0, 0), F.calendar('2026-12-28', 'open', { known: 0, confirmed: false }), F.calendar('2026-12-25', 'closed', { known: 0 }), ...use.flatMap((d, i) => [F.calendar(d, 'open'), F.session(d), F.bars('d1', d, [{ t: d, h: bars[i].h, l: bars[i].l, c: bars[i].c }], at('15:00', d))])].map((x, i) => (x.id ? x : { ...x, id: 'r' + i })), opt = { fixedA: 2 };
     const l = EV.ledger(Q.sha256, F); recs.forEach(r => l.append(r)); const p = l.publish({ sel: F.sel, now, code: Q.RULES, opt, base: 0 }); if (!p.ok) throw new Error(p.why);
     const d = JSON.parse(l.dump()); mess(d.body); d.sum = Q.sha256(Q.stable(d.body)); const o = EV.reopen(Q.sha256, F, JSON.stringify(d), Q.RULES);
-    return { recs, now, opt, alerts: o.history, fresh: { state: o.status === 'unanchored' ? '存檔還沒核對' : '警戒歷史讀不回來', live: false } };
+    return { recs, now, opt, alerts: o.history, anchor: o.status, fresh: { state: o.status === 'unanchored' ? '存檔還沒核對' : '警戒歷史讀不回來', live: false } };
   };
   const SCENES = [
     { id: 'daily', name: '只有日線', say: '分鐘線的來源沒有保證「這根已收完」，所以只用日線。先前記下的 60 分鐘警戒仍然列出來。', make() { const s = scene('lost'); return { ...s, recs: noDeal(s.recs), steps: [[s.recs, at('10:05')]] }; } },
@@ -37,19 +37,40 @@
     { id: 'reopen', name: '重新載入，還沒核對', say: '存檔讀得回來，可是沒有另外存的核對碼，不知道是不是被換成舊的。警戒照列，但不當成現在的狀況。', make: () => saved(() => {}) },
   ];
   /*
-   * 一張卡依賴的每一種資料各有版本：行情、契約、級距、場次、公告、警戒、規則。畫面和背景各自算一次，全部相同才採用。
-   * feed 是這一次的更新證據 {seq 第幾次取得, at 幾點取得, data 資料內容第幾版}。級距和契約直接算內容指紋
+   * 發布端自己的帳（book.js）：每個情境的截止時間、每一步用到的紀錄指紋、警戒清單指紋、卡片指紋、存檔核對狀態、能不能當現況。
+   * 它代表「另外存放的錨」，不是背景這一次算出來的，所以背景第一次就交錯的東西也看得出來。由 check/make-book.js 產生，測試會核對沒有過期
    */
-  const versions = (id, feed) => ({ quotes: `${id}#${feed.data}`, session: `${id}#${feed.data}`, events: `${id}#${feed.data}`, alerts: `${id}#${feed.data}`, proof: `${feed.seq}@${feed.at}`, contract: Q.sha256(Q.stable([F.CONTRACT, F.OFFICIAL, F.ISSUERS])), ticks: Q.sha256(Q.stable(S.TICKS)), rules: Q.RULES });
+  const BOOK = get('./book.js', 'S1BOOK'), sign = v => Q.sha256(Q.stable(v)), KIND = { quotes: ['bars', 'noTrade', 'proof', 'try', 'lost', 'checked', 'withdraw', 'recon'], session: ['session', 'calendar', 'symbol'], events: ['event', 'check'] };
+  /*
+   * 一張卡依賴的每一種資料各有版本：行情、場次、公告、警戒、存檔狀態、截止時間、更新證據、契約、級距、規則。畫面用自己的帳算，背景用真正拿來算的紀錄算，全部相同才採用。
+   * feed 是這一次的更新證據 {seq 第幾次取得, at 幾點取得, data 資料內容第幾版}。marks 沒給就用發布端的帳
+   */
+  const versions = (id, feed, marks) => { const m = marks || BOOK[id] || {}, v = k => (m[k] ? `${m[k]}#${feed.data}` : null); return { quotes: v('quotes'), session: v('session'), events: v('events'), alerts: v('alerts'), anchor: m.anchor || null, until: m.now || null, proof: `${feed.seq}@${feed.at}`, contract: sign([F.CONTRACT, F.OFFICIAL, F.ISSUERS]), ticks: sign(S.TICKS), rules: Q.RULES }; };
   // 組裝、診斷、警戒都站在同一個時間 t，用同一份紀錄；算完整份才交出去
   function build(sc) {
-    const { recs, now, opt, steps, read, fresh, alerts } = sc.make(), one = (r, t) => { const o = { ...opt, now: t }; return [F.diagnose(r, F.sel, t, o), F.assemble(r, F.sel, o).inp]; }; let reg = null, card = null;
-    (steps || []).concat([[recs, now]]).forEach(([r, t]) => { const [c, inp] = one(r, t); card = c; reg = N.update(reg, c, inp, t).reg; });
+    F.reset();
+    const { recs, now, opt, steps, read, fresh, alerts, anchor } = sc.make(), one = (r, t) => { const o = { ...opt, now: t }; return [F.diagnose(r, F.sel, t, o), F.assemble(r, F.sel, o).inp]; }, all = (steps || []).concat([[recs, now]]); let reg = null, card = null;
+    all.forEach(([r, t]) => { const [c, inp] = one(r, t); card = c; reg = N.update(reg, c, inp, t).reg; });
     if (read) Object.keys(reg.rounds).forEach(k => { reg = N.note(reg, k, '示範', ['notes:write'], now).reg; });
-    // print：真正拿來算的紀錄合起來的指紋。同一版卻算出不同指紋，代表版本號不可信
-    const print = Q.sha256(recs.map(r => `${r.id}|${r.known}|${r.stamp ? r.stamp.seal : Q.stable(r)}`).join());
-    return { card, alerts: alerts || N.view(reg), fresh: fresh || { state: '正常', live: true }, now, print };
+    // 每一步真正拿來算的紀錄都算進指紋，包含先前的步驟；警戒清單和能不能當現況也各有指紋
+    const list = alerts || N.view(reg), show = fresh || { state: '正常', live: true }, part = k => sign(all.map(([r, t]) => [t, r.filter(x => KIND[k].includes(x.type)).map(x => (x.stamp ? x.stamp.seal : x))]));
+    const marks = { now, quotes: part('quotes'), session: part('session'), events: part('events'), alerts: sign(list), card: sign(EV.digest(card)), anchor: anchor || 'live', fresh: sign(show) };
+    return { card, alerts: list, fresh: show, now, marks, print: sign(marks) };
   }
-  const api = { SCENES, build, versions };
+  /*
+   * 發布端驗收整包結果（畫面呼叫，不用重跑診斷）。回傳 null 可以用，否則是原因。
+   * 內容由這裡重新算指紋去對自己的帳，不看結果包自己怎麼說；沒核對過的、讀不回來的，一律不能當現況
+   */
+  function verify(o, feed) {
+    const m = BOOK[o.key], c = o.card; if (!m || !c || !o.alerts || !o.fresh || !feed) return 'missing';
+    if (!o.versions || Q.stable(o.versions) !== Q.stable(versions(o.key, feed))) return 'version';
+    if (o.now !== m.now || !c.raw || !c.raw.d || c.raw.d.now !== m.now || c.raw.h.now !== m.now) return 'cutoff';
+    if (sign(o.alerts) !== m.alerts) return 'alerts';
+    if (sign(o.fresh) !== m.fresh || (o.fresh.live === true && (m.anchor !== 'live' || o.alerts.unknown || o.alerts.unverified))) return 'live';
+    if (o.print !== sign(m)) return 'print';
+    // 卡片和警戒清單要是同一次算的：卡片上亮著的每一輪清單裡都要有，清單寫「亮著」的卡片上也要有。歷史不明的那種清單本來就可能不完整
+    const on = new Set(N.active(c).map(a => a.key)), has = new Set(o.alerts.rows.map(r => r.key)); return !o.alerts.unknown && ([...on].some(k => !has.has(k)) || o.alerts.rows.some(r => r.state === '亮著' && !on.has(r.key))) ? 'rounds' : sign(EV.digest(c)) !== m.card ? 'card' : null;
+  }
+  const api = { SCENES, build, versions, verify, BOOK, pack: o => sign([EV.digest(o.card), o.alerts, o.fresh, o.now, o.print]) };
   if (node) module.exports = api; else root.S1D = api;
 })(typeof window !== 'undefined' ? window : globalThis);

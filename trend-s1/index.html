@@ -54,7 +54,7 @@
   .say { margin: -4px 0 16px; font-size: 15px; color: #cbd5e1; max-width: 46em; text-wrap: pretty; }
   .old { border-top: 1px solid var(--border); padding: 10px 0; font-size: 15px; font-weight: 700; color: #fecaca; } .old span { display: block; font-size: 13px; font-weight: 500; color: var(--text2); }
   .hold { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 15px; }
-  .aged { opacity: .55; }
+  .aged { opacity: .78; }
   .asof { font-size: 13px; color: var(--text2); margin-bottom: 6px; } .asof b { color: #fcd34d; font-weight: 500; } .cols .asof { grid-column: 1 / -1; }
   .foot { margin-top: 24px; font-size: 13px; color: var(--text2); }
   @media (max-width: 760px) {
@@ -97,6 +97,7 @@
 <script src="fake.js"></script>
 <script src="demo.js"></script>
 <script src="cases.js"></script>
+<script src="book.js"></script>
 <script src="scenes.js"></script>
 <script>
 {
@@ -116,10 +117,10 @@
   const spawn = req => { const w = new Worker('demo-job.js'); return { done: new Promise((y, n) => { w.onmessage = e => { w.terminate(); y(e.data); }; w.onerror = e => { e.preventDefault(); w.terminate(); n(new Error('背景計算失敗')); }; w.postMessage({ ...req, feed: src.feed }); }), kill: () => w.terminate() }; };
   const desk = S1G.desk({
     spawn, stamp: () => (src.on && !aged() ? src.ver : null),
-    // 只畫轉接層發出、帶自編資料標記的卡片；背景用的每一種資料版本都要跟畫面這邊相同；同一版的內容指紋也不能變
+    // 只畫轉接層發出、帶自編資料標記的卡片；整包結果由畫面拿自己的帳核對（S1D.verify），不看結果自己怎麼說；同一版資料，整包內容也不能變
     accept(o) {
-      if (o.origin !== 'synthetic' || o.card.stopped || o.card.synthetic !== true || aged() || !o.versions || S1C.stable(o.versions) !== S1C.stable(S1D.versions(o.key, src.feed))) return false;
-      const k = `${o.key}#${src.feed.data}`; if (!o.print || (prints.has(k) && prints.get(k) !== o.print)) return false; prints.set(k, o.print); return true;
+      if (o.origin !== 'synthetic' || o.card.stopped || o.card.synthetic !== true || aged() || S1D.verify(o, src.feed) !== null) return false;
+      const k = `${o.key}#${src.feed.data}`, p = S1D.pack(o); if (prints.has(k) && prints.get(k) !== p) return false; prints.set(k, p); return true;
     },
     show(r) {
       if (r.state === 'ok') last.set(r.key, { ...r.out, seq: src.feed.seq });

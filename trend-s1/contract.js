@@ -9,7 +9,7 @@
   // 正式核准的來源表。空的：S1 沒有任何來源可以證明終值。只能改程式、經 Manson 核准才會增加，資料裡自己帶來的契約一律不收
   const REGISTRY = Object.freeze([]);
   // 規則和程式的版本。畫面和背景各自載入一份，兩邊不同（例如其中一邊拿到舊的快取）就不採用結果
-  const RULES = 's1-v1.0-30zb';
+  const RULES = 's1-v1.0-30zd';
 
   // SHA-256（瀏覽器和 Node 共用，不靠外部套件）
   const RK = [], H0 = []; for (let n = 2; RK.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) { p = false; break; } if (p) { const f = x => ((x - Math.floor(x)) * 4294967296) | 0; if (H0.length < 8) H0.push(f(Math.sqrt(n))); RK.push(f(Math.cbrt(n))); } }
@@ -133,12 +133,13 @@
 
   /*
    * 中介紀錄（商品、日曆、場次、公司事件、核對範圍、對帳、人工確認）也要有核准的發出者蓋章，不能因為欄位齊全就相信。
-   * 發出者登錄在同一張來源表：{kind:'issuer', id, version, types 能發哪些紀錄, markets、symbols? 能管哪些市場和商品, from、until? 有效期間, disabled? 停用時間, person? 代表哪個人, approvedBy, verify}。
+   * 發出者登錄在同一張來源表：{kind:'issuer', id, version, types 能發哪些紀錄, markets 能管哪些市場, symbols 能管哪些商品（null＝全市場，要明寫）, from、until? 有效期間, disabled? 停用時間, person? 代表哪個人, approvedBy, verify}。
    * 回傳 ok 可以用、forged 沒蓋章或章不對、scope 章是真的但沒有權限發這種紀錄、expired 發出時不在有效期間、off 站在 t 已經停用
    * 停用跟到期不同：到期只是不能再發新的；停用是不再相信這個發出者，從那一刻起它發過的全部不算（停用以前的回看不變）
    */
   const FACTS = ['symbol', 'calendar', 'session', 'event', 'check', 'recon', 'withdraw'], HUMAN = ['lost', 'checked'], INTAKE = ['bars', 'noTrade', 'proof', 'try'];
-  const within = (c, market, symbol) => (!c.markets || c.markets.includes(market)) && (!c.symbols || symbol == null || c.symbols.includes(symbol));
+  // 限定商品的權限管不到整個市場：紀錄沒寫商品（全市場的場次、日曆、核對範圍）時，要明寫 symbols: null 才算有全市場權限
+  const within = (c, market, symbol) => (!c.markets || c.markets.includes(market)) && (symbol == null ? c.symbols === null : !c.symbols || c.symbols.includes(symbol));
   function stamped(r, issuers, t, hash) {
     const s = r.stamp, l = s ? issuers.filter(x => x.id === s.issuer && x.version === s.version) : [], c = l.length === 1 ? l[0] : null, text = () => (INTAKE.includes(r.type) ? intakeText(r, hash) : stampText(r));
     if (!c || !c.version || c.approvedBy !== 'Manson' || typeof c.verify !== 'function' || c.verify(text(), s.seal) !== true) return 'forged';

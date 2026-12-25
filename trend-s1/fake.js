@@ -36,7 +36,7 @@
     const hash = Q.contentHash(r), p = r.proof && { ...r.proof, ...(r.type === 'proof' ? {} : { hash }) }, x = { ...r, ...(p ? { proof: { ...p, seal: SEAL(p.publisher, Q.sealText(p)) } } : {}), stamp: { issuer: 'fake-intake', version: '1' } };
     return { ...x, stamp: { ...x.stamp, seal: SEAL('fake-intake', Q.intakeText(x, hash)) } };
   }
-  let seq = 0;
+  let seq = 0; const reset = () => { seq = 0; };      // 示範頁每個情境從頭編號，算幾次都是同一份紀錄
   function bars(tf, day, rows, known, o) {
     o = o || {};
     const off = tf === 'd1', r = { type: 'bars', id: o.id || `B${++seq}`, known, market: 'TWSE', symbol: SYM, tf, day, dataset: off ? 'fake-day' : 'fake-min', endpoint: off ? 'close' : 'candles', adjusted: false, unit: 'iso', rows };
@@ -71,6 +71,6 @@
     Object.entries(inp.d1.events || {}).forEach(([d, e]) => { if (e.prev) out.push(event('EV-' + d, 'v1', d, e.prev, e.ref, e.known)); });
     return out.sort((a, b) => a.known - b.known);
   }
-  const api = { ...T, plain, split, sign, ISSUERS, OFFICIAL, SYM, SEG, CONTRACT, sel: { seg: SEG }, iso, at, proof, bars, row, session, calendar, check, checks, event, symbol, withdraw, receipt, fromInput };
+  const api = { ...T, reset, plain, split, sign, ISSUERS, OFFICIAL, SYM, SEG, CONTRACT, sel: { seg: SEG }, iso, at, proof, bars, row, session, calendar, check, checks, event, symbol, withdraw, receipt, fromInput };
   if (node) module.exports = api; else root.S1F = api;
 })(typeof window !== 'undefined' ? window : globalThis);

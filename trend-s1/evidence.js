@@ -51,14 +51,14 @@
   function open(sha, adapter, from, locked) {
     const A = adapter || S1A, st = store(sha, A), hist = from ? from.hist.map(freeze) : []; let cur = hist[hist.length - 1] || null;
     if (from) from.recs.forEach(r => st.append(r));
-    const no = why => ({ ok: false, why, keep: cur });
+    const no = why => ({ ok: false, why, keep: cur }), clock = () => (cur ? Math.max(cur.snap.now, ...cur.reg.notes.map(x => x.at)) : -Infinity);      // 帳本最後一個動作的時間，之後的動作不能比它早
     return {
       locked, get cur() { return locked ? null : cur; }, get hist() { return hist.slice(); }, get recs() { return st.recs; }, get chain() { return st.chain; },
       append: r => st.append(r),
-      note(key, who, perms, now) { if (locked) return { ok: false, why: locked, keep: null }; if (!cur) return no('none'); const o = N.note(cur.reg, key, who, perms, now); if (!o.ok) return no(o.why); cur = freeze({ ...cur, v: cur.v + 1, op: 'note', reg: o.reg }); hist.push(cur); return { ok: true, cur }; },
+      note(key, who, perms, now) { if (locked) return { ok: false, why: locked, keep: null }; if (!cur) return no('none'); if (!(now >= clock())) return no('time'); const o = N.note(cur.reg, key, who, perms, now); if (!o.ok) return no(o.why); cur = freeze({ ...cur, v: cur.v + 1, op: 'note', reg: o.reg }); hist.push(cur); return { ok: true, cur }; },
       publish({ sel, now, code, opt, base, alive }) {
         if (locked) return { ok: false, why: locked, keep: null };
-        if (base !== (cur ? cur.v : 0)) return no('race');
+        if (base !== (cur ? cur.v : 0)) return no('race'); if (!(now >= clock())) return no('time');
         try {
           const { s, card } = st.snapshot(sel, now, code, opt); if (card.stopped) return no('stopped');
           const u = N.update(cur && cur.reg, card, A.assemble(st.recs, sel, { ...opt, now }).inp, now); if (u.vanished.length) return no('vanished');
@@ -127,22 +127,36 @@
     return anchor ? { ok: true, status: 'verified', ledger: l, anchored: true } : { ok: true, status: 'unanchored', ledger: l, anchored: false, history: old() };
   }
   /*
-   * 存檔模型（只在記憶體試做，沒有寫任何正式位置）。files 放大份存檔，有兩格輪流寫；marks 是另一個地方，只放一小筆：用哪一格、錨、最後可信的警戒。
-   * 先寫沒在用的那一格、讀回來核對，最後才一次換掉 marks。中途斷掉，marks 還指著舊的那格，舊的現況完整可用。
+   * 存檔模型（只在記憶體試做，沒有寫任何正式位置）。files 放大份存檔 {put, get, keys, del}；marks 是另一個地方，只放一小筆：用哪一份、錨、最後可信的警戒。
+   * 每次都寫一份全新的檔名、讀回來核對，最後才一次換掉 marks。不會動到現用的那一份；中途斷掉，marks 還指著舊的，舊的現況完整可用。
+   * 換 marks 是「比對後才換」（marks.swap(我讀到的那一筆, 新的)，要由儲存端保證一次完成）：讀回來以後別人已經存過，這次就作廢，要重新載入。
+   * 所以較舊的、空白的、同一版各自往下算的工作階段，都蓋不掉已經存好的警戒。沒有舊存檔、也沒有 marks，才算第一次。
    * marks 也跟著被換成舊的，這裡看不出來：要靠它放在存檔的人改不到的地方
    */
   function vault(sha, adapter, files, marks) {
+    const from = new WeakMap(), own = new Set(), eq = (a, b) => stable(a || null) === stable(b || null), tag = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;      // from：每個工作階段讀到的那一筆 marks；own：這個工作階段寫壞、沒換上去的檔
+    const drop = k => { try { files.del(k); } catch (e) { /* 清不掉只是多佔空間 */ } };
     return {
       save(l) {
         if (l.locked) return { ok: false, why: l.locked };
-        const m = marks.get(), slot = m && m.slot === 'a' ? 'b' : 'a', text = l.dump();
-        try { files.put(slot, text); if (files.get(slot) !== text) return { ok: false, why: 'write' }; marks.set({ slot, anchor: l.anchor, alerts: JSON.parse(JSON.stringify({ rounds: live(l.cur && l.cur.reg), notes: [] })) }); return { ok: true, slot }; } catch (e) { return { ok: false, why: 'write' }; }
+        const base = from.get(l) || null, text = l.dump(); let slot = null, done = false;
+        try {
+          const m = marks.get() || null; if (!eq(m, base)) return { ok: false, why: 'stale' };
+          if (!m && files.keys().some(k => !own.has(k))) return { ok: false, why: 'no-anchor' };      // 有存檔、錨卻不見：不能當成第一次
+          if (m && files.get(m.slot) === text) return { ok: true, slot: m.slot };                       // 內容沒變，不用再寫
+          slot = `${l.anchor.v}-${tag()}`; own.add(slot); files.put(slot, text); if (files.get(slot) !== text) return { ok: false, why: 'write' };
+          const next = { slot, anchor: l.anchor, alerts: JSON.parse(JSON.stringify({ rounds: live(l.cur && l.cur.reg), notes: [] })) };
+          if (marks.swap(m, next) !== true) { drop(slot); return { ok: false, why: 'stale' }; }
+          done = true; own.delete(slot); from.set(l, next);
+        } catch (e) { if (!done) return { ok: false, why: 'write' }; }
+        try { files.keys().filter(k => parseInt(k, 10) < l.anchor.v && !(base && k === base.slot)).forEach(drop); } catch (e) { /* 同上 */ }      // 只留現用和上一份。版號不比自己舊的不碰：可能是別人正要換上去的
+        return { ok: true, slot };
       },
       load(code) {
-        const m = marks.get(), any = ['a', 'b'].map(k => files.get(k)).filter(x => x != null);
+        const m = marks.get() || null, any = files.keys().map(k => files.get(k)).filter(x => x != null), mine = o => { if (o.ledger) from.set(o.ledger, m); return o; };
         if (!m && any.length) { const r = reopen(sha, adapter, any[any.length - 1], code); return { ok: false, status: r.status === 'new' ? 'truncated' : r.status, why: 'no-anchor', history: r.history || unsure({}) }; }      // 有存檔、錨卻不見：不能當成全新
-        if (!m) return { ok: true, status: 'new', ledger: ledger(sha, adapter), anchored: false };
-        return reopen(sha, adapter, files.get(m.slot) == null ? '' : files.get(m.slot), code, m.anchor, m.alerts);
+        if (!m) return mine({ ok: true, status: 'new', ledger: ledger(sha, adapter), anchored: false });
+        return mine(reopen(sha, adapter, files.get(m.slot) == null ? '' : files.get(m.slot), code, m.anchor, m.alerts));
       },
     };
   }

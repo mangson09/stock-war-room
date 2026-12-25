@@ -23,15 +23,16 @@
   /*
    * 能不能「提請」人工確認永久缺：5 個交易日的觀察期走完，期間至少 3 個不同交易日各重抓一次，範圍都蓋到、都是空、來源當時正常。
    * 達到只代表可以問，不代表資料不存在。真正成立要 Manson 確認
+   * tries 是拿來湊三筆的（確認單列出來的）；all 是當時全部的收據，只用來找反證。沒列出來的好收據不能替列錯的背書
    */
-  function lostReady(slot, tries, days, now, closeOf) {
+  function lostReady(slot, tries, days, now, closeOf, all) {
     const i = days.indexOf(slot.day), span = days.slice(i + 1, i + 6), win = new Set(span);
     if (i < 0) return { ok: false, n: 0 };
-    const good = tries.filter(x => x.kind === 'empty' && x.healthy === true && x.from <= slot.start && x.to >= slot.end && win.has(K.ymdOf(x.at)) && x.at > slot.end);
-    // 最後一次重抓要是好的：之後又出錯、又異常，代表來源還有沒解決的問題
-    const last = tries.filter(x => x.from <= slot.start && x.to >= slot.end && x.at > slot.end).reduce((a, x) => (!a || x.at >= a.at ? x : a), null), ends = span.map(d => (closeOf ? closeOf(d) : K.dayMs(d) + 810 * 60000)), end = span.length === 5 && ends.every(Number.isFinite) ? ends[4] : null;     // 五天都要真的收盤過，不只最後一天
-    const n = new Set(good.map(x => K.ymdOf(x.at))).size, bad = tries.some(x => x.kind === 'data' && x.from <= slot.start && x.to >= slot.end && x.hit === true);
-    return { ok: n >= 3 && !bad && good.includes(last) && end != null && now >= end, n };
+    const every = all || tries, cover = x => x.from <= slot.start && x.to >= slot.end && x.at > slot.end, fine = x => x.kind === 'empty' && x.healthy === true && cover(x) && win.has(K.ymdOf(x.at)), good = tries.filter(fine);
+    // 最後一次重抓要是好的：之後又出錯、又異常，代表來源還有沒解決的問題。同一時間有好有壞，分不出先後，也不算（跟排列順序無關）
+    const late = every.filter(cover), top = Math.max(...late.map(x => x.at)), last = late.length > 0 && late.filter(x => x.at === top).every(fine), ends = span.map(d => (closeOf ? closeOf(d) : K.dayMs(d) + 810 * 60000)), end = span.length === 5 && ends.every(Number.isFinite) ? ends[4] : null;     // 五天都要真的收盤過，不只最後一天
+    const n = new Set(good.map(x => K.ymdOf(x.at))).size, bad = every.some(x => x.kind === 'data' && x.from <= slot.start && x.to >= slot.end && x.hit === true);
+    return { ok: n >= 3 && !bad && last && end != null && now >= end, n };
   }
   const lost = (slot, ready, by, at) => (ready.ok && by === 'Manson' && at >= slot.end ? { ok: true, at } : { ok: false });
 
@@ -39,7 +40,7 @@
   const fold = l => (l.length ? { h: Math.max(...l.map(b => b.h)), l: Math.min(...l.map(b => b.l)), c: l[l.length - 1].c } : null);
   const same = (a, b) => a && b && ['h', 'l', 'c'].every(k => Q.price(a[k]).v && Q.price(a[k]).v === Q.price(b[k]).v);
   /*
-   * 一天的對帳。d 官方日線（official: ok|none|conflict）；h、m 是當天各棒 [{slot, h,l,c, scope, snapshot, indep 獨立證明, skip 無成交}]，照時間排
+   * 一天的對帳。d 官方日線（official: ok|none|conflict|quiet，quiet 是官方也確認整天沒成交）；h、m 是當天各棒 [{slot, h,l,c, scope, snapshot, indep 獨立證明, skip 無成交}]，照時間排
    * full {h1, m15}：當天每一根都有可信答案了沒，還沒齊就不拿整天去比
    * by 是資料發布者。clear：這個週期整天到齊、而且跟官方日線相符，只有這樣才能解除先前的對帳衝突
    * 回傳每個週期從哪一根起待核（null 是不用停）、以及說明。不選邊、不互相改寫
@@ -62,11 +63,17 @@
       stop('m15', part[0].slot.start, 'h1-m15');
       if (!b.indep) stop('h1', b.slot.start, 'h1-m15');
     });
-    if (official !== 'ok') return { ...bad, status: bad.notes.length ? 'mismatch' : 'await', daily: null, indep, clear: { h1: false, m15: false } };
+    if (official !== 'ok') {
+      const still = (l, all) => official === 'quiet' && !bad.notes.length && !!full && !!all && l.length > 0 && l.every(b => b.skip), q = { h1: still(h || [], full && full.h1), m15: still(m || [], full && full.m15) };      // 兩邊都說整天沒成交，才算相符
+      return { ...bad, status: bad.notes.length ? 'mismatch' : q.h1 ? 'match' : 'await', daily: null, indep, clear: q };
+    }
     if (scope !== 'same') { whole('scope'); return { ...bad, status: 'scope', daily: true, indep, clear: { h1: false, m15: false } }; }
     // 日線對分鐘：不符時找不到是哪一根，從最早一根沒有獨立證明的起全部停
     const done = full || { h1: true, m15: true };
     const all = why => [['h1', hs], ['m15', ms]].forEach(([k, l]) => { if (l.length) stop(k, firstOpen(l) == null ? l[0].slot.start : firstOpen(l), why); });
+    // 官方那天有成交，分鐘卻整天都說沒成交：一定有一邊錯，從當天第一根起停
+    if (!hs.length && (h || []).length && done.h1) { stop('h1', h[0].slot.start, 'd1-h1'); if (ms.length) stop('m15', ms[0].slot.start, 'd1-h1'); }
+    if (!ms.length && (m || []).length && done.m15) stop('m15', m[0].slot.start, 'd1-m15');
     if (hs.length && done.h1 && !same(fold(hs), d)) all('d1-h1');
     if (ms.length && done.m15 && !same(fold(ms), d)) stop('m15', firstOpen(ms) == null ? ms[0].slot.start : firstOpen(ms), 'd1-m15');
     return { ...bad, status: bad.notes.length ? 'mismatch' : hs.length && done.h1 ? 'match' : 'partial', daily: true, indep, clear: { h1: bad.h1 == null && hs.length > 0 && !!done.h1, m15: bad.m15 == null && ms.length > 0 && !!done.m15 } };

@@ -96,6 +96,7 @@ const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTi
   ok('X4', '有人從存檔裡刪掉一輪警戒：載入時抓得到', broke(v => { const g = v.body.hist[v.body.hist.length - 1].reg.rounds; delete g[Object.keys(g)[0]]; }).why === 'broken');
   ok('X4', '存檔壞掉但讀得到舊警戒：照樣列出來', broke(v => v.body.recs.pop()).history.rows.length === 2);
   ok('X4', '程式版本不同：不直接沿用', EV.reopen(sha, A, text, 'c2').why === 'version');
+  ok('X4', '沒有錨、錨對不上、少了幾筆紀錄：都沒有現況，舊警戒照列', (a => a.every(q => (!q.ledger || q.ledger.cur === null) && q.status !== 'verified' && q.history.rows.length === 2))([EV.reopen(sha, A, text, 'c1'), EV.reopen(sha, A, text, 'c1', { ...l.anchor, v: 9 }), broke(v => { v.body.recs.length -= 3; })]));
   const v0 = EV.stable(l.cur); ok('X4', '兩邊同時發布：後到的作廢，畫面維持上一份', l.publish({ sel, now: at('11:02'), code: 'c1', opt: OPT, base: 0 }).why === 'race' && EV.stable(l.cur) === v0);
   ok('X4', '寫到一半失敗：維持上一份，不是空白', (() => { const x = l.publish({ sel: { seg: '沒有這檔' }, now: at('11:02'), code: 'c1', opt: OPT, base: 1 }); return !x.ok && x.keep === l.cur && EV.stable(l.cur) === v0; })());
   ok('X4', '發布前一刻來源被停用或逾時：晚到的結果不發布', l.publish({ sel, now: at('11:02'), code: 'c1', opt: OPT, base: 1, alive: () => false }).why === 'cancelled' && EV.stable(l.cur) === v0);

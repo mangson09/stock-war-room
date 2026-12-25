@@ -20,6 +20,8 @@ const st = c => (c.stopped ? 'stop' : `${c.raw.d.sn.code}/${c.raw.h.sn.code}${c.
 const slots = (d, tf) => K.slotsOf(d, tf), H = (d, i) => slots(d, 'h1')[i], ix = r => r.slice().sort((a, b) => a.known - b.known);
 const drop = (r, f) => r.filter(x => !f(x)), hbar = (r, d, i) => r.find(x => x.type === 'bars' && x.tf === 'h1' && x.day === d && x.rows[0].t === F.iso(H(d, i).start));
 const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c => C.isRisk(c.raw.d.sn) || C.isRisk(c.raw.h.sn);
+// 日線的狀態、方向、風險、關卡，整份拿來比
+const dsig = c => JSON.stringify([c.raw.d.sn, C.isRisk(c.raw.d.sn), c.chips.d1, c.raw.d.last && c.raw.d.last.start]);
 
 // ── V1 終值證明 ──
 {
@@ -30,7 +32,7 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   const again = swap(undefined).concat({ ...b, id: 'again', known: at('09:00', '2026-12-25'), proof: undefined }); c = show(again, at('09:01', '2026-12-25'));
   ok('V1-2', '隔日重抓相同：仍不是終值', c.raw.h.pend.why === 'noproof' && c.raw.h.pend.slot.start === H(T, 0).start, st(c));
   c = show(swap(undefined), at('11:06')); ok('V1-3', '已有下一根棒：前一根仍不是終值', c.raw.h.pend.why === 'noproof' && c.raw.h.pend.slot.start === H(T, 0).start);
-  const flag = swap(undefined, { isClose: true, closePrice: '102' }); ok('V1-4', 'isClose 為真、收盤價相同：仍不是終值，日線照常', (z => z.raw.h.pend.why === 'noproof' && z.raw.d.sn.code !== 'pending')(show(flag, at('11:06'))));
+  const flag = swap(undefined, { isClose: true, closePrice: '102' }); ok('V1-4', 'isClose 為真、收盤價相同：仍不是終值，日線跟沒動過的同一份資料完全相同', (z => z.raw.h.pend.why === 'noproof' && dsig(z) === dsig(show(r, at('11:06'))))(show(flag, at('11:06'))));
   c = show(swap(undefined), at('16:31')); ok('V1-5', '過了 16:30 沒有發布證據：不放行', c.raw.h.pend.why === 'noproof');
   c = show(r.map(x => (x === b ? { ...x, src: at('10:00') } : x)), NOW); ok('V1-6', '呼叫的人自己填涵蓋時間：拒收，整條線停下', c.stopped && c.violations[0].why === 'preset');
   c = show(make(D0, HL, null, { contract: false, raw: true }), at('11:06')); ok('V1-7', '契約表是空的：分鐘終值 0 筆，日線照常，15 分不顯示', c.raw.h.seq.length === 0 && c.raw.h.sn.code === 'pending' && c.raw.d.sn.code === 'est' && c.good.tf === 'd1' && c.bad.tf === 'd1' && !c.more.m15 && c.facts.some(f => /不代表波段安全/.test(f)));
@@ -193,12 +195,17 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   ok('V6-1', '全部看過並收合：仍寫出警戒、幾輪、最早時間、沒有解除', keys.length === 2 && v.rows.length === 2 && v.rows.every(x => x.read) && /警戒 2 輪仍在（日線 1、60 分鐘 1），最早 12\/18 13:30/.test(v.line) && /沒有解除/.test(v.line), v.line);
   const h0 = hbar(r, T, 0), r2 = r.concat({ ...h0, id: 'h0b', rev: 1, known: at('11:10'), rows: [{ ...h0.rows[0], c: 98.9 }], proof: F.proof('h1', T, at('11:10')) }), g2 = N.update(g, show(r2, at('11:11')), A.assemble(r2, sel, OPT).inp, at('11:11')).reg;
   ok('V6-2', '證據改變：該輪恢復未看過，另一輪不受影響', N.view(g2).rows.filter(x => !x.read).length === 1 && N.view(g2).rows.find(x => !x.read).tf === 'h1', N.view(g2).line);
+  {
+    // 只有日線更正（比 60 分起算日更早的一天，不牽動 60 分）：日線那輪恢復未看過，60 分那輪不受影響
+    const od = r.filter(x => x.type === 'bars' && x.tf === 'd1').map(x => x.day).sort()[3], o0 = r.find(x => x.type === 'bars' && x.tf === 'd1' && x.day === od), r4 = r.concat({ ...o0, id: 'o0b', rev: 1, known: at('11:10'), rows: [{ ...o0.rows[0], h: Number(o0.rows[0].h) + 0.1 }], proof: F.proof('d1', od, at('11:10')) }), g4 = N.update(g, show(r4, at('11:11')), A.assemble(r4, sel, { ...OPT, now: at('11:11') }).inp, at('11:11')).reg, w = N.view(g4).rows;
+    ok('V6-2', '只有日線更正：日線那輪恢復未看過，60 分那輪不受影響', w.length === 2 && w.find(x => x.tf === 'd1').read === false && w.find(x => x.tf === 'h1').read === true && w.every(x => x.state !== '結束'), N.view(g4).line);
+  }
   const r3 = make(D0.concat(mk([99], 0.5)), D0.concat(mk([99, 98.5, 98.6], 0.5)), at('12:00')); ok('V6-2', '只有無關的新棒：維持已看過', N.view(N.update(g, show(r3, at('12:01')), A.assemble(r3, sel, OPT).inp, at('12:01')).reg).rows.every(x => x.read));
   ok('V6-3', '看過前後：方向、風險、卡片都相同', EV.digest(show(r, t)) === EV.digest(c) && C.isRisk(c.raw.d.sn) && Object.values(g.rounds).every((x, i) => x.state === Object.values(u.rounds)[i].state));
   ok('V6-4', '沒有寫入權限：拒絕；重複按只算一次', !N.note(u, keys[0], 'Manson', ['read'], t).ok && !N.note(u, keys[0], '', P, t).ok && N.note(g, keys[0], 'Manson', P, t).reg.notes.length === g.notes.length);
   ok('V6-5', '沒有「解除」功能', !Object.keys(N).some(k => /clear|dismiss|release|解除/i.test(k)));
   const b = hbar(r, T, 0), same = drop(r, x => x.type === 'contract').concat({ ...b, id: 'next', known: at('09:00', '2026-12-25') }); ok('V6-6', '隔日都沒變、但沒有承諾：分鐘終值仍是 0', show(same, at('09:01', '2026-12-25')).raw.h.seq.length === 0);
-  const ce = r.map(x => (x.id === 'fake-contract' ? { ...x, counterexample: false, disabled: at('11:30') } : x)); ok('V6-7', '出現反例而停用：60 分停用，日線可用，警戒保留', (z => z.raw.h.sn.pending === 'contract' && z.raw.d.sn.code !== 'pending' && C.isRisk(z.raw.d.sn) && C.isRisk(z.raw.h.sn))(show(ce, at('11:31'))));
+  const ce = r.map(x => (x.id === 'fake-contract' ? { ...x, counterexample: false, disabled: at('11:30') } : x)); ok('V6-7', '出現反例而停用：60 分停用，日線可用，警戒保留', (z => z.raw.h.sn.pending === 'contract' && dsig(z) === dsig(show(r, at('11:31'))) && C.isRisk(z.raw.d.sn) && C.isRisk(z.raw.h.sn))(show(ce, at('11:31'))));
   const src = fs.readdirSync(dir).filter(f => f.endsWith('.js') && !/^(test|review)/.test(f)).map(f => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
   ok('V6-8', '沒有排程、通知、寫檔、連線的程式碼', src.every(([, s]) => !/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|require\(['"](?:node:)?(?:https?|net|tls|dgram|dns|fs|child_process|http2)['"]\)|setInterval|localStorage|indexedDB|telegram\.org|api\.fugle|query1\.finance/i.test(s)), src.length + ' 個檔');
 }
@@ -215,7 +222,7 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
 
 // ── 亂序、不偷看未來、警戒不無故消失 ──
 {
-  const rnd = X.build && (s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; })(20261225), pick = a => a[Math.floor(rnd() * a.length)], rounds = process.argv.includes('--quick') ? 25 : 200; let order = 0, future = 0, gone = 0, litN = 0, checks = 0;
+  const rnd = X.build && (s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; })(20261225), pick = a => a[Math.floor(rnd() * a.length)], rounds = process.argv.includes('--quick') ? 25 : 200; let order = 0, future = 0, gone = 0, litN = 0, checks = 0, diff = 0, loose = 0;
   for (let i = 0; i < rounds; i++) {
     const path1 = [pick([99, 98, 101]), pick([99, 97.5, 103]), pick([98, 101, 111])], r = make(D0.concat(mk([pick([99, 101])], 0.5)), D0.concat(mk(path1, 0.5)), at('12:00')), hb = [0, 1, 2].map(k => hbar(r, T, k)), extra = [];
     if (rnd() < 0.6) { const b = pick(hb), k = pick(['12:02', '12:05', '12:08']), c = pick([97.5, 101.5, 112]); extra.push({ ...b, id: 'm1', known: at(k), ...(rnd() < 0.7 ? { rev: 1 } : {}), rows: [{ ...b.rows[0], h: c + 0.5, l: c - 0.5, c }], proof: rnd() < 0.8 ? F.proof('h1', T, at(k)) : undefined }); }
@@ -224,15 +231,17 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
     if (rnd() < 0.2) extra.push(F.calendar(Y, 'closed', { v: 'K2', supersedes: `K-${Y}`, known: at('12:07') }));
     if (rnd() < 0.2) r.forEach((x, j) => { if (x.type === 'contract') r[j] = { ...x, disabled: at('12:08') }; });
     const full = r.concat(extra), mix = full.slice(); for (let j = mix.length - 1; j > 0; j--) { const k = Math.floor(rnd() * (j + 1)); [mix[j], mix[k]] = [mix[k], mix[j]]; }
-    let reg = null; const as = A.assemble(full, sel, OPT).inp;
+    let reg = null, reg2 = null;
     ['10:01', '11:01', '12:01', '12:03', '12:06', '12:09'].forEach(h => {
       const t = at(h), a = show(full, t); checks++;
       if (EV.digest(a) !== EV.digest(show(mix, t))) order++;
       if (EV.digest(a) !== EV.digest(show(full.filter(x => x.known <= t || (x.type === 'contract')).map(x => (x.type === 'contract' && x.disabled > t ? { ...x, disabled: undefined } : x)), t))) { future++; }
-      const u = N.update(reg, a, as, t); reg = u.reg; gone += u.vanished.length; litN += lit(a);
+      // 每一刻只用當時的紀錄組裝；換個到達順序再走一次，每一輪的身分、世代、狀態、理由都要相同。結案一定要說得出依據
+      const o = { ...OPT, now: t }, u = N.update(reg, a, A.assemble(full, sel, o).inp, t), u2 = N.update(reg2, show(mix, t), A.assemble(mix, sel, o).inp, t); reg = u.reg; reg2 = u2.reg; gone += u.vanished.length; litN += lit(a);
+      if (EV.stable(u.reg) !== EV.stable(u2.reg)) diff++; Object.values(u.reg.rounds).forEach(v => { const e = v.log[v.log.length - 1]; if (v.state === '結束' && !(e.by && (e.by.bar || (e.by.event && e.by.event.length)))) loose++; });
     });
   }
-  ok('RND', `亂序 ${checks} 次：與到達排列無關`, order === 0, order); ok('RND', `拿掉未來紀錄 ${checks} 次：整張卡相同`, future === 0, future); ok('RND', `警戒亮著 ${litN} 次：沒有無故消失`, gone === 0 && litN > checks / 4, gone);
+  ok('RND', `亂序 ${checks} 次：與到達排列無關`, order === 0, order); ok('RND', `拿掉未來紀錄 ${checks} 次：整張卡相同`, future === 0, future); ok('RND', `警戒亮著 ${litN} 次：沒有無故消失；逐輪對照身分、世代、狀態、理由都相同；結案都寫得出依據`, gone === 0 && diff === 0 && loose === 0 && litN > checks / 4, [gone, diff, loose].join());
 }
 
 // ── 暖機：三個起算日，目前狀態相同 ──
@@ -264,7 +273,7 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
     for (let i = 0; i < 30; i++) ts.push(one(hole)); const p95 = ts.sort((a, b) => a - b)[28], c = A.diagnose(hole, sel, m.now), nm = []; for (let i = 0; i < 30; i++) nm.push(one(r)); const n95 = nm.sort((a, b) => a - b)[28];
     ok('V5-11', '連缺 60 個交易日：停在缺口、不跳過', c.raw.d.sn.pending === 'gap' && c.raw.d.pend.slot.day === ds[ds.length - 80], `30 次 P95 ${p95.toFixed(0)} 毫秒；平常 P95 ${n95.toFixed(0)} 毫秒（雲端環境，不是手機）`);
     global.gc && global.gc(); const mem = []; for (let i = 0; i < 480; i++) { A.diagnose(r, sel, m.now + i * 1000); if (i % 60 === 59) { global.gc && global.gc(); mem.push(process.memoryUsage().heapUsed / 1048576); } }
-    ok('V5-11', '模擬 8 小時、每分鐘算一次共 480 次：記憶體沒有持續上升', mem[7] < mem[1] * 1.25 + 5, mem.map(v => v.toFixed(0)).join('、') + ' MB' + (global.gc ? '' : '（沒開 --expose-gc，只能當參考）'));
+    ok('V5-11', '連續算 480 次（模擬時間每次加 1 秒，不是真的跑 8 小時）：記憶體沒有持續上升', mem[7] < mem[1] * 1.25 + 5, mem.map(v => v.toFixed(0)).join('、') + ' MB' + (global.gc ? '' : '（沒開 --expose-gc，只能當參考）'));
     console.log(`量測：平常 P95 ${n95.toFixed(0)} 毫秒，連缺 60 日 P95 ${p95.toFixed(0)} 毫秒，記憶體 ${mem.map(v => v.toFixed(0)).join('、')} MB`);
   }
   const want = [['V1', 9], ['V2', 12], ['V3', 11], ['V4', 14], ['V5', 11], ['V6', 8]].flatMap(([v, k]) => Array.from({ length: k }, (_, i) => `${v}-${i + 1}`)), miss = want.filter(x => !seen.has(x));

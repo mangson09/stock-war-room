@@ -1,7 +1,7 @@
 /*
  * 改壞測試：一次拿掉一條防線，至少要有一項測試失敗。原檔不動，改的是暫存副本。
  * 只算「測試斷言抓到」。測試程式自己當掉另外列，不算抓到，整體判失敗。沒改的副本要先全過，結果才有效。
- * 用法：unshare -rn node trend-s1/check/mutate.js
+ * 用法：unshare -rn node trend-s1/check/mutate.js [core|page] [名稱裡的字]。不寫 core 或 page 就兩組都跑
  */
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process'), dir = path.join(__dirname, '..');
@@ -67,9 +67,9 @@ const M = [
   ['Z2 同代號不看市場', 'adapter.js', 'same.filter(r => r.market === market)', 'same'],
   ['Z2 沒寫市場照收', 'adapter.js', "same.filter(r => !r.market).forEach(r => flag(r, 'market'));", '', ['contract.js', 'c.markets.includes(market)) &&', "c.markets.includes(market) || market == null) &&"]],
   ['Z2 正式入口吃測試設定', 'adapter.js', 'opt = (synthetic && opt) || {};', 'opt = opt || {};'],
-  ['Z3 承接輪結束就跟著結束', 'alerts.js', "if (why) push(key", "if (why || (r.heir && Object.values(rounds).some(q => q !== r && q.tf === r.tf && q.state === '結束'))) push(key"],
-  ['Z3 原輪改用現在的資料判斷', 'alerts.js', 'C.diagnose(b.o, now)', 'C.diagnose(o, now)'],
-  ['Z3 算不到也結束原輪', 'alerts.js', "if (!list.length || list[0][1].sn.code === 'pending') return null;", "if (!list.length || list[0][1].sn.code === 'pending') return '算不到';"],
+  ['Z3 承接輪結束就跟著結束', 'alerts.js', 'const why = ownEnd(inp && inp[r.tf], r, now); if (why)', "const why = ownEnd(inp && inp[r.tf], r, now) || (r.heir && Object.values(rounds).some(q => q !== r && q.tf === r.tf && q.state === '結束') ? { rule: '承接輪結束', by: {} } : null); if (why)"],
+  ['Z3 原輪改用現在的資料判斷', 'alerts.js', 'w = reach(b.o, r, now)', 'w = reach(o, r, now)'],
+  ['Z3 算不到也結束原輪', 'alerts.js', 'if (!w) return null;', "if (!w) return { rule: '算不到', by: {} };"],
   ['Z3 看過只比時間不比內容', 'alerts.js', 'v.slot.start, says(v)]', 'v.slot.start]'],
   ['Z4 不連通的循環不檢查', 'contract.js', "if (n !== seen.length) return { why: 'chain' };", ''],
   ['Z4 公布時間倒走不檢查', 'contract.js', "if (x.published != null && y.published != null && y.published < x.published) return { why: 'time' };", ''],
@@ -87,7 +87,7 @@ const M = [
   ['Z5 空的對帳可解除衝突', 'adapter.js', 'else if (o.clear[tf] && same) shut(tf, t);', 'else if (same) shut(tf, t);'],
   ['Z5 口徑不看契約', 'adapter.js', "bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed'", "'same'"],
   ['Z5 沒成交的證明裡有成交也收', 'reconcile.js', "if ((rows || []).length) return { ok: false, why: 'trade' };", ''],
-  ['Z5 來源又異常仍可提請', 'reconcile.js', '&& good.includes(last)', ''],
+  ['Z5 來源又異常仍可提請', 'reconcile.js', '&& !bad && last &&', '&& !bad &&'],
   ['Z6 舊要求晚到也發布', 'guard.js', 'if (mine !== token) return false;', '', ['guard.js', 'o.token === mine && o.key === key &&', ''], ['guard.js', 'if (work) work.kill();', '']],
   ['Z6 停用時照算', 'guard.js', "if (v0 == null || v0 === false) return Promise.resolve({ ok: false, why: '來源已停用，待核' });", ''],
   ['Z6 休眠後不用時鐘驗逾時', 'guard.js', 'late() ?', 'false ?'],
@@ -97,7 +97,7 @@ const M = [
   ['ZB3 補來的最後一根也能結案', 'alerts.js', '(y.last && b.first.has(y.last.start) && !b.first.get(y.last.start))', 'false'],
   ['ZB3 撤回後的替代版本算準時', 'alerts.js', 'c != null && c === c0 &&', 'c != null &&'],
   ['ZB3 被撤回的收盤還拿來結案', 'alerts.js', 'l1 = v.filter(b => !out(b))', 'l1 = v.map(b => ({ ...b, gone: undefined }))'],
-  ['ZB3 第一次正式公告不能結案', 'alerts.js', "? 'void' : null;", '? null : null;'],
+  ['ZB3 第一次正式公告不能結案', 'alerts.js', "return { rule: 'void', by: { event: one.length ? one : ids } };", 'return null;'],
   ['ZB3 亮起時還沒收到的那根永遠當缺', 'alerts.js', 'if (s.end > t || !at(l, m, t)) {', 'if (s.end > t) {'],
   ['ZB1 不看撤回紀錄', 'adapter.js', 'const w = pulled.size ? pulled.get(hashOf(r)) : null', 'const w = null'],
   ['ZB1 撤回倒填到資料一開始', 'adapter.js', 'Math.max(w, r.known)', 'r.known'],
@@ -109,24 +109,56 @@ const M = [
   ['ZB2 不看發出者的版本', 'contract.js', 'x.id === s.issuer && x.version === s.version', 'x.id === s.issuer'],
   ['ZB2 收件章不看', 'adapter.js', 'p = p0.src && loose.has(r) ? { why: \'noproof\' } : p0;', 'p = p0;'],
   ['ZB2 收件章不含收到時間', 'contract.js', "stable(['intake', r.type, r.id, r.known,", "stable(['intake', r.type, r.id,"],
-  ['ZB2 永久缺不看收據', 'adapter.js', 'triesAt(r, v), cal', '(r.tries || []).map(x => (x.at ? x : mine.find(y => y.id === x) || {})).map(x => ({ ...x, at: x.at || x.known })), cal'],
-  ['ZB2 漏列的收據不看', 'adapter.js', 'said.every(id => ids.has(id)) ? l.map(', 'said.every(id => ids.has(id)) ? l.filter(x => said.includes(x.id)).map('],
+  ['ZB2 永久缺不看收據', 'adapter.js', 'ids.size !== then.length || !said.every(id => ids.has(id) && ids.get(id).reply) ||', '', ['adapter.js', 'said.map(id => ids.get(id))', "said.map((id, i) => ids.get(id) || { kind: 'empty', healthy: true, from: v.start, to: v.end, at: r.known - i * 86400000 })"]],
+  ['ZB2 漏列的收據不看', 'adapter.js', 'q.close : null; }, then), r.by', 'q.close : null; }), r.by'],
   ['ZB2 五天只看最後一天收盤', 'reconcile.js', 'span.length === 5 && ends.every(Number.isFinite)', 'span.length === 5'],
   ['ZB4 空的歷史照開', 'evidence.js', "if (recs.length || d.chain.length || (anchor && (anchor.v || anchor.n))) return fail('truncated', 'no-history');", ''],
   ['ZB4 沒有錨也能發布', 'evidence.js', "anchor ? null : 'unanchored'", 'null'],
   ['ZB4 還原不出來寫成沒有警戒', 'evidence.js', "可能不完整）` : LOST }", "可能不完整）` : '' }"],
-  ['ZB4 先切換再寫檔', 'evidence.js', 'try { files.put(slot, text);', 'try { marks.set({ slot, anchor: l.anchor, alerts: { rounds: {}, notes: [] } }); files.put(slot, text);'],
+  ['ZB4 先切換再寫檔', 'evidence.js', 'files.put(slot, text); if (files.get(slot)', 'marks.swap(m, { slot, anchor: l.anchor, alerts: { rounds: {}, notes: [] } }); files.put(slot, text); if (files.get(slot)'],
   ['ZB4 錨不見當成全新', 'evidence.js', 'if (!m && any.length) {', 'if (false) {'],
   ['ZB5A 無成交不看撤回和停用', 'adapter.js', 'ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num)', 'ends = [...moved]'],
   ['ZB5A 無成交不看場次更正', 'adapter.js', 'ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num)', 'ends = [goneOf(r), p.terms.disabled, p.terms.until].filter(num)'],
   ['ZB5A 有成交資料仍選無成交', 'bars.js', "return got.some(b => !b.hole) ? { why: 'trade' } : { skip: true };", 'return { skip: true };'],
   ['ZB5B 沒有對帳紀錄就不比', 'adapter.js', 'if (!q.min && !l.length) return;', 'if (!l.length) return;'],
   ['ZB5B 更正後不用重新核對就解除', 'adapter.js', 'o.clear[tf] && same', 'o.clear[tf]'],
-  ['ZB5B 資料變了仍寫相符', 'adapter.js', 'const same = !!r && r.basis === o.basis;', 'const same = !!r;'],
+  ['ZB5B 資料變了仍寫相符', 'adapter.js', 'const same = !!r && r.basis === o.basis && r.known >= turned;', 'const same = !!r;'],
   ['ZB6 組裝不給截止時間', 'scenes.js', 'F.assemble(r, F.sel, o).inp', 'F.assemble(r, F.sel, opt).inp'],
+  // ── 30zd ──
+  ['ZD3 結案不做拿掉公告的對照', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', 'if (!ids.length) return null;'],
+  ['ZD3 沒有公告也能以不成立結案', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', ''],
+  ['ZD3 改版的公告當成第一次公告', 'events.js', "x.status !== 'official' || x.supersedes != null", "x.status !== 'official'"],
+  ['ZD3 結案不寫依據', 'alerts.js', '...(by ? {', '...(false ? {'],
+  ['ZD3 警戒依據跟到達順序有關', 'alerts.js', '.sort((p, q) => (JSON.stringify(p) < JSON.stringify(q) ? -1 : 1))', ''],
+  ['ZD4 舊的工作階段可以蓋掉新的', 'evidence.js', "if (!eq(m, base)) return { ok: false, why: 'stale' };", ''],
+  ['ZD4 換 marks 不比對', 'evidence.js', 'marks.swap(m, next)', 'marks.swap(marks.get() || null, next)'],
+  ['ZD4 清舊檔時連別人剛存的也清掉', 'evidence.js', 'parseInt(k, 10) < l.anchor.v', 'k !== slot'],
+  ['ZD4 錨不見仍可當第一次存', 'evidence.js', "if (!m && files.keys().some(k => !own.has(k))) return { ok: false, why: 'no-anchor' };", ''],
+  ['ZD4 每次都寫同一個檔名', 'evidence.js', '`${l.anchor.v}-${tag()}`', "'a'"],
+  ['ZD4 發布時間可以倒退', 'evidence.js', "return no('race'); if (!(now >= clock())) return no('time');", "return no('race');"],
+  ['ZD4 註記時間可以倒退', 'evidence.js', "if (!(now >= clock())) return no('time'); const o", 'const o'],
+  ['ZD2 確認以後情況變了仍算永久缺', 'adapter.js', '&& (now === Infinity || lostAt(r, now))', ''],
+  ['ZD2 同一時間有好有壞取後面那筆', 'reconcile.js', 'late.filter(x => x.at === top).every(fine)', 'fine(late.filter(x => x.at === top).pop())'],
+  ['ZD2 同一張收據重複列', 'adapter.js', 'new Set(said).size !== said.length ||', '', ['reconcile.js', 'new Set(good.map(x => K.ymdOf(x.at))).size', 'good.length']],
+  ['ZD2 確認後又抓到資料仍算永久缺', 'adapter.js', "|| l.some(x => x.known > r.known && x.kind === 'data' && x.hit === true)", ''],
+  ['ZD2 限定商品的權限可管整個市場', 'contract.js', 'symbol == null ? c.symbols === null :', 'symbol == null ? true :'],
+  ['ZD5A 只看收盤時間，不看是哪一筆場次', 'adapter.js', '&& q.id === a.id && q.id === r.proof.closing', ''],
+  ['ZD5A 有價格的尾棒不跟著場次失效', 'adapter.js', 'p.src && isTail ? [gone, ...movedAt(r, slot)]', 'false ? [gone]'],
+  ['ZD5B 數字繞回原樣就用舊的對帳', 'adapter.js', '&& r.known >= turned', ''],
+  ['ZD5B 對帳不含場次版本', 'adapter.js', ', [se.state, se.close, se.id, se.known]', '', ['adapter.js', '&& q.id === a.id && q.id === r.proof.closing', '']],
+  ['ZD5B 官方有成交、60 分整天說沒有也不停', 'reconcile.js', 'if (!hs.length && (h || []).length && done.h1)', 'if (false)'],
+  ['ZD5B 官方有成交、15 分整天說沒有也不停', 'reconcile.js', 'if (!ms.length && (m || []).length && done.m15)', 'if (false)'],
+  ['ZD5B 官方改成沒成交算不出相符', 'adapter.js', "d.skip ? 'quiet' : 'none'", "'none'"],
+  ['ZD6 不核對版本', 'scenes.js', "return 'version';", ';'],
+  ['ZD6 不核對截止時間', 'scenes.js', "return 'cutoff';", ';'],
+  ['ZD6 不核對警戒清單', 'scenes.js', "return 'alerts';", ';'],
+  ['ZD6 不核對能不能當現況', 'scenes.js', "return 'live';", ';'],
+  ['ZD6 不核對整包指紋', 'scenes.js', "return 'print';", ';'],
+  ['ZD6 不核對卡片和警戒是同一次', 'scenes.js', "? 'rounds' :", '? null :'],
+  ['ZD6 不核對卡片內容', 'scenes.js', "? 'card' : null", '? null : null'],
   // ── 頁面 ──
-  ['頁面 不核對版本', 'index.html', "|| !o.versions || S1C.stable(o.versions) !== S1C.stable(S1D.versions(o.key, src.feed))", ''],
-  ['頁面 同版換內容照收', 'index.html', 'prints.get(k) !== o.print', 'false'],
+  ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
+  ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k) !== p', 'false']],
   ['頁面 恢復後不等新證據', 'index.html', 'src.feed = null; src.ver++; desk.drop(cur, src.on ? why', "src.feed = { seq: ++src.seq, at: Date.now(), data: src.data }; src.ver++; if (src.on) { desk.ask(cur); return; } desk.drop(cur, src.on ? why"],
   ['頁面 圖和說明不標上次', 'index.html', "const mark = () => (view.live ?", "const mark = () => (true ?"],
   ['頁面 方向不標上次', 'index.html', "fresh.live ? '' : '（上次）'", "''"],
@@ -134,18 +166,32 @@ const M = [
   ['頁面 警戒未知不顯示', 'index.html', '${alerts.line ? `<div class="old">', '${alerts.rows.length ? `<div class="old">'],
 ];
 const run = (file, tmp, args) => new Promise(r => { let out = ''; const p = spawn(process.execPath, [path.join(__dirname, file), ...args], { env: { ...process.env, S1DIR: tmp } }); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', c => r({ c, out })); });
-const one = async ([name, ...first]) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : []; fs.mkdirSync(tmp); ['tt.js', 'war.css'].forEach(f => fs.copyFileSync(path.join(dir, '..', f), path.join(home, f))); const page = name.startsWith('頁面') || name === '未改';
+const PAGE = /^頁面/, pkg = [dir, __dirname].flatMap(d => fs.readdirSync(d).filter(f => /\.(js|html)$/.test(f)).sort().map(f => fs.readFileSync(path.join(d, f)))), code = pkg.reduce((h, b) => h.update(b), require('crypto').createHash('sha256')).digest('hex');
+const one = async ([name, ...first], page) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : []; fs.mkdirSync(tmp); ['tt.js', 'war.css'].forEach(f => fs.copyFileSync(path.join(dir, '..', f), path.join(home, f)));
   fs.readdirSync(dir).filter(f => /\.(js|html)$/.test(f)).forEach(f => fs.copyFileSync(path.join(dir, f), path.join(tmp, f)));
-  for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'); if (!s.includes(a)) return { name, miss: true }; fs.writeFileSync(p, s.replace(a, () => b)); }
-  const rs = name.startsWith('頁面') ? [] : [await run('test-zb.js', tmp, []), await run('test-z.js', tmp, []), await run('test-x.js', tmp, []), await run('test-s1.js', tmp, ['--quick'])]; if (page) rs.push(await run('test-page.js', tmp, [])); fs.rmSync(home, { recursive: true });
+  for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'); if (!s.includes(a)) { fs.rmSync(home, { recursive: true }); return { name, miss: true }; } fs.writeFileSync(p, s.replace(a, () => b)); }
+  // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到
+  if (edits.length) { const b = await run('make-book.js', tmp, []); if (b.c === 0) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); }
+  const rs = []; for (const [f, ...a] of page ? [['test-page.js']] : [['test-zd.js'], ['test-zb.js'], ['test-z.js'], ['test-x.js'], ['test-s1.js', '--quick']]) rs.push(await run(f, tmp, a)); fs.rmSync(home, { recursive: true });
   const ids = [...new Set(rs.flatMap(x => [...x.out.matchAll(/錯誤　(\S+)　/g)].map(m => m[1])))].filter(x => x !== '矩陣' && x !== 'V5-11'), crash = rs.some(x => !/項，錯誤 \d+ 項/.test(x.out) || /測具中斷　/.test(x.out));
   return { name, ids, crash };
 };
-(async () => {
+/*
+ * 核心組（不用瀏覽器）和頁面組各有自己的乾淨對照，各自單獨也能跑。沒過的那一組，結果無效。
+ * S1KEEP=檔名：每做完一項就記下來，環境中途重開可以接著跑。程式或測試改過一個字，舊紀錄就不算
+ */
+const group = async (page, only, keep) => {
+  const title = page ? '頁面組' : '核心組', q = M.filter(m => PAGE.test(m[0]) === page && (!only || m[0].includes(only))), n = q.length, out = [], old = new Map(); if (!n) return { bad: 0, n: 0, cut: 0 };
+  if (keep && fs.existsSync(keep)) fs.readFileSync(keep, 'utf8').split('\n').filter(Boolean).forEach(l => { try { const r = JSON.parse(l); if (r.code === code) old.set(r.name, r); } catch (e) { /* 寫到一半斷掉的那一行 */ } });
+  const go = async m => { if (old.has(m[0])) return old.get(m[0]); const r = await one(m, page); if (keep) fs.appendFileSync(keep, JSON.stringify({ ...r, code }) + '\n'); return r; };
   // 先跑沒改的副本：它要全過，後面「抓到」才有意義
-  const clean = await one(['未改']); if (clean.ids.length || clean.crash) { console.log('未改的副本就沒過，結果無效', clean); process.exitCode = 1; return; }
-  const only = process.argv[2], q = M.filter(m => !only || m[0].includes(only)), out = []; await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) out.push(await one(q.shift())); }));
+  const clean = await go([`未改（${title}）`]); if (clean.ids.length || clean.crash) { console.log(`${title}：未改的副本就沒過，這一組結果無效`, clean); return { bad: n, n, cut: 0 }; }
+  console.log(`${title}：未改的副本全過，開始改壞 ${n} 處`); await Promise.all(Array.from({ length: page ? 2 : 4 }, async () => { while (q.length) out.push(await go(q.shift())); }));
   let bad = 0; out.sort((a, b) => (a.name < b.name ? -1 : 1)).forEach(o => { const hit = !o.miss && o.ids.length > 0; if (!hit) bad++; console.log(`${hit ? '✓' : '✗'}　${o.name}　→ ${o.miss ? '找不到要改的地方' : hit ? '斷言抓到：' + o.ids.join('、') + (o.crash ? '（另有測試中斷）' : '') : o.crash ? '只有測試中斷，不算抓到' : '沒有測試抓到'}`); });
-  console.log(`\n改壞 ${out.length} 處：斷言抓到 ${out.length - bad}（其中 ${out.filter(o => o.ids && o.ids.length && o.crash).length} 處同時有測試中斷），沒抓到或只有中斷 ${bad}`); process.exitCode = bad ? 1 : 0;
+  return { bad, n, cut: out.filter(o => o.ids && o.ids.length && o.crash).length };
+};
+(async () => {
+  const [what, only] = ['core', 'page'].includes(process.argv[2]) ? process.argv.slice(2) : [null, process.argv[2]], rs = []; for (const page of [false, true]) if (!what || (what === 'page') === page) rs.push(await group(page, only, process.env.S1KEEP));
+  const sum = k => rs.reduce((n, r) => n + r[k], 0); console.log(`\n改壞 ${sum('n')} 處：斷言抓到 ${sum('n') - sum('bad')}（其中 ${sum('cut')} 處同時有測試中斷），沒抓到或只有中斷 ${sum('bad')}`); process.exitCode = sum('bad') ? 1 : 0;
 })();

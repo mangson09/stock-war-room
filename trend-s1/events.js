@@ -12,11 +12,13 @@
 
   function events(recs, symbol) {
     const mine = recs.filter(r => r.type === 'event' && r.symbol === symbol), notice = mine.filter(r => r.status === 'notice'), formal = mine.filter(r => r.status !== 'notice'), ids = S.group(formal, r => r.event);
-    // 站在 t；cap：公告更正和撤回只看到 cap 為止（給舊警戒重算用）
-    const make = (t, cap) => {
+    // 改版：標成更正或撤回的，還有取代前一版的正式公告。都不是「第一次正式公告」
+    const fix = x => x.status !== 'official' || x.supersedes != null;
+    // 站在 t；keep：哪些公告看得到（給舊警戒重算用）
+    const make = (t, keep) => {
       const byDay = new Map(), put = (d, x) => { if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(x); };
       ids.forEach((l, id) => {
-        const use = l.filter(x => x.status === 'official' || x.known <= cap), c = Q.chainAt(use, t);
+        const use = l.filter(keep), c = Q.chainAt(use, t);
         if (c.none) return;
         const known = use.filter(x => x.known <= t);
         if (c.why) { new Set(known.map(x => x.day)).forEach(d => put(d, { id, unknown: true, known: Math.max(...known.map(x => x.known)) })); return; }
@@ -34,9 +36,11 @@
       });
       return out;
     };
-    const times = formal.map(x => x.known), f = S.byTime(times, t => make(t, Infinity)), caps = new Map();
-    f.capped = cap => { if (!caps.has(cap)) caps.set(cap, S.byTime(times, t => make(t, cap))); return caps.get(cap); };
-    f.turns = formal.flatMap(x => [...new Set(formal.filter(y => y.event === x.event).map(y => y.day).filter(Q.realDay))].map(day => ({ day, at: x.known, ...(x.status !== 'official' ? { fix: true } : {}) })));
+    const times = formal.map(x => x.known), f = S.byTime(times, t => make(t, () => true)), caps = new Map(), view = (key, keep) => { if (!caps.has(key)) caps.set(key, S.byTime(times, t => make(t, keep))); return caps.get(key); };
+    // capped：公告的改版只看到 cap 為止。less：再拿掉幾則 cap 以後才第一次公告的，用來證明某一輪是不是「正因為這一則」才不成立
+    f.capped = cap => view(cap, x => !fix(x) || x.known <= cap);
+    f.less = (cap, out) => view(`${cap}|${out.slice().sort().join('|')}`, x => (!fix(x) || x.known <= cap) && !(out.includes(x.event) && x.known > cap));
+    f.turns = formal.flatMap(x => [...new Set(formal.filter(y => y.event === x.event).map(y => y.day).filter(Q.realDay))].map(day => ({ day, at: x.known, event: x.event, ...(fix(x) ? { fix: true } : {}) })));
     f.notices = t => notice.filter(x => x.known <= t && !formal.some(y => y.event === x.event && y.known <= t)).map(x => ({ day: x.day, event: x.event }));
     f.times = times;
     return f;

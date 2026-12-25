@@ -2275,7 +2275,7 @@ async function swingIntraday(env, now, J = NOJ) {
   for (const m of rows) {
     if (m.c === 't00' || !isToday(m)) continue;
     // 剛好沒成交時 z 是 "-"：改用最佳買價（跟處理帳一樣）。traded = 今天真的有成交過
-const f = factsOf(m, now), v = tradedOf(m.v);
+    const f = factsOf(m, now), v = tradedOf(m.v);
     live[m.c] = { z: f.z || num(String(m.b || '').split('_')[0]), bid: f.z == null, t: f.t, traded: f.z != null || v === true, trd: f.trd, fin: f.fin, y: num(m.y), u: num(m.u), w: num(m.w) };
   }
   const back = ((await env.KV.get('resume', 'json')) || {}).at || 0, halts = await haltSet(env, now), prev = (await refRead(env, now)).prev;
@@ -2304,10 +2304,10 @@ const f = factsOf(m, now), v = tradedOf(m.v);
     const isNew = p.lastDate && p.lastDate < today, late60 = min >= 795 && !shut;
     const due = late60 && dayCount(p, SW.maxDays, isNew && ST.day === 1 ? 1 : 0) === 'due', may = late60 && !due && dayCount({ days: p.days, unk: (p.unk || 0) + (isNew && ST.day === null ? 1 : 0) }, SW.maxDays, isNew && ST.day === 1 ? 1 : 0) === 'maybe';
     // 13:20 之後（滿 60 天的從 13:15 起）要叫你賣，一定要有真的成交價，而且不能停在很久以前。剛好這一分鐘沒成交就等，13:25 還是沒有才請你核對
-    const bad = quoteDoubt(lv.t, rt);
+    const bad = quoteDoubt(lv.t, rt), odd = may && z != null && !lv.bid && !!bad;      // odd = 可能滿 60 天，而且有成交價、時間卻不能信：不等 13:20，先請你核對
     if (halts.has(p.code) && ST.k === 'check' && lv.trd === true) C.soft.push('證交所公告今天整天停牌，卻看到成交，兩邊對不起來。');
     if (z != null && lv.t && lv.t <= back) C.soft.push('這是停用期間的成交價，還沒看到恢復之後的成交。');
-    if ((late || due) && z != null && (lv.bid || bad)) {
+    if ((late || due || odd) && z != null && (lv.bid || bad)) {
       if (lv.bid && lv.traded && min < 805 && !C.hard.length) continue;
       C.soft.push(lv.bid ? '現在沒有成交價，用的是別人掛的買價。' : bad);
     }
@@ -2318,7 +2318,7 @@ const f = factsOf(m, now), v = tradedOf(m.v);
       fire(`${p.id}:halt`, `⏸【波段・停牌】${p.name} ${p.code}\n證交所公告今天停牌。今天不判斷停損，不當成跌破，也不算進 ${SW.maxDays} 天。\n恢復交易那天，會先核對參考價有沒有變，再照停損線看。\n${DISCLAIMER}`, { ev: rt });
       continue;
     }
-    const daysOnly = may && (late || (p.unk || 0) > 0) && !(late && under);      // 天數待核，單獨也要講。真的跌破停損時，以停損為準
+    const daysOnly = may && (late || odd || (p.unk || 0) > 0) && !(late && under);      // 天數待核，單獨也要講。真的跌破停損時，以停損為準
     if (C.hard.length || (C.soft.length && (near || due)) || noQuote || daysOnly) {
       const why = C.hard.map(x => x[1]).concat(C.soft);
       if (noQuote) why.push('到 13:20 都沒有成交價，可能停牌或資料中斷。');

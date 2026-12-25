@@ -3,10 +3,14 @@
 name: 波段收盤掃描
 on:
   schedule:
-    - cron: '45 6 * * 1-5'      # 台北時間週一到週五 14:45（GitHub 排程常會晚，有時晚好幾個小時）
-    - cron: '10 7 * * 1-5'      # 備援 15:10：前一次已經送過名單就直接結束
+    - cron: '45 6 * * 1-5'      # 台北時間週一到週五 14:45，備援（主要由 Worker 14:40 觸發；GitHub 排程常會晚，有時晚好幾個小時）
+    - cron: '10 7 * * 1-5'      # 備援 15:10：今天已經有合格的結果就直接結束
     - cron: '50 7 * * 1-5'      # 備援 15:50（另外 Worker 15:20 沒收到名單會請 GitHub 補跑或推播提醒）
   workflow_dispatch:
+    inputs:
+      by:
+        description: '留空 = 手動重跑。worker = Worker 自動觸發，今天已經有合格的結果就不重跑'
+        default: ''
   push:
     branches: ['claude/**']
     paths: ['swing/scan.js', 'swing/test.js', 'swing/test-worker.js', '.github/workflows/swing-scan.yml']
@@ -31,7 +35,7 @@ jobs:
           WORKER_URL: ${{ vars.WORKER_URL }}
           OUT: ${{ github.event_name == 'push' && 'swing/output/latest.json' || '' }}
           NO_WAIT: ${{ github.event_name == 'push' && '1' || '0' }}
-          SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          SCHEDULED: ${{ (github.event_name == 'schedule' || inputs.by == 'worker') && '1' || '0' }}
         run: node swing/scan.js
       # 在測試分支上推送程式時：把名單（不含持倉）存回分支，方便檢查和做預覽
       - name: 存回測試分支

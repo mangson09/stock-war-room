@@ -26,6 +26,8 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.startsWith('https://w.example')) { if (E.stateFail && u.endsWith('/swing/state')) return new Response('{}', { status: 500 }); return W.default.fetch(new Request(u, o), E.env, {}); }
       if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
+      // E.full = 兩個市場的清單都完整，結果才算合格；沒給就是清單抓不到內容
+      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', TradingShares: '5000000', Close: '100' } : { Code: String(1101 + i), Name: '甲', TradeVolume: '5000000', ClosingPrice: '100' })))); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));
@@ -33,15 +35,22 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
     const code = process.exitCode; process.exitCode = 0;
     return { log: lines.join('\n'), code };
   }
-  let E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos({ chk: 'stale', err: '舊' })], closed: [], rev: 'r' } }), r = await scan(E);
+  let E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos({ chk: 'stale', err: '舊' })], closed: [], rev: 'r' } }); E.full = true; let r = await scan(E);
   ok('正常：持倉更新、待核對解除、推播一次', !r.code && /推播平台已接受/.test(r.log) && E.kv.swing.positions[0].lastDate === day(0) && !E.kv.swing.positions[0].chk && E.sent.length === 1, [r, E.kv.swing.positions]);
   ok('公開執行紀錄：沒有持倉代號、名稱、限價', !/9999|測試|限價|777/.test(r.log), r.log);
   r = await scan(E, true);
   ok('已送出：備援排程寫明平台已接受，不重跑', /推播平台已接受/.test(r.log) && E.calls === 0, r);
   for (const [tg, word] of [['fail', /推播失敗/], ['reset', /不確定推播有沒有送到/]]) {
-    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
+    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; E.full = true; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
     ok(`名單存好但${tg === 'fail' ? '推播失敗' : '結果不明'}：紀錄不會寫「已經送過」`, /已存好/.test(a.log) && !/平台已接受/.test(a.log) && word.test(b.log) && !/已經送過|平台已接受/.test(b.log), [a, b]);
   }
+  // 主要觸發、備援、手動差不多同時送來：只留一份有效結果
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); r = await scan(E); const p0 = E.kv.swing.scan;
+  ok('缺市場清單：存好但不算合格，報告第一行寫缺資料', !p0.okAt && p0.miss.join() === '名單不完整' && /結果：⚠️ 缺資料（名單不完整）/.test(E.sent[0]), [p0.miss, E.sent]);
+  E.full = true; r = await scan(E, true); ok('備援排程看到「有名單但缺資料」：會重跑，補齊後送一則更正', E.kv.swing.scan.okAt > 0 && E.sent.length === 2 && /^🔄 更正/.test(E.sent[1]) && /✅ 合格完成/.test(E.sent[1]), [r, E.sent]);
+  const keep = E.kv.swing.scan.okAt; r = await scan(E, true); ok('已經合格：備援不再重跑、不再送', E.kv.swing.scan.okAt === keep && E.sent.length === 2 && /不重新計算/.test(r.log), r);
+  E.full = false; r = await scan(E); ok('手動重跑剛好缺資料：不會蓋掉合格的結果', E.kv.swing.scan.okAt === keep && !E.kv.swing.scan.partial && /已經有合格的結果/.test(r.log) && E.sent.length === 2, [r, E.sent.length]);
+  E.full = true; r = await scan(E); ok('手動重跑也合格：更新資料，但不重複送', E.kv.swing.scan.okAt === keep && E.sent.length === 2, [r, E.sent.length]);
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
   ok('讀不到持倉：每筆標先核對，不會寫「都在停損線上」', E.kv.swing.positions[0].chk === 'stale' && /讀不到持倉/.test(E.kv.swing.positions[0].err) && !/都在停損線上面|正常/.test(E.sent[0]) && /先核對/.test(E.sent[0]), [r, E.kv.swing.positions, E.sent]);
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } });

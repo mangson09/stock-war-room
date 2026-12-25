@@ -35,7 +35,7 @@ function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d
   // ── 心跳判斷：在 Worker 以外的地方跑（網頁、GitHub 掃描）。Worker 自己停掉時，只有外面的程式看得出來 ──
   //   b = Worker 記的工作紀錄 { at, ok: { 工作: 最後一次跑完的時間 }, bad: { 工作: 最近一次出錯的時間 } }
   //   平日 08:30～14:00 每 5 分鐘記一次，其他時間每小時一次。工作的名字要跟 worker.js 的 everyMinute 一樣，測試會比對
-  const JOBS = { orders: '處理帳掛單表', watch: '處理帳監控股', swing: '波段帳盤中停損', radar: '總經雷達盯盤', report: '報告補送', morning: '開盤前提醒', kick: '收盤掃描補跑', ref: '收盤價紀錄', halt: '停牌名單', backup: '每日備份' };
+  const JOBS = { orders: '處理帳掛單表', watch: '處理帳監控股', swing: '波段帳盤中停損', radar: '總經雷達盯盤', report: '報告補送', morning: '開盤前提醒', kick: '收盤掃描觸發', ref: '收盤價紀錄', halt: '停牌名單', backup: '每日備份' };
   const LIMIT = { on: 12, off: 75, onJob: 17, offJob: 90 };      // 分鐘
   // level：ok 正常、bad 異常、unknown 未確認（不能當成正常）
   function beatJudge(b, now) {
@@ -49,6 +49,16 @@ function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d
     return { level: 'ok', text: `排程有在跑，${late < 1 ? '剛剛' : long(late) + '前'}有心跳`, bad: [] };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, dayCount, JOBS, beatJudge };
+  // 收盤掃描的兩個成績，最近 10 個有開盤的日子：told 15:15 前有明確結果（合格完成，或延遲、缺資料的警告）、ok 15:15 前合格完成
+  //   gap = 第一筆到最後一筆之間沒有紀錄的平日（休市那天 Worker 也會留紀錄，沒有紀錄通常是 Worker 停掉），不算成功
+  function runScore(L, now) {
+    const due = d => Date.parse(d + 'T15:15:00+08:00'), all = (L || []).filter(x => x && !x.off && now >= due(x.d)).slice(-10), days = new Set((L || []).map(x => x.d));
+    let gap = 0;
+    if (all.length) for (let t = due(all[0].d); t <= due(all[all.length - 1].d); t += 864e5) { const d = new Date(t + 8 * 3600e3); if (d.getUTCDay() % 6 && !days.has(d.toISOString().slice(0, 10))) gap++; }
+    const on = k => all.filter(x => x[k] > 0 && x[k] <= due(x.d)).length;
+    return { n: all.length, told: on('told'), ok: on('ok'), gap };
+  }
+
+  const api = { DAY_STATES, dayState, tradedOf, dayCount, JOBS, beatJudge, runScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -295,7 +295,7 @@ async function main() {
       if (j.locked) { console.log('Worker 現在停用中或剛恢復，這次不掃描'); process.exitCode = 1; return; }
       // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
       // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
-      if (process.env.SCHEDULED === '1' && (j.pushed === today || (j.ver && lastScan === today))) {
+      if (process.env.SCHEDULED === '1' && (j.scan && j.scan.miss && lastScan === today ? j.scan.okAt : j.pushed === today || (j.ver && lastScan === today))) {
         const st = j.pushed === today ? '推播平台已接受' : j.push && j.push.id === today ? { failed: '推播失敗，Worker 會補送到上限', unknown: '不確定推播有沒有送到', sending: '推播送出中或紀錄沒寫完' }[j.push.status] || j.push.status : '還沒有推播紀錄';
         console.log(`今天的名單已經存在 Worker（${st}），這次排程不重新計算`); return;
       }
@@ -412,7 +412,7 @@ async function main() {
   if (KEY) {
     const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
     const a = await r.json().catch(() => ({}));
-    console.log('送到 Worker：HTTP', r.status, a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
+    console.log('送到 Worker：HTTP', r.status, a.kept ? '已經有合格的結果，這份缺資料，沒有存' : a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }

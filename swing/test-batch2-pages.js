@@ -1,5 +1,5 @@
 /*
- * 第二批網頁測試：node swing/test-batch2-pages.js（要有 Playwright，假資料）
+ * 第二、三批網頁測試：node swing/test-batch2-pages.js（要有 Playwright，假資料）
  *   系統狀態由網頁自己判斷、名單或雷達不完整的警告、天數和停牌的寫法、過期的掛單表
  */
 'use strict';
@@ -25,7 +25,7 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   async function open(page, d, shot) {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1 });
     await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
-    const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.clock.install({ time: NOW });
+    const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.clock.install({ time: d.now || NOW });
     await p.route(u => !u.href.startsWith(base), r => {
       const u = new URL(r.request().url()), J = (x, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(x) });
       if (!d.st) return r.abort();
@@ -64,6 +64,15 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   t = await one('swing.html', { st: st({ positions: [pos({ days: 58, unk: 2 })] }), live: quote(85, { y: '98' }) }, '#pos-list'); ok('天數待核、但盤中真的在停損線下：先講停損', /盤中在停損線下/.test(t), t);
   t = await one('swing.html', { st: st({ positions: [pos({ expireTomorrow: true, days: 58 })] }) }, '#pos-list'); ok('兩頁寫法一致：下一個有成交的交易日', /下一個有成交的交易日滿 60 天/.test(t), t);
   t = await one('index.html', { st: st({ positions: [pos({ lastDate: day(5) })] }), live: { msgArray: [] } }); ok('沒有價格可以看：不會寫「都在停損線上方」', /不能確認都在停損線上方/.test(t) && !/檔都在停損線上方，照抱/.test(t), t);
+
+  // 第三批：今天的收盤結果和兩個成績
+  const T = (hm, d = '2026-12-22') => Date.parse(`${d}T${hm}:00+08:00`), day3 = ['2026-12-17', '2026-12-18', '2026-12-21'].map((d, i) => ({ d, ask: {}, ok: i === 1 ? T('16:20', d) : T('14:47', d), told: i === 1 ? T('15:10', d) : T('14:47', d) }));
+  const runs = async (hm, rec, shot) => one('index.html', { now: T(hm), st: st({ now: T(hm), beat: beat(T(hm)), runs: [...day3, ...(rec ? [{ d: '2026-12-22', ask: {}, ...rec }] : [])] }) }, '#health', shot);
+  t = await runs('15:30', { ok: T('14:47'), told: T('14:47') }, 'runs'); ok('今天準時合格：綠燈，兩個成績分開寫', /今天 14:47 合格完成/.test(t) && /15:15 前有明確結果 4 天，準時合格完成 3 天/.test(t) && /🟢 系統正常/.test(t), t);
+  t = await runs('15:30', { told: T('15:10'), warn: 1 }); ok('發過延遲警告、還沒有結果：紅燈，不寫成完成', /今天還沒有結果/.test(t) && /🔴 系統異常/.test(t) && !/今天 .*合格完成。/.test(t), t);
+  t = await runs('15:30', { miss: 1, told: T('14:47') }); ok('結果缺資料：紅燈', /今天的結果缺資料/.test(t) && /🔴/.test(t), t);
+  t = await runs('15:30', null); ok('今天沒有觸發紀錄：紅燈', /今天沒有觸發紀錄/.test(t) && /🔴/.test(t), t);
+  t = await runs('10:00', null); ok('還沒到 14:40：不算異常', /14:40 開始/.test(t) && /🟢 系統正常/.test(t), t);
 
   const od = k => ({ date: day(k), set: new Date(NOW - k * DAY).toISOString(), rows: [{ code: '9999', name: '範例甲', b1: 104, b2: null, keep: null, stop: 95, stopBy: '1h' }] });
   t = await one('holdings.html', { st: st(), orders: od(6) }, '#orders-box', 'orders'); ok('掛單表過期：頁面上講清楚不會提醒', /已經過了 6 天/.test(t) && /都不會照表提醒/.test(t), t);

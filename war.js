@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-25-c1';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-25-d1';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -162,6 +162,11 @@
       add(!merged ? 'unknown' : !s.ver ? 'unknown' : merged === s.ver ? 'ok' : 'bad', 'Worker 版本', !s.ver ? '線上是舊版，沒有版本號' : `線上 ${s.ver}${!merged ? '，查不到已合併的版本，未確認是不是同一版' : merged === s.ver ? '，跟已合併的一樣' : `，已合併的是 ${merged}，還沒貼到 Cloudflare`}`);
       const sc = s.scan, g = scanGaps(sc);
       add(!sc ? 'unknown' : g.length ? 'bad' : sc.universe && sc.universe.want ? 'ok' : 'unknown', '收盤掃描', !sc ? '還沒有掃描結果' : `${md(sc.date)} 的資料${sc.made ? `，${hm(Date.parse(sc.made))} 算好` : ''}，${g.length ? '不完整：' + g.join('；') : sc.universe && sc.universe.want ? `${sc.universe.fresh} / ${sc.universe.want} 檔有當天資料` : '沒有完整度紀錄，未確認'}`);
+      if (s.runs) {
+        const day = new Date(now + 8 * 3600e3).toISOString().slice(0, 10), r = s.runs.find(x => x.d === day), due = Date.parse(day + 'T15:15:00+08:00'), q = root.STATES.runScore(s.runs, now), t = x => hm(x).slice(6);
+        const wd = new Date(now + 8 * 3600e3).getUTCDay() % 6, today = !wd || now < due - 35 * 60000 ? ['info', '今天的掃描 14:40 開始'] : !r ? [now >= due ? 'bad' : 'unknown', '今天沒有觸發紀錄'] : r.off ? ['ok', '今天看起來是休市'] : r.ok ? [r.ok <= due ? 'ok' : 'bad', `今天 ${t(r.ok)} 合格完成${r.ok <= due ? '' : '，比 15:15 晚'}`] : r.miss ? ['bad', '今天的結果缺資料'] : now >= due ? ['bad', '今天還沒有結果'] : ['info', '今天的掃描進行中'];
+        add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個開盤日：15:15 前有明確結果 ${q.told} 天，準時合格完成 ${q.ok} 天${q.gap ? `，另有 ${q.gap} 個平日沒有紀錄` : ''}` : ''}`);
+      }
       const l = s.lost || {}, no = (l.unsure || 0) + (l.failed || 0) + (l.void || 0);
       add(no ? 'bad' : l.okAt ? 'ok' : 'unknown', '推播', (no ? `今天有 ${no} 則沒送到或不確定。` : '') + (l.okAt ? `平台最後一次接受是 ${hm(l.okAt)}` : '沒有成功送出的紀錄'));
     }

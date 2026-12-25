@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-25-c1';
+const VERSION = '2026-12-25-d1';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -139,12 +139,14 @@ async function everyMinute(env, now, ctx) {
   // 每一組裡面照順序跑：停牌名單先抓好，盤中檢查才用得到；掛單表和監控名單可能講到同一檔，後面那個才看得到前面那個剛剛叫過什麼
   //   工作的名字跟 states.js 的 JOBS 一樣（網頁用它判斷哪一項沒有在跑），改這裡要一起改
   const done = {}, bad = {}, job = async (key, f) => { try { await f(env, now); done[key] = now; } catch (e) { bad[key] = now; console.log(`工作 ${key} 錯誤`, errKind(e)); } };
-  const groups = [[['orders', ordersWatch], ['watch', runCheck], ['ref', saveRef]], [['swing', swingIntraday]], [['morning', swingMorning]], [['kick', async (...a) => { await swingKick(...a); await radarKick(...a); }]],
-    [['radar', radarWatch]], [['report', async (...a) => { await reportRetry(...a); await resumeNotice(...a); }]], [['backup', backupDaily]], [['halt', haltFetch]]];
+  const groups = [[['orders', ordersWatch], ['watch', runCheck], ['ref', saveRef]], [['swing', swingIntraday]], [['morning', swingMorning]], [['kick', eachOf(closeRun, swingKick, radarKick)]],
+    [['radar', radarWatch]], [['report', eachOf(reportRetry, resumeNotice)]], [['backup', backupDaily]], [['halt', haltFetch]]];
   const all = groups.map(async g => { for (const [key, f] of g) await job(key, f); });
   for (const x of all) ctx.waitUntil(x);
   ctx.waitUntil(Promise.all(all).then(() => saveJobs(env, now, done, bad)).catch(e => console.log('工作紀錄寫不進去', errKind(e))));
 }
+// 幾件小事當成一項工作：前一件出錯，後面的照做，最後再把錯誤丟出去（這項工作才會被記成出錯）
+const eachOf = (...F) => async (env, now) => { let err; for (const f of F) try { await f(env, now); } catch (e) { err = err || e; } if (err) throw err; };
 // 工作紀錄（KV jobs）：每項工作最後一次跑完、最後一次出錯的時間。只記時間，不含任何個人資料
 //   平日 08:30～14:00 每 5 分鐘寫一次，其他時間每小時一次（一天約 85 次）。Worker 只負責記，正不正常由網頁和 GitHub 掃描判斷（states.js 的 beatJudge）
 async function saveJobs(env, now, done, bad) {
@@ -792,12 +794,14 @@ function pushRes(res, r) {
   return res({ ok: !bad, saved: true, sent: !!r.sent, push: r.status, ...(r.sent ? {} : { note: PUSH_TXT[r.status] || r.status }), ...(bad ? { error: '已存好，' + PUSH_TXT[r.status] } : {}) }, bad ? 502 : 200);
 }
 // 每 5 分鐘：掃描或雷達已經存好、但報告還沒送成功 → 用存好的資料補送，不用重算。盤中不送（內容是給收盤後和開盤前看的）
+const pushFix = (env, s) => pushReport(env, 'fixPush', s.scan.date, async doubt => '🔄 更正：前一則缺資料，這份補齊了，請以這份為準。\n' + swingReport(env, s, doubt, await askedOn(env, s)), { until: swingUntil(s), made: madeAt(s.scan.made) });
 async function reportRetry(env, now) {
   if (!env.KV || !env.BOT_TOKEN || !env.CHAT_ID || twParts(now).min % 5 !== 2 || isMarketOpen(now)) return;
   const age = iso => now - Date.parse(iso || 0), due = iso => age(iso) > 3 * 60000 && age(iso) < 6 * 3600000;
   const { s } = await swingLoad(env);
   if (s.scan && due(s.scanAt) && s.legacyPushed !== s.scan.date)
     await pushReport(env, 'swingPush', s.scan.date, async doubt => swingReport(env, s, doubt, await askedOn(env, s)), { until: swingUntil(s), made: madeAt(s.scan.made) });
+  if (s.scan && s.scan.fix && s.pushed === s.scan.date && now - s.scan.okAt > 3 * 60000 && now - s.scan.okAt < 6 * 3600000) await pushFix(env, s);
   const R = (await env.KV.get('radar', 'json')) || {}, c = R.cur;
   if (c && due(R.at) && (R.pushed || {})[c.date + ':' + c.mode] !== true)
     await pushReport(env, 'radarPush', c.date + ':' + c.mode, doubt => radarReport(env, c, doubt), { until: radarUntil(R), made: madeAt(c.made) });
@@ -1418,7 +1422,7 @@ async function swingRoute(request, url, env, cors) {
   const allow = buyAllowed(env), stopWhy = ice ? frozenMsg(ice) : lost ? lost.note + '現在不能修改持倉' : '';
   // 不開新倉期間，買進名單只剩「觀察」用的欄位：沒有限價、停損和可以買的標記，瀏覽器裡的舊網頁也叫不出買單
   const seen = sc => (!sc || (allow && !scanGaps(sc).length) ? sc : { ...sc, buyOk: false, cands: (sc.cands || []).map(c => ({ code: c.code, name: c.name, mkt: c.mkt, close: c.close, rsi2: c.rsi2, rs60: c.rs60, ttLower: c.ttLower, limit: null, stop: null, A: null, riskPct: 0 })) });
-  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: stopWhy } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: stopWhy, beatAt: ((await readBeat(env, Date.now())) || {}).at || null, beat: await jobsOf(env), asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: stopWhy } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: stopWhy, beatAt: ((await readBeat(env, Date.now())) || {}).at || null, beat: await jobsOf(env), runs: ((await env.KV.get('runs', 'json').catch(() => null)) || {}).L || null, asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
   // 整份讀不到：不能回 0 筆。有一筆不合格的，資料照樣給你看，但不能改
   if (request.method === 'GET' && lost && lost.why !== 'row') return res({ error: lost.note, unknown: { swing: lost.why }, ...(lost.why === 'none' ? { watch: watchList(env) } : {}), ver: VERSION, now: Date.now() }, lost.code);
   if (request.method === 'GET' && (route === 'state' || route === '')) return out();
@@ -1435,6 +1439,14 @@ async function swingRoute(request, url, env, cors) {
     if (s.scan && scan.date && s.scan.date && scan.date < s.scan.date) return res({ ok: false, stale: true, error: '掃描日期比現有的舊，沒有存' }, 409);
     const again = s.scan && s.scan.date === scan.date;
     if (again && madeAt(scan.made) < madeAt(s.scan.made)) return res({ ok: false, stale: true, error: '這份比現有的更早算好，沒有存' }, 409);
+    // 這一份合不合格：同一天已經有合格的，不會被後來不完整的蓋掉（主要觸發、備援、手動可能差不多同時送來）
+    const had = again && s.scan.okAt, miss = scanMiss(scan, upd, posRead, s.positions);
+    if (had && miss.length) return res({ ok: false, kept: true, error: '今天已經有合格的結果，這份缺資料，沒有存' }, 409);
+    // 先送出過缺資料的，後來補齊了：另外送一則更正（只有一次）
+    const fix = again && (s.scan.fix || (!had && s.scan.miss && !miss.length && s.pushed === scan.date));
+    delete scan.okAt; delete scan.fix; scan.miss = miss;
+    if (!miss.length) scan.okAt = had || Date.now();
+    if (fix) scan.fix = 1;
     s.scan = scan;
     const exr = ((await env.KV.get('swingFired', 'json')) || {}).exr;
     // 待核對：restored（還原後）只有「讀過還原後的持倉、算成功」才能解除，其他情況都保留
@@ -1474,7 +1486,7 @@ async function swingRoute(request, url, env, cors) {
     await swingSave(env, s, base);
     const force = url.searchParams.get('force') === '1';
     if (!env.BOT_TOKEN || !env.CHAT_ID) return pushRes(res, { status: 'off' });
-    if (!force && s.pushed === scan.date) return pushRes(res, { status: 'done' });
+    if (!force && s.pushed === scan.date) return pushRes(res, scan.fix ? await pushFix(env, s) : { status: 'done' });
     return pushRes(res, await pushReport(env, 'swingPush', scan.date, async (doubt, late) => swingReport(env, s, doubt, await askedOn(env, s), late), { force, until: swingUntil(s), ends: reportEnds(0, scan.date), made: madeAt(scan.made) }));
   }
   if (route === 'buy') {             // 網頁按「已買」
@@ -1527,6 +1539,27 @@ async function swingRoute(request, url, env, cors) {
 // 這次收盤掃描的名單完不完整？回傳原因（空的 = 沒有發現問題）。不完整就不能把名單當成整個市場的結果
 //   ※ war.js 的 scanGaps 是同一套，改這裡要一起改
 function scanGaps(sc) { return sc && Array.isArray(sc.partial) ? sc.partial.map(String) : []; }
+// 這份收盤掃描缺什麼？空的 = 合格。原因只寫種類和檔數，不寫是哪一檔（個股在「先核對」那一段）
+//   停牌、價格要先換算的不算缺資料：資料有到，只是要人核對
+function scanMiss(scan, upd, posRead, P) {
+  const L = [], u = scan.universe || {}, mt = madeAt(scan.made);
+  if (!(mt >= Date.parse(scan.date + 'T14:00:00+08:00'))) L.push('收盤後不到半小時就算的，收盤價可能還沒定');
+  if (scanGaps(scan).length) L.push('名單不完整');
+  else if (!(u.want > 0)) L.push('沒有完整度紀錄');
+  if (posRead === false) L.push('掃描時讀不到持倉');
+  else {
+    const n = P.filter(p => { const x = (upd || []).find(q => q.id === p.id); return !x || x.chk === 'data' || (!x.err && x.lastDate !== scan.date) || (x.pv && x.pv !== posVer(p)); }).length;
+    if (n) L.push(`${n} 檔持倉沒有算出來`);
+  }
+  return L;
+}
+// 收盤整理第一行：今天的結果是合格、延遲，還是缺資料
+function runLine(sc) {
+  if (!sc.miss) return [];
+  const at = t => new Date(t + 8 * 3600000).toISOString().slice(11, 16), due = Date.parse(sc.date + 'T15:15:00+08:00');
+  if (!sc.okAt) return [`結果：⚠️ 缺資料（${sc.miss.join('、')}）`];
+  return [todayYmd(sc.okAt) !== sc.date ? `結果：🕒 延遲完成（${todayYmd(sc.okAt).slice(5).replace('-', '/')} ${at(sc.okAt)}，目標是當天 15:15 前）` : sc.okAt > due ? `結果：🕒 延遲完成（${at(sc.okAt)}，目標 15:15 前）` : `結果：✅ 合格完成（${at(sc.okAt)}）`];
+}
 // 持有天數的寫法：確定有成交的、確認不算的、還不知道的、日曆天數，分開寫
 //   ※ war.js 的 daysText 是同一套，改這裡要一起改
 function daysText(p) {
@@ -1561,7 +1594,7 @@ function swingReport(env, s, doubt, did = [], late = false) {
   const free = Math.max(0, SW.slots - P.length);
   const pct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
   const allow = buyAllowed(env), md = sc.date.slice(5).replace('-', '/'), same = todayYmd(Date.now()) === sc.date, T = same ? '今天' : md, W = same ? '明天' : '下一個交易日';      // 過了半夜才送的，不能再寫「今天、明天」
-  const L = [`📋【波段帳・收盤整理】${sc.date.slice(5).replace('-', '/')}`];
+  const L = [`📋【波段帳・收盤整理】${sc.date.slice(5).replace('-', '/')}`, ...runLine(sc)];
   if (!allow) L.push(`🚫 ${NO_BUY}`, `大盤 加權 ${px(m.close, true)}：日線${m.trend === 1 || sc.buyOk ? '多' : '空'}（只當觀察）`);
   else L.push(sc.buyOk && scanGaps(sc).length ? `大盤 加權 ${px(m.close, true)}：日線多，但名單不完整，今天先不買` : sc.buyOk ? `大盤 加權 ${px(m.close, true)}：日線多 ✅ 可以買` : `大盤 加權 ${px(m.close, true)}：日線空 ⛔ 先不買（只處理持股）\n日線收盤站上 ${px(m.upper, true)} 才轉多`);
   // 要賣的先講
@@ -1635,7 +1668,7 @@ async function resumeFromSafe(env, now) {
   }
   // 停用之前就收到、還沒送成功的收盤整理和雷達也作廢（恢復後重新算好的會照送）。早上提醒只有「今天已經試過」的才作廢
   const s = (await get('swing')) || {}, R = (await get('radar')) || {};
-  for (const [k, id, had] of [['swingPush', s.scan && s.scan.date, true], ['radarPush', R.cur && R.cur.date + ':' + R.cur.mode, true], ['morningPush', today, false]]) {
+  for (const [k, id, had] of [['swingPush', s.scan && s.scan.date, true], ['fixPush', s.scan && s.scan.fix && s.scan.date, true], ['runPush', today, false], ['radarPush', R.cur && R.cur.date + ':' + R.cur.mode, true], ['morningPush', today, false]]) {
     const r = await get(k), same = r && r.id === id;
     if (id && (same ? r.status !== 'sent' : had)) await put(k, same ? voidTry(r, now) : { tries: 0, first: now, at: now, id, status: 'void', voidAt: now });
   }
@@ -1711,9 +1744,74 @@ async function prevTradeDay(now) {
 }
 
 // 收盤名單保險：GitHub 的排程常常晚好幾個小時（2026-12-21 14:45 的掃描到 16:15 都沒跑）。
-// 15:20 還沒收到今天的名單 → 有 GH_TOKEN 就請 GitHub 立刻補跑掃描；沒有就推播提醒你手動按 Run workflow。
+// 主要觸發在 closeRun（14:40）。15:20 還沒收到今天的名單 → 有 GH_TOKEN 就請 GitHub 立刻補跑掃描；沒有就推播提醒你手動按 Run workflow。
 // 17:30 還是沒有 → 再提醒一次（補跑也失敗的時候）。每天每段只做一次（KV 'swingKick'）。
 const SWING_WORKFLOW = 'mangson09/stock-war-room/actions/workflows/swing-scan.yml';
+// 請 GitHub 立刻跑收盤掃描。by = worker 會讓掃描先看「今天有沒有合格的結果」，有就直接結束，不會重算
+async function askScan(env) {
+  const post = inputs => fetch(`https://api.github.com/repos/${SWING_WORKFLOW}/dispatches`, {
+    method: 'POST', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'war-room-worker', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref: 'main', ...(inputs ? { inputs } : {}) }),
+  });
+  try {
+    let r = await post({ by: 'worker' });
+    if (r.status === 422) r = await post();      // GitHub 上還是舊的掃描設定，不認得 by
+    return { ok: r.status === 204, why: r.status === 204 ? '' : 'GitHub 回覆 HTTP ' + r.status };
+  } catch (e) { return { ok: false, why: 'GitHub 連不上' }; }
+}
+// ── 收盤掃描的主要觸發（第三批 A2）──
+// 14:40 由 Worker 主動請 GitHub 掃描，15:00 還沒有合格的結果再請一次。GitHub 自己的排程（14:45、15:10、15:50）和 15:20 的補跑都是備援
+// 15:15 前一定要有明確的結果：合格完成（收盤整理），或「延遲、缺資料」的警告。15:10 還沒有就發警告，沒送成功 15:14 再試一次
+//   KV runs = { L: [{ d 哪一天, ask: { 時段: [試幾次, 成功時間] }, ok 合格完成的時間, told 結果送到推播平台的時間, off 休市 }] }，留 30 天
+//   「有明確結果」和「準時合格完成」是兩個成績，分開算（states.js 的 runScore），不會用「有送出名單」當成完成
+const ASK_AT = { main: [880, 890], again: [900, 907] };
+async function closeRun(env, now) {
+  const T = twParts(now), today = todayYmd(now);
+  if (!env.KV || T.dow < 1 || T.dow > 5 || T.min < 880 || (T.min >= 920 && T.min % 5)) return;
+  const old = await env.KV.get('runs', 'json'), L = ((old && old.L) || []).filter(x => x.d !== today), r = { d: today, ask: {}, ...(((old && old.L) || []).find(x => x.d === today) || {}) }, before = JSON.stringify(old);
+  const save = async () => { const v = JSON.stringify({ L: [...L, r].slice(-30) }); if (v !== before) await putKV(env, 'runs', v); };
+  const { s, lost } = await swingLoad(env), sc = s.scan && s.scan.date === today ? s.scan : null;
+  if (sc) { delete r.off; if (sc.okAt) r.ok = sc.okAt; if (sc.miss && sc.miss.length) r.miss = sc.miss.length; else delete r.miss; }
+  if (!r.told && s.push && s.push.id === today && s.push.status === 'sent') r.told = s.push.at;
+  // 主動請 GitHub 掃描：先記再叫，叫成功就不再叫；明確沒叫成的，同一個時段最多試 3 次
+  const slot = Object.keys(ASK_AT).find(k => T.min >= ASK_AT[k][0] && T.min < ASK_AT[k][1]);
+  if (slot && env.GH_TOKEN && !lost && !r.ok) {
+    const [n, done] = r.ask[slot] || [0, 0];
+    if (!done && n < 3) {
+      r.ask[slot] = [n + 1, 0]; await save();
+      const a = await askScan(env);
+      if (a.ok) { r.ask[slot] = [n + 1, now]; delete r.why; } else r.why = a.why;
+    }
+  }
+  // 15:10～15:19 還沒有今天的結果：發警告（15:20 之後由補跑檢查接手）。兩個來源都正常回覆、都只有以前的行情，才當成休市（不發、也不算進成績）
+  if (!sc && T.min >= 910 && T.min < 920 && !r.off) {
+    const open = await openToday(env, now);
+    if (open === 'old') r.off = 1;
+    else if (env.BOT_TOKEN && env.CHAT_ID) await pushReport(env, 'runPush', today, () => runText(env, now, r, s, lost, open), { until: dayStart(now) + 920 * 60000 });
+  }
+  if (!r.told) { const p = await env.KV.get('runPush', 'json'); if (p && p.id === today && p.status === 'sent') { r.told = p.at; r.warn = 1; } }
+  await save();
+}
+// 今天有沒有開盤：'open' 有、'old' 兩個來源都正常回覆但只有以前的、'?' 不能確認
+async function openToday(env, now) {
+  if (await seenOpen(env, now)) return 'open';
+  const y = await yahooOpen(now);
+  if (y === 'today') return 'open';
+  let t = null;
+  try {
+    const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' }, signal: AbortSignal.timeout(8000) });
+    t = tradeAt((((await r.json()).msgArray) || []).find(m => m.c === 't00') || {});
+  } catch (e) { /* 查不到 = 不知道 */ }
+  if (t && dayStart(t) === dayStart(now)) return 'open';
+  return y === 'old' && t && dayStart(t) < dayStart(now) ? 'old' : '?';
+}
+function runText(env, now, r, s, lost, open) {
+  const n = Object.values(r.ask).filter(x => x[1]).length, hm = new Date(now + 8 * 3600000).toISOString().slice(11, 16);
+  const why = lost ? lost.note : !env.GH_TOKEN ? 'Worker 沒有設定 GH_TOKEN，不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程。' : r.why ? `請 GitHub 掃描沒有成功（${r.why}）。` : n ? `已經請 GitHub 掃描 ${n} 次，還沒有送回結果。` : '今天還沒有叫過 GitHub 掃描。';
+  return [`⚠️【波段帳・收盤結果：延遲】到 ${hm} 還沒有今天（${r.d.slice(5).replace('-', '/')}）的收盤掃描結果。`, '・' + why, ...(open === '?' ? ['・' + MAYBE_HOLIDAY] : []),
+    '', `沒有結果，不代表沒有要賣的。${s.positions.length ? '持倉的停損線還是上一次算的，請到券商 App 對照收盤價。' : ''}`, '結果到了會自動送出收盤整理。要自己跑：https://github.com/' + SWING_WORKFLOW + ' → Run workflow。', DISCLAIMER].join('\n');
+}
 async function swingKick(env, now) {
   const p = twParts(now);
   if (!env.KV || p.dow < 1 || p.dow > 5) return;
@@ -1728,20 +1826,11 @@ async function swingKick(env, now) {
   await env.KV.put('swingKick', JSON.stringify(k));
   // 兩邊都沒看到今天的行情：可能休市，也可能是資料晚到。照樣補跑（休市日掃到的不是今天，不會推播），只是補跑成功就不吵你
   const maybeOff = !(await seenOpen(env, now)) && (await yahooOpen(now)) === 'old';
-  let ok = false, why = '';
-  if (stage === 'kick' && env.GH_TOKEN) {
-    try {
-      const r = await fetch(`https://api.github.com/repos/${SWING_WORKFLOW}/dispatches`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'war-room-worker', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ref: 'main' }),
-      });
-      ok = r.status === 204;
-      if (!ok) why = 'GitHub 回覆 HTTP ' + r.status;
-    } catch (e) { why = 'GitHub 連不上'; }
-  }
+  const { ok, why } = stage === 'kick' && env.GH_TOKEN ? await askScan(env) : { ok: false, why: '' };
   if (!env.BOT_TOKEN || !env.CHAT_ID) return;
   if (maybeOff && ok) return;
+  const told = (await env.KV.get('runPush', 'json')) || {};
+  if (stage === 'kick' && told.id === today && told.status !== 'failed') return;      // 15:10 已經講過結果還沒到，不用再講一次（補跑照做）
   const link = 'https://github.com/' + SWING_WORKFLOW, off = maybeOff ? '\n今天也可能是休市，休市就不用理這則。' : '';
   const msg = ok
     ? '⏳【波段帳】GitHub 14:45 的收盤掃描還沒跑，已自動請它補跑，名單約 3 分鐘後送到。'

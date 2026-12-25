@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-25-d2';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-25-d3';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -166,6 +166,12 @@
       if (s.runs) {
         const day = new Date(now + 8 * 3600e3).toISOString().slice(0, 10), r = s.runs.find(x => x.d === day), due = Date.parse(day + 'T15:15:00+08:00'), q = root.STATES.runScore(s.runs, now), t = x => hm(x).slice(6);
         const wd = new Date(now + 8 * 3600e3).getUTCDay() % 6, today = !wd || now < due - 35 * 60000 ? ['info', '今天的掃描 14:40 開始'] : !r ? [now >= due ? 'bad' : 'unknown', '今天沒有觸發紀錄'] : r.man && r.day !== 'open' ? ['ok', '你確認過今天休市'] : r.ok ? [r.ok < due ? 'ok' : 'bad', `今天 ${t(r.ok)} 推播平台接受合格的收盤整理${r.ok < due ? '' : '，比 15:15 晚'}`] : r.calc ? [now >= due ? 'bad' : 'unknown', `今天 ${t(r.calc)} 算好合格的結果，但還不能確認有送到`] : r.miss ? ['bad', '今天的結果缺資料'] : now >= due ? ['bad', '今天還沒有結果'] : ['info', '今天的掃描進行中'];
+        // 準時成績記的是「那時候送到的那一版」；現在存的不是那一版、或持倉後來改過，要分開講
+        const sent = r && r.ok && r.okv, now2 = sc && sc.date === day ? (s.okNow === false && sc.okAt ? '。送出之後持倉有改過，現在的結果不能再當成合格，要重新算' : s.okNow === false ? '。現在存的那一份缺資料，要重新算' : sent && sc.rid && sc.rid !== r.okv ? '。送出之後結果又更新過，現在的內容以波段帳頁為準' : '') : '';
+        if (now2 && s.okNow === false && today[0] === 'ok') today[0] = 'bad';
+        if (sent) today[1] += now2;
+        if (s.okCopy === false) add('unknown', '合格結果的保護副本', '沒有存到。結果本身是對的，但萬一被別的寫入蓋掉，就沒有備份可以補回來');
+        if (wd && s.mktOpen === false && (s.positions || []).length && now >= due - 315 * 60000 && now < due && !(r && (r.man || r.day === 'open')) && !s.runs.some(x => x.d === day && x.man)) L.push({ level: 'info', name: md(day), text: '還沒有看到今天開盤的行情。確定今天休市的話可以先按，今天就不會再推播行情待核；之後看到今天的成交，會自動改回開盤', off: day });
         add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個平日（確認有開盤 ${q.open} 天${q.unk ? `、不能確認是不是休市 ${q.unk} 天` : ''}${q.gap ? `、沒有紀錄 ${q.gap} 天` : ''}）：15:15 前有明確通知 ${q.told} 天（包含延遲和缺資料的警告），15:15 前送到合格結果 ${q.ok} 天` : ''}`);
         for (const x of q.days.filter(x => x.st !== 'open')) L.push({ level: 'unknown', name: md(x.d), text: x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市', off: x.d });
       }
@@ -188,9 +194,10 @@
   function closedToday(more = 0) { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810 + more; }
 
   // 收盤後看到的價格能不能叫「收盤」：成交時間要到 13:30（跟 worker.js 收盤總結同一個標準）
+  const closeMs = t => { const d = new Date(t + 8 * 3600e3); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + (810 - 480) * 60000; };      // t 那一天的 13:30
   function closeWord(lv) {
     const d = lv && lv.t ? new Date(lv.t + 8 * 3600e3) : null;
-    return d && root.STATES.closeOk(lv.t, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + (810 - 480) * 60000) ? '收盤' : `還沒看到 13:30 的收盤價，最後看到的成交價${d ? `（${d.toISOString().slice(11, 16)}）` : ''}`;
+    return d && lv.fin ? '收盤' : `還沒看到 13:30 的收盤價，最後看到的成交價${d ? `（${d.toISOString().slice(11, 16)}）` : ''}`;
   }
   // 滿 60 天：掃描已確認的（expire）照規則賣；今天盤中才剛滿的，要有可靠的成交價，收盤後改等收盤整理
   //   回傳 '' = 還沒滿、'sell' = 照規則賣、其他文字 = 先不要賣的原因
@@ -214,10 +221,10 @@
     const j = await r.json();
     const out = {};
     for (const m of j.msgArray || []) {
-      const T = root.STATES, at = tradeAt(m), real = String(m.ts) === '1' ? NaN : parseFloat(m.z), v = T.tradedOf(m.v), range = parseFloat(m.h) > 0 || parseFloat(m.l) > 0;      // ts = 1 是試撮，不算成交
-      const traded = real > 0 || v === true, trd = !at ? undefined : real > 0 ? true : v === false && range ? undefined : v, bid = !(real > 0);
+      const T = root.STATES, at = tradeAt(m), v = T.tradedOf(m.v), odd = v === false && parseFloat(m.z) > 0, real = String(m.ts) === '1' || odd || (at && !T.inSession(at, closeMs(at))) ? NaN : parseFloat(m.z), range = parseFloat(m.h) > 0 || parseFloat(m.l) > 0;      // ts = 1 是試撮，不算成交。沒有成交量卻有成交價、時間不在交易時段的也不算（跟 worker.js 的 factsOf 同一套）
+      const traded = real > 0 || v === true, fin = real > 0 && v === true && !!at && T.closeOk(at, closeMs(at)), trd = !at || odd ? undefined : real > 0 ? true : v === false && range ? undefined : v, bid = !(real > 0);
       const b = parseFloat(String(m.b || '').split('_')[0]), z = bid ? (b > 0 ? b : NaN) : real;   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, bid, traded, trd, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
+      if (z > 0) out[m.c] = { z, bid, traded, trd, fin, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
     }
     return out;
   }

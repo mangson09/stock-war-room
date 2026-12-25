@@ -65,24 +65,37 @@ async function viaProxy(url) {
 //   mk = 兩個市場各拿到幾檔普通股、哪一天的。有一邊失敗或太少，名單就不能當成整個市場（2026-12-22 櫃買 HTTP 502，只剩 542 檔還寫「成功」）
 const isStock = c => /^[1-9]\d{3}$/.test(c || '');
 const rocDay = v => { const x = String(v == null ? '' : v).replace(/\D/g, ''); return x.length === 7 ? `${+x.slice(0, 3) + 1911}-${x.slice(3, 5)}-${x.slice(5)}` : x.length === 8 ? `${x.slice(0, 4)}-${x.slice(4, 6)}-${x.slice(6)}` : ''; };
+// 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
+const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s < Infinity ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null; };
+const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
 async function universe() {
   const list = new Map(), vol = new Map(), mk = { tse: { n: 0 }, otc: { n: 0 } };      // vol = 交易所清單上的成交股數，用來確認「整天零成交」
-  const read = (k, rows, code, v) => {
+  const read = (k, rows, code, name, v, px) => {
     if (!Array.isArray(rows)) throw new Error('格式不對');
     const R = rows.filter(r => r && isStock(r[code])), days = [...new Set(R.map(r => rocDay(r.Date)))];
     // n = 不重複的普通股檔數、dup = 重複幾列、date = 全部同一天才填
-    mk[k] = { n: new Set(R.map(r => r[code])).size, dup: R.length - new Set(R.map(r => r[code])).size, date: days.length === 1 ? days[0] : '' };
-    for (const r of R) vol.set(r[code], { v: tradedOf(String(r[v] == null ? '' : r[v]).trim().replace(/,/g, '')), date: rocDay(r.Date) });
+    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、odd 數字看不懂
+    const M = { n: new Set(R.map(r => r[code])).size, dup: 0, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, odd: 0 }, done = new Set();
+    M.dup = R.length - M.n;
+    for (const r of R) {
+      if (done.has(r[code])) continue;
+      done.add(r[code]);
+      const q = volNum(r[v]), p = cellNum(r[px]);
+      vol.set(r[code], { v: q == null ? undefined : tradedOf(q), date: rocDay(r.Date), k });
+      if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
+      else if (q < 300e3) M.lowVol++;
+      else if (p < 10) M.lowPx++;
+      else { M.elig++; list.set(r[code], { code: r[code], name: String(r[name] || r[code]).trim(), mkt: k }); }
+    }
+    mk[k] = M;
   };
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
-    read('tse', twse, 'Code', 'TradeVolume');
-    for (const r of twse) if (isStock(r.Code) && num(r.TradeVolume) >= 300e3 && num(r.ClosingPrice) >= 10) list.set(r.Code, { code: r.Code, name: r.Name.trim(), mkt: 'tse' });
+    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice');
   } catch (e) { mk.tse = { n: 0, err: errKind(e) }; console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
-    read('otc', tpex, 'SecuritiesCompanyCode', 'TradingShares');
-    for (const r of tpex) if (isStock(r.SecuritiesCompanyCode) && (num(r.TradingShares) || 0) >= 300e3 && num(r.Close) >= 10) list.set(r.SecuritiesCompanyCode, { code: r.SecuritiesCompanyCode, name: r.CompanyName.trim(), mkt: 'otc' });
+    read('otc', tpex, 'SecuritiesCompanyCode', 'CompanyName', 'TradingShares', 'Close');
   } catch (e) { mk.otc = { n: 0, err: errKind(e) }; console.log('櫃買清單失敗', errKind(e)); }
   return { list, mk, vol };
 }
@@ -232,7 +245,8 @@ function updatePos(p, bars, mDays, halt, exTrd) {
   if (k0 < 0) return { id: p.id, code: p.code, chk: 'data', err: '還沒有買進日之後的日線' };
   // 減資／分割還在停牌（還沒有復牌後的成交）：Yahoo 換算到一半，這時不算，復牌那天再算
   const splits = bars.splits || [], traded = bars.filter(b => !b.idle && !b.noVol), lt = traded.length ? traded[traded.length - 1].t : 0;
-  if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, chk: 'split', err: '減資或分割停牌中，復牌後再重算停損線', ev: ymd(splits.filter(x => x.t > lt).pop().t), ...H };      // ev = 公司事件紀錄上的日期
+  const wait = splits.filter(x => x.t > lt);
+  if (wait.length) return { id: p.id, code: p.code, chk: 'split', err: '減資或分割停牌中，復牌後再重算停損線', ev: ymd(wait[wait.length - 1].t), evs: wait.reduce((f, x) => f * x.s, 1), evl: lt ? ymd(lt) : '', ...H };      // 證據：ev 事件日期、evs 1 股變幾股、evl 停牌前最後一次成交
   const bad = (bars.jumps || []).filter(x => x.t > bars[k0].t).pop();
   if (bad) return { id: p.id, code: p.code, chk: 'jump', err: `${ymd(bad.t)} 股價從 ${r2(bad.from)} 變成 ${r2(bad.to)}，超過一天的漲跌限制，可能是減資或分割，停損線先不更新，請人工確認` };
   if (halt && mDays && (bars[bars.length - 1].t < lastM || bars[bars.length - 1].idle)) return { id: p.id, code: p.code, chk: 'halt', err: '證交所公告停牌，不判斷停損，不當成跌破，也不算進 60 天', ...H };
@@ -337,7 +351,7 @@ async function main() {
   for (const p of positions) if (!meta.has(p.code)) meta.set(p.code, { code: p.code, name: p.name || p.code, mkt: p.mkt || 'tse' });
   const manual = new Map(positions.filter(p => p.split && p.split.s > 0).map(p => [p.code, [p.split]]));
   const all = [...meta.values()], want = { tse: 0, otc: 0 };
-  for (const s of all) { s.m0 = s.mkt; want[s.m0]++; }      // 分母先照原本的市場記好，後面換市場重試不會改到
+  for (const s of all) { s.m0 = (vol.get(s.code) || {}).k || s.mkt; want[s.m0]++; }      // 分母先照原本的市場記好，後面換市場重試不會改到
   console.log(`清單 ${uni.size} 檔（今天有量）→ 合計 ${all.length} 檔，開始抓日線`);
 
   let fail = 0;
@@ -409,7 +423,7 @@ async function main() {
   if (partial.length) console.log('⚠ 這次的名單不完整：' + partial.join('；'));
   const out = {
     v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
-    universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size, want: all.length, tse: mk.tse.n, otc: mk.otc.n, mk: Object.fromEntries(['tse', 'otc'].map(k => [k, { n: mk[k].n, dup: mk[k].dup || 0, date: mk[k].date || '', ...(mk[k].err ? { err: 1 } : {}), ...cov[k] }])) }, ...(partial.length ? { partial } : {}),
+    universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size, want: all.length, tse: mk.tse.n, otc: mk.otc.n, mk: Object.fromEntries(['tse', 'otc'].map(k => [k, { ...mk[k], date: mk[k].date || '', ...(mk[k].err ? { err: 1 } : {}), ...cov[k] }])) }, ...(partial.length ? { partial } : {}),
     cands, nearMiss, positions: posUpd, posRead, ...(posN === null ? {} : { posN }), hold, ...(holdErr ? { holdErr } : {}), secs: Math.round((Date.now() - t0) / 1000),
   };
   if (KEY && holdErr) console.log(`處理帳：${holdErr}`);

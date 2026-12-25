@@ -29,14 +29,16 @@ function dayState(f) {
 // 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
 function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
 // 這筆成交時間（t）是不是收盤那一次撮合？close = 今天 13:30。一般是 13:30；暫緩收盤的股票 13:30 不撮合，13:33 才收盤
-//   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料，不能當收盤價
-function closeOk(t, close) { return t >= close && (t < close + 60000 || t >= close + 180000); }
+//   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料。13:34 以後的是盤後交易或來源的更新時間，也不能當收盤價
+function closeOk(t, close) { return (t >= close && t < close + 60000) || (t >= close + 180000 && t < close + 240000); }
+// 成交時間在不在一般交易時段裡（09:00 到延後收盤）？盤前試撮、盤後定價、零股都不是，不拿來判斷停損，也不當成今天的成交價
+function inSession(t, close) { return t >= close - 270 * 60000 && t < close + 240000; }
 const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
-//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, date 哪一天, err }；day = 這次掃描的收盤日
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, odd 數字看不懂, err }；day = 這次掃描的收盤日
 //   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
 function gapsOf(mk, day, cov) {
   const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
@@ -44,8 +46,11 @@ function gapsOf(mk, day, cov) {
     const m = (mk || {})[k] || {}, c = (cov || {})[k] || {}, N = name[k];
     if (m.err) { out.push(`${N}清單抓不到，整個${N}都沒算進去`); continue; }
     if (!int(m.n) || m.n < MIN_LIST[k]) out.push(`${N}清單只有 ${int(m.n) ? m.n : '不明'} 檔（平常至少 ${MIN_LIST[k]} 檔）`);
-    if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
+    if (!int(m.dup)) out.push(`${N}清單沒有檢查過有沒有重複`); else if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
+    if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交量或收盤價看不懂`);
     if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
+    // 分母要能從清單重算：四類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
+    if (![m.elig, m.lowVol, m.lowPx, m.odd].every(int) || m.elig + m.lowVol + m.lowPx + m.odd !== m.n || !(c.want >= m.elig) || !(c.want <= m.n)) { out.push(`${N}要算的檔數跟清單對不起來，不能確認有沒有漏掉`); continue; }
     if (!int(c.want) || !int(c.fetched) || !int(c.fresh) || !c.want || c.fetched > c.want || c.fresh > c.fetched) { out.push(`${N}的檔數對不起來，不能確認抓到多少`); continue; }
     if (c.fetched * 100 < c.want * 95) out.push(`${N} ${c.want} 檔裡只抓到 ${c.fetched} 檔的日線`);
     if (c.fresh * 100 < c.fetched * 90) out.push(`${N}抓到日線的 ${c.fetched} 檔裡，只有 ${c.fresh} 檔有當天的資料`);
@@ -101,6 +106,6 @@ function gapsOf(mk, day, cov) {
     return { n: days.length, open: n(x => x.st === 'open'), unk: n(x => x.st === 'unk'), gap: n(x => x.st === 'gap'), told: n(x => x.told), ok: n(x => x.ok), days };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, closeOk, SESSION_END, dayCount, gapsOf, JOBS, beatJudge, runScore };
+  const api = { DAY_STATES, dayState, tradedOf, closeOk, inSession, SESSION_END, dayCount, gapsOf, JOBS, beatJudge, runScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

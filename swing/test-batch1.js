@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { WATCH_LIST, baseRef } = require('./fake.js');
+const { WATCH_LIST, baseRef, fullScan } = require('./fake.js');
 const FILE = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js');
 const D = '2026-12-22', PREV = '2026-12-21', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
 const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|恢復買進|再進場|進場】|備選|正常風險|加碼買|→ 進場|準備進場/;
@@ -49,6 +49,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
     try { return await fn(); } finally { console.log = log; Date.now = RealNow; globalThis.setTimeout = realTimeout; }
   }
   const req = (E, p, o = {}, now = at('15:00')) => go(E, now, async () => {
+    if (/^\/swing\/ingest/.test(p) && o.body) o = { ...o, body: fullScan(o.body, ((E.kv.swing || {}).positions) || []) };
     const r = await W.default.fetch(new Request('https://w.example' + p, { method: o.body ? 'POST' : 'GET', ...o, headers: o.headers || { 'X-Key': 'k' }, body: o.body ? JSON.stringify(o.body) : undefined }), E.env, {});
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* 文字 */ }
     return { status: r.status, j, t, h: r.headers };

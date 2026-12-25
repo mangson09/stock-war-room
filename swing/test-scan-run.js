@@ -27,7 +27,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
       // E.full = 兩個市場的清單都完整，結果才算合格；沒給就是清單抓不到內容
-      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: '5000000', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: '5000000', ClosingPrice: '100' })))); }
+      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: i < 500 ? '5000000' : '1,000', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: i < 600 ? '5000000' : '1,000', ClosingPrice: '100' })))); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));

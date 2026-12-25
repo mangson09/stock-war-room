@@ -1,0 +1,74 @@
+/*
+ * 第二批網頁測試：node swing/test-batch2-pages.js（要有 Playwright，假資料）
+ *   系統狀態由網頁自己判斷、名單或雷達不完整的警告、天數和停牌的寫法、過期的掛單表
+ */
+'use strict';
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+const ROOT = path.join(__dirname, '..'), SHOT = process.env.SHOT, S = require('../states.js'), VER = fs.readFileSync(path.join(ROOT, 'worker.js'), 'utf8').match(/^const VERSION = '([^']+)'/m)[1];
+// 時鐘固定在 2026-12-22（二）10:00，不受執行時間影響
+const NOW = Date.parse('2026-12-22T10:00:00+08:00'), DAY = 86400e3, day = d => new Date(NOW + 8 * 3600e3 - d * DAY).toISOString().slice(0, 10);
+const cand = { code: '8888', name: '候選甲', mkt: 'tse', close: 50, rsi2: 10, rs60: 30, A: 2, ttLower: 40, limit: 51.5, stop: 46.5, riskPct: 9.7 };
+const beat = (t = NOW, o = {}) => ({ at: t, ok: { ...Object.fromEntries(Object.keys(S.JOBS).map(k => [k, t])), ...o }, bad: {} });
+const pos = o => ({ id: 'a', code: '9999', name: '範例甲', mkt: 'tse', date: day(80), price: 100, shares: 777, A: 4, adj: 1, days: 20, lastDate: day(1), last: 98, stop: 90, initStop: 90, hiClose: 105, broke: false, ...o });
+const scan = o => ({ date: day(1), made: `${day(1)}T06:50:00.000Z`, buyOk: true, cands: [cand], nearMiss: [], hold: [], universe: { fresh: 850, want: 860 }, market: { close: 30000, upper: 31000, lower: 29000, trend: 1, rs60: 5, flip: day(5) }, ...o });
+const st = o => ({ ver: VER, now: NOW, beat: beat(), scan: scan(), positions: [pos()], closed: [], lost: { unsure: 0, failed: 0, void: 0, okAt: NOW - 3600e3 }, cfg: { newBuys: false }, watch: { list: [], bad: [] }, ...o });
+const radar = o => ({ v: 1, mode: 'eve', date: day(1), score: -4, state: { icon: '🔴', label: '防守', lvl: 'red' }, tt: { trend: 1 }, head: 'x', A: { swing: 'x', swingMult: 0, swingHeld: '看收盤。', hold: '照掛單表。' }, lights: [{ k: 'usd', name: '美元指數', g: '資金', v: -1, w: 1, why: '測試' }], levels: null, ...o });
+const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u: '107.5', w: '88.2', v: '100', tlong: String(NOW), ...o }] });
+
+(async () => {
+  const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0])); if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': f.endsWith('.html') ? 'text/html' : f.endsWith('.css') ? 'text/css' : 'text/javascript' }); r.end(fs.readFileSync(f)); }).listen(0);
+  const base = `http://127.0.0.1:${srv.address().port}/`, b = await chromium.launch();
+  let n = 0, bad = 0;
+  const ok = (name, c, x) => { n++; if (!c) bad++; console.log(c ? '✓' : '✗', name, c ? '' : '\n   ' + String(x).slice(0, 700)); };
+  // d = { st, radar, live, orders }；st 是 null 就是連不上
+  async function open(page, d, shot) {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1 });
+    await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
+    const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.clock.install({ time: NOW });
+    await p.route(u => !u.href.startsWith(base), r => {
+      const u = new URL(r.request().url()), J = (x, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(x) });
+      if (!d.st) return r.abort();
+      return u.pathname === '/swing/state' ? J(d.st) : u.pathname === '/radar/state' ? J({ radar: d.radar || null }) : u.pathname === '/orders' ? J(d.orders || { rows: [] }) : /mis\.twse/.test(u.search) ? J(d.live || quote(98)) : J({ error: 'x' }, 501);
+    });
+    await p.goto(base + page); await p.clock.runFor(400); await p.waitForTimeout(350);
+    if (SHOT && shot) await p.screenshot({ path: `${SHOT}/${shot}.png`, fullPage: page !== 'holdings.html' });
+    return { p, ctx, errs, text: (sel = 'body') => p.evaluate(s => document.querySelector(s).innerText, sel) };
+  }
+  const one = async (page, d, sel, shot) => { const x = await open(page, d, shot), t = await x.text(sel); await x.ctx.close(); return t + (x.errs.length ? '【頁面錯誤】' + x.errs.join() : ''); };
+
+  let t = await one('index.html', { st: st(), radar: radar() }, '#health', 'ok'); ok('全部正常：綠燈', /🟢 系統正常/.test(t) && !/頁面錯誤/.test(t), t);
+  t = await one('index.html', { st: null }, '#health', 'down'); ok('Worker 連不上：紅燈，不會是綠的', /🔴 系統異常/.test(t) && /連不上/.test(t) && !/🟢/.test(t), t);
+  t = await one('index.html', { st: st({ beat: beat(NOW - 30 * 60000) }) }, '#health', 'stopped'); ok('網頁讀得到、但排程停了 30 分鐘：紅燈', /🔴 系統異常/.test(t) && /30 分鐘沒有心跳/.test(t), t);
+  t = await one('index.html', { st: st({ beat: beat(NOW, { swing: NOW - 40 * 60000 }) }) }, '#health'); ok('只有一項工作停掉：紅燈，寫出哪一項', /🔴 系統異常/.test(t) && /波段帳盤中停損沒有在跑/.test(t), t);
+  t = await one('index.html', { st: st({ beat: undefined, ver: undefined }) }, '#health'); ok('舊版 Worker 沒有心跳：未確認，不是綠燈', /⚪ 有項目未確認/.test(t) && !/🟢 系統正常/.test(t), t);
+  t = await one('index.html', { st: st({ ver: '2026-12-01-a' }) }, '#health'); ok('線上版本跟已合併的不一樣：講出來', /還沒貼到 Cloudflare/.test(t) && /🔴/.test(t), t);
+  t = await one('index.html', { st: st({ lost: { unsure: 1, failed: 0, void: 0, okAt: null } }) }, '#health'); ok('推播不確定：不是綠燈', /1 則沒送到或不確定/.test(t) && /🔴/.test(t), t);
+  // 打開時正常，之後 Worker 停掉
+  let x = await open('index.html', { st: st(), radar: radar() }), d2 = await x.text('#health'); await x.p.unroute(() => true).catch(() => {}); await x.p.route(u => !u.href.startsWith(base), r => r.abort()); await x.p.clock.runFor(65000); await x.p.waitForTimeout(300); await x.p.clock.runFor(1000); t = await x.text('#health');
+  ok('打開時是綠的，Worker 之後連不上：下一分鐘就變紅', /🟢 系統正常/.test(d2) && /🔴 系統異常/.test(t), [d2, t]); await x.ctx.close();
+
+  const gap = { partial: ['上櫃清單抓不到，整個上櫃都沒算進去'] };
+  t = await one('swing.html', { st: st({ scan: scan(gap), cfg: { newBuys: true } }) }, 'body', 'partial'); ok('名單不完整（就算解除限制）：沒有買進名單，寫出缺什麼', /名單不完整，今天先不買/.test(t) && /上櫃清單抓不到/.test(t) && !/明天買|✓ 已買|51\.5/.test(t), t);
+  t = await one('swing.html', { st: st({ cfg: { newBuys: true } }) }); ok('正例：名單完整、已解除限制，照原本顯示', /明天買/.test(t), t);
+  t = await one('index.html', { st: st({ scan: scan(gap), cfg: { newBuys: true } }) }); ok('首頁：同一件事也講', /名單不完整，今天先不買/.test(t) && /持倉的停損線是每檔分開算的/.test(t) && !/限價 ≤/.test(t), t);
+  t = await one('index.html', { st: st({ positions: [pos({ last: 85, broke: true })], scan: scan(gap) }), live: quote(85, { y: '85', u: '93.5', w: '76.5' }) }); ok('名單不完整，確定跌破的持股照樣列在最前面', /範例甲 收盤跌破停損線/.test(t), t);
+
+  const cover = (miss, weak) => ({ total: 17, n: 17 - miss.length, miss, missW: 2, weak });
+  t = await one('index.html', { st: st(), radar: radar({ cover: cover([{ k: 'trend', name: '大盤日線＋季線', w: 2, key: true }], true) }) }, '#radar', 'radar'); ok('雷達缺重要的燈：不顯示「防守」，寫 17 盞只有 16 盞、缺哪盞', /資料不足/.test(t) && /17 盞燈中只有 16 盞/.test(t) && /大盤日線＋季線（重要）/.test(t) && !/🔴 防守/.test(t), t);
+  t = await one('index.html', { st: st(), radar: radar({ cover: cover([], false) }) }, '#radar'); ok('雷達都有資料：照常', /17 盞燈都有資料/.test(t) && /🔴 防守/.test(t), t);
+  t = await one('index.html', { st: st(), radar: radar() }, '#radar'); ok('舊的雷達資料：完不完整寫未確認', /未確認/.test(t), t);
+
+  t = await one('swing.html', { st: st({ positions: [pos({ days: 58, skip: 4, unk: 2 })] }) }, '#pos-list', 'days'); ok('天數：確定、不算、待核、日曆天數分開；今天的狀態用同一張表', /另有 2 天停牌或沒成交，不算，2 天待核，日曆 \d+ 天/.test(t) && /今天：正常成交/.test(t) && /天數待核，可能已滿 60 天/.test(t) && !/今天賣/.test(t), t);
+  t = await one('swing.html', { st: st({ positions: [pos({ chk: 'halt', err: '證交所公告停牌，不判斷停損', halts: [day(0)] })] }), live: quote('-', { b: '', v: '-' }) }, '#pos-list'); ok('停牌：寫停牌、不判斷停損', /停牌，不判斷停損/.test(t) && !/跌破停損 → 賣出/.test(t), t);
+  t = await one('swing.html', { st: st({ positions: [pos({ days: 58, unk: 2 })] }), live: quote(85, { y: '98' }) }, '#pos-list'); ok('天數待核、但盤中真的在停損線下：先講停損', /盤中在停損線下/.test(t), t);
+  t = await one('swing.html', { st: st({ positions: [pos({ expireTomorrow: true, days: 58 })] }) }, '#pos-list'); ok('兩頁寫法一致：下一個有成交的交易日', /下一個有成交的交易日滿 60 天/.test(t), t);
+  t = await one('index.html', { st: st({ positions: [pos({ lastDate: day(5) })] }), live: { msgArray: [] } }); ok('沒有價格可以看：不會寫「都在停損線上方」', /不能確認都在停損線上方/.test(t) && !/檔都在停損線上方，照抱/.test(t), t);
+
+  const od = k => ({ date: day(k), set: new Date(NOW - k * DAY).toISOString(), rows: [{ code: '9999', name: '範例甲', b1: 104, b2: null, keep: null, stop: 95, stopBy: '1h' }] });
+  t = await one('holdings.html', { st: st(), orders: od(6) }, '#orders-box', 'orders'); ok('掛單表過期：頁面上講清楚不會提醒', /已經過了 6 天/.test(t) && /都不會照表提醒/.test(t), t);
+  t = await one('holdings.html', { st: st(), orders: od(1) }, '#orders-box'); ok('掛單表 1 天：寫過了幾天，不嚇人', /過了 1 天/.test(t) && !/⚠/.test(t), t);
+  await b.close(); srv.close();
+  console.log(bad ? `${n} 項，${bad} 項不符` : `${n} 項，全部通過`);
+  process.exit(bad ? 1 : 0);
+})();

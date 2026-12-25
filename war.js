@@ -7,6 +7,7 @@
  */
 (function (root) {
   'use strict';
+  const PAGE_VER = '2026-12-25-c1';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -65,7 +66,7 @@
   function radarSafe(b, allow) {
     if (!b || allow) return b;
     const long = b.tt && b.tt.trend === 1, low = ['red', 'orange'].includes((b.state || {}).lvl);
-    return { ...b, head: low ? '防守，反彈減碼' : long ? '大盤偏多，只觀察' : '觀望',
+    return { ...b, head: b.cover && b.cover.weak ? '先照原本的停損和掛單表做' : low ? '防守，反彈減碼' : long ? '大盤偏多，只觀察' : '觀望',
       A: { ...b.A, swingMult: 0, swing: `${NO_BUY}。大盤日線${long ? '多' : '空'}，只當觀察。` } };
   }
 
@@ -131,6 +132,49 @@
     if (w >= 1 && w <= 5 && now >= day0 + 555 * 60000 && Math.min(now, day0 + 810 * 60000) - lv.t > 15 * 60000) return `成交價停在 ${hm(lv.t)}，可能不是最新的`;
     return '';
   }
+  // 今天這檔是什麼狀況（共用狀態表 states.js）。只有今天的行情才算「有看到」
+  function stateOf(p, lv) {
+    const now = clock(), day = t => new Date(t + 8 * 3600e3).toISOString().slice(0, 10), live = !!(lv && lv.t && day(lv.t) === day(now));
+    return root.STATES.dayState({ seen: live, traded: live ? lv.trd : undefined, stale: !live || !!quoteDoubt(lv), convert: !!needCheck(p, lv) && p.chk !== 'halt', halt: p.chk === 'halt' && p.halts && p.halts.includes(day(now)), closed: closedToday() });
+  }
+  // 名單完不完整、持有天數的寫法：跟 worker.js 的 scanGaps、daysText 同一套，改這裡要一起改
+  function scanGaps(sc) { return sc && Array.isArray(sc.partial) ? sc.partial.map(String) : []; }
+  function daysText(p) {
+    const unk = p.unk || 0, no = Math.max(0, (p.skip || 0) - unk), cal = p.date && p.lastDate ? Math.round((Date.parse(p.lastDate) - Date.parse(p.date)) / 86400000) + 1 : 0;
+    return `第 ${p.days} 天${no ? `，另有 ${no} 天停牌或沒成交，不算` : ''}${unk ? `，${unk} 天待核` : ''}${cal > 0 ? `，日曆 ${cal} 天` : ''}`;
+  }
+  // 雷達有幾盞燈有資料（跟 worker.js 的 coverLines 同一個意思）
+  function coverNote(b) {
+    const c = b && b.cover;
+    if (!c) return '這份雷達沒有寫有幾盞燈有資料，完不完整<b>未確認</b>。';
+    if (!c.miss.length) return `${c.total} 盞燈都有資料。`;
+    return `⚠ ${c.total} 盞燈中只有 <b>${c.n}</b> 盞有資料。缺：${c.miss.map(x => esc(x.name) + (x.key ? '（重要）' : '')).join('、')}。${c.weak ? '缺的分量太重，這次不下結論。' : `缺的沒有算分，真正的分數可能差到 ±${c.missW} 分。`}`;
+  }
+  // 系統狀態：在瀏覽器裡判斷，不靠 Worker 自己說正常。連不上、沒有紀錄、過期都不能是綠燈
+  //   s = /swing/state 的回覆（讀不到就 null）、err = 讀取的錯誤、merged = 網站上那份 worker.js 的版本
+  function health(s, err, merged) {
+    const now = clock(), L = [], add = (level, name, text) => L.push({ level, name, text }), hm = t => new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+    if (err && (err.code === 'nokey' || err.code === 'badkey')) add('unknown', '連線', '還沒輸入正確的戰情室密碼，不能確認');
+    else if (!s) add('bad', '連線', 'Worker 連不上或讀不到資料，提醒可能沒有在跑');
+    else {
+      const off = s.maint || s.safe, b = root.STATES.beatJudge(s.beat, now);
+      add(off ? 'bad' : b.level, '排程心跳', off ? '停用中，沒有任何自動提醒' : b.text + (b.level !== 'ok' && s.beat && s.beat.at ? `（最後一次 ${hm(s.beat.at)}）` : ''));
+      add(!merged ? 'unknown' : !s.ver ? 'unknown' : merged === s.ver ? 'ok' : 'bad', 'Worker 版本', !s.ver ? '線上是舊版，沒有版本號' : `線上 ${s.ver}${!merged ? '，查不到已合併的版本，未確認是不是同一版' : merged === s.ver ? '，跟已合併的一樣' : `，已合併的是 ${merged}，還沒貼到 Cloudflare`}`);
+      const sc = s.scan, g = scanGaps(sc);
+      add(!sc ? 'unknown' : g.length ? 'bad' : sc.universe && sc.universe.want ? 'ok' : 'unknown', '收盤掃描', !sc ? '還沒有掃描結果' : `${md(sc.date)} 的資料${sc.made ? `，${hm(Date.parse(sc.made))} 算好` : ''}，${g.length ? '不完整：' + g.join('；') : sc.universe && sc.universe.want ? `${sc.universe.fresh} / ${sc.universe.want} 檔有當天資料` : '沒有完整度紀錄，未確認'}`);
+      const l = s.lost || {}, no = (l.unsure || 0) + (l.failed || 0) + (l.void || 0);
+      add(no ? 'bad' : l.okAt ? 'ok' : 'unknown', '推播', (no ? `今天有 ${no} 則沒送到或不確定。` : '') + (l.okAt ? `平台最後一次接受是 ${hm(l.okAt)}` : '沒有成功送出的紀錄'));
+    }
+    add('info', '網頁版本', PAGE_VER);
+    const worst = ['bad', 'unknown', 'ok'].find(k => L.some(x => x.level === k)) || 'unknown';
+    return { level: worst, list: L };
+  }
+  // 網站上那份 worker.js 的版本 = 已合併的版本。抓不到就是 null（未確認）
+  async function mergedVer() { try { const r = await fetch('worker.js', { cache: 'no-store' }); return r.ok ? ((await r.text()).match(/^const VERSION = '([^']+)'/m) || [])[1] || null : null; } catch (e) { return null; } }
+  function healthHtml(h) {
+    const T = { ok: ['🟢', '系統正常'], bad: ['🔴', '系統異常'], unknown: ['⚪', '有項目未確認，不能當成正常'], info: ['・', ''] };
+    return `<details class="notice${h.level === 'bad' ? ' err' : ''}" id="health-box"${h.level === 'ok' ? '' : ' open'}><summary style="cursor:pointer"><b>${T[h.level][0]} ${T[h.level][1]}</b></summary><ul style="margin:6px 0 0;padding-left:18px">${h.list.map(x => `<li>${T[x.level][0]} <b>${x.name}</b>：${esc(x.text)}</li>`).join('')}</ul><div class="muted" style="margin-top:4px">這一塊由網頁自己判斷，不是 Worker 說的。Worker 停掉時，這裡會變紅。</div></details>`;
+  }
   // 13:30 收盤了沒（收盤後不能再寫「13:20 還在下面就賣」）
   function closedToday() { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810; }
 
@@ -147,6 +191,9 @@
     return quoteDoubt(lv) || (closedToday() ? '今天已收盤，等收盤整理確認' : 'sell');
   }
 
+  // 確定有成交的天數還沒滿 60，加上待核的天數才滿：只能請人核對
+  function dueMaybe(p, lv) { return root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
+
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {
     if (!list.length) return {};
@@ -157,10 +204,10 @@
     const out = {};
     for (const m of j.msgArray || []) {
       let z = parseFloat(m.z);
-      const traded = z > 0 || parseFloat(m.v) > 0;
+      const traded = z > 0 || parseFloat(m.v) > 0, trd = z > 0 || (root.STATES ? root.STATES.tradedOf(m.v) : traded || undefined);
       const bid = !(z > 0);
       if (!(z > 0)) { const b = parseFloat(String(m.b || '').split('_')[0]); z = b > 0 ? b : NaN; }   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, bid, traded, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
+      if (z > 0) out[m.c] = { z, bid, traded, trd, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
     }
     return out;
   }
@@ -178,6 +225,7 @@
   }
   // 這檔要不要先人工核對？要的話回傳原因（跟 worker.js 的 swingDoubt 同一套 hard 規則，改這裡要一起改）
   function needCheck(p, lv) {
+    if (p.chk === 'halt' && lv && lv.trd === true) p = { ...p, chk: null };      // 恢復交易了，改看今天的參考價
     if (p.chk || /減資|分割/.test(p.err || '')) return p.err || '收盤掃描標記這檔要先核對';
     const today = todayYmd();
     const live = lv && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
@@ -239,6 +287,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { closeWord, dueState, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

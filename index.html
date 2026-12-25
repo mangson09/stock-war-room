@@ -20,6 +20,7 @@
 <div class="container">
   <div class="notice warn">⚠️ <b>免責聲明：</b>本頁所有名單、價位和提醒都是照規則自動計算的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
   <div id="status"></div>
+  <div id="health"></div>
   <div id="regime"></div>
 
   <h2>📡 總經雷達・綜合判斷 <span class="sub" id="radar-sub"></span></h2>
@@ -37,6 +38,7 @@
 <div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 今日戰情</div>
 
 <script src="risk.js"></script>
+<script src="states.js"></script>
 <script src="war.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -50,7 +52,14 @@ const STEPS = [
   [815, 1440, '14:45 之後', '收到 Telegram 收盤整理：停損線上調多少、哪檔要賣、哪檔要先核對。'],
 ];
 
-let RD = null;
+let RD = null, ERR = null, MERGED = null;
+// 系統狀態每分鐘重新判斷一次，就算這次沒有重讀資料，心跳太久沒更新也會變紅
+function renderHealth() {
+  const box = $('health-box'), open = box ? box.open : null, h = W.health(S, ERR, MERGED);
+  $('health').innerHTML = W.healthHtml(h);
+  if (open !== null && h.level === 'ok') $('health-box').open = open;
+}
+W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 async function loadRadar() {
   try {
     const r = await fetch(W.worker() + '/radar/state', { cache: 'no-store', headers: { 'X-Key': W.getKey() } });
@@ -68,7 +77,9 @@ function renderRadar() {
   const groups = ['資金', '籌碼', '價量', '趨勢'];
   const dot = v => v > 0 ? '🟢' : v < 0 ? '🔴' : '⚪';
   const lv = b.levels;
-  el.innerHTML = `<div class="regime ${cls}"><div class="big">${s.icon} ${W.esc(s.label)}：${W.esc(b.head)}</div>
+  const weak = b.cover && b.cover.weak;
+  el.innerHTML = `<div class="regime ${weak ? '' : cls}"><div class="big">${weak ? '⚪ 資料不足' : `${s.icon} ${W.esc(s.label)}`}：${W.esc(b.head)}</div>
+    <div class="meta">${W.coverNote(b)}</div>
     <div class="meta">${b.change ? `燈號變化 ${W.esc(b.change)}・` : ''}${b.bottom ? '🔵 出現止跌訊號・' : ''}${W.canBuy(S) ? `新倉風險 ${Math.round((b.A.swingMult || 0) * 100)}%` : W.NO_BUY}</div></div>
   <div class="todo" style="margin-top:10px">
     <div class="card"><h3>▶ 下一步</h3><ul>
@@ -93,7 +104,7 @@ async function load() {
   try { n = await W.api('state'); } catch (e) { err = e; }
   clearTimeout(slow);
   if (my !== SEQ) return;
-  S = n;
+  S = n; ERR = err; renderHealth();
   if (err) {
     $('status').innerHTML = `<div class="notice err">${err.code === 'nokey' || err.code === 'badkey'
       ? `${err.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
@@ -118,11 +129,14 @@ function render() {
     const m = sc.market;
     $('regime').innerHTML = !W.canBuy(S)
       ? `<div class="regime stop"><div class="big">🚫 ${W.NO_BUY}</div><div class="meta">只處理手上的持股。加權 ${W.idx(m.close)}（${W.md(sc.date)}）日線${m.trend === 1 ? '多' : '空'}，只當觀察</div></div>`
+      : W.scanGaps(sc).length
+      ? `<div class="regime stop"><div class="big">⚠ 名單不完整，今天先不買</div><div class="meta">${W.esc(W.scanGaps(sc).join('；'))}。已買的照停損線處理</div></div>`
       : sc.buyOk
       ? `<div class="regime go"><div class="big">🟢 大盤多方：波段帳可以買</div><div class="meta">加權 ${W.idx(m.close)}（${W.md(sc.date)}）・日線收盤跌破 <b>${W.idx(m.lower)}</b> 就暫停買進</div></div>`
       : `<div class="regime stop"><div class="big">⛔ 大盤空方：今天不買</div><div class="meta">加權 ${W.idx(m.close)}（${W.md(sc.date)}）・日線收盤站上 <b>${W.idx(m.upper)}</b> 才恢復買進・已買的照停損線處理</div></div>`;
   }
   $('todo-sub').textContent = sc ? `根據 ${W.md(sc.date)} 收盤` : '';
+  const gaps = W.scanGaps(sc);
 
   // 1. 波段帳：要賣的
   const sell = [];
@@ -136,6 +150,7 @@ function render() {
     else if (lv && W.quoteDoubt(lv) && now < stop) sell.push(`🟡 <b>${W.esc(p.name)}</b> ${W.quoteDoubt(lv)}，${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 先核對，等真的成交價`);
     else if (lv && now < stop && W.closedToday()) sell.push(`🟡 <b>${W.esc(p.name)}</b> ${W.closeWord(lv)} ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 今天已收盤，等收盤整理確認要不要處理`);
     else if (lv && now < stop) sell.push(`🔴 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)} 在停損線 ${W.px(stop)} 下面 → 13:20 還在下面就賣`);
+    else if (W.dueMaybe(p, lv)) sell.push(`🟡 <b>${W.esc(p.name)}</b> ${W.dueMaybe(p, lv)} → 先核對，不是叫你賣`);
     else if (stop && now / stop < 1.02) sell.push(`🟠 <b>${W.esc(p.name)}</b> 現價 ${W.px(now)}，離停損線 ${W.px(stop)} 不到 2%`);
   }
   // 2. 波段帳：要買的
@@ -143,18 +158,19 @@ function render() {
   const list = sc ? (sc.cands || []).filter(c => !P.some(p => p.code === c.code)) : [];
   let cash = W.cashLeft(P);
   const allow = W.canBuy(S);
-  const buys = allow && sc && sc.buyOk ? list.slice(0, free).map(c => {
+  const buys = allow && sc && sc.buyOk && !gaps.length ? list.slice(0, free).map(c => {
     const z = W.swingSize(c.limit, c.stop, cash); if (z) cash -= z.amount;
     return `🟢 <b>${W.esc(c.name)}</b> ${c.code}：限價 ≤ <b>${W.px(c.limit)}</b>${z && z.shares ? `・${W.sharesTxt(z.shares)}` : ''}・停損 ${W.px(c.stop)}`;
   }) : [];
-  const buyNote = !sc ? '還沒有收盤掃描資料' : !sc.buyOk ? '大盤空方，今天不買' : !free ? '8 格都滿了，不買' : !list.length ? '今天沒有符合條件的股票' : '';
+  const buyNote = !sc ? '還沒有收盤掃描資料' : gaps.length ? `名單不完整，今天不列買進名單：${W.esc(gaps.join('；'))}` : !sc.buyOk ? '大盤空方，今天不買' : !free ? '8 格都滿了，不買' : !list.length ? '今天沒有符合條件的股票' : '';
   // 3. 處理帳
   const H = sc ? sc.hold || [] : [];
   const hLong = H.filter(h => h.trend === 1), hShort = H.filter(h => h.trend === -1);
 
   $('todo').innerHTML = `
   <div class="card ${sell.some(x => /^(🔴|⏰)/.test(x)) ? 'alert' : sell.length ? 'warnc' : ''}"><h3>📈 波段帳・持倉 ${P.length}/8</h3><ul>
-    ${sell.length ? sell.map(x => `<li>${x}</li>`).join('') : `<li>${P.length ? `持倉 ${P.length} 檔都在停損線上方，照抱` : '目前沒有持倉'}</li>`}
+    ${sell.length ? sell.map(x => `<li>${x}</li>`).join('') : `<li>${!P.length ? '目前沒有持倉' : P.every(p => LIVE[p.code] || (sc && p.lastDate === sc.date)) ? `持倉 ${P.length} 檔都在停損線上方，照抱` : `⚪ 有 ${P.filter(p => !(LIVE[p.code] || (sc && p.lastDate === sc.date))).length} 檔這次沒有價格可以看，不能確認都在停損線上方`}</li>`}
+    ${gaps.length ? `<li class="muted">⚠ ${W.md(sc.date)} 的收盤掃描不完整（${W.esc(gaps.join('；'))}）。持倉的停損線是每檔分開算的，照常使用</li>` : ''}
   </ul><div class="actions"><a class="btn" href="swing.html#pos">看持倉 →</a></div></div>
   ${!allow ? '' : `<div class="card ${buys.length ? 'go' : ''}"><h3>🛒 波段帳・明天買進</h3><ul>
     ${buys.length ? buys.map(x => `<li>${x}</li>`).join('') : `<li>${buyNote}</li>`}
@@ -182,7 +198,7 @@ function renderTimeline() {
 
 load();
 let tick = 0;
-setInterval(() => { if (W.marketOpen() || ++tick % 5 === 0) load(); else renderTimeline(); }, 60000);     // 收盤後每 5 分鐘也重讀一次，限制改了、資料讀不到都會反映
+setInterval(() => { if (W.marketOpen() || ++tick % 5 === 0) load(); else { renderTimeline(); renderHealth(); } }, 60000);     // 收盤後每 5 分鐘也重讀一次，限制改了、資料讀不到都會反映
 </script>
 </body>
 </html>

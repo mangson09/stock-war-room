@@ -203,6 +203,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 <script src="tt.js"></script>
 <script src="data.js"></script>
 <script src="risk.js"></script>
+<script src="states.js"></script>
 <script src="war.js"></script>
 <script>
 // ══════════════════════════════════════════════
@@ -781,6 +782,11 @@ function parseOrders(text) {
   if (rows.length > 20) throw new Error(`一份掛單表最多 20 檔，這份有 ${rows.length} 列，整份都沒有存`);
   return rows;
 }
+// 掛單表過了幾天。超過 4 天（跟 worker.js 的 ORDERS_MAX_AGE_DAYS 一樣）就不照表提醒，一定要在畫面上講
+function tableOld(o) {
+  const n = Math.round((Date.parse(WAR.todayYmd()) - Date.parse(o.date)) / 86400000);
+  return !(o.rows || []).length ? '' : n > 4 ? `⚠ 這張表已經過了 ${n} 天，第一批、第二批和停損都不會照表提醒，請重新算好再存。` : n > 0 ? `這張表過了 ${n} 天（超過 4 天就停止提醒）。` : '';
+}
 let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
 async function loadOrders() {
   const st = document.getElementById('orders-status');
@@ -788,7 +794,7 @@ async function loadOrders() {
     const o = await ordersCall();
     ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `${tableOld(o)}目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
 }
 async function saveOrders() {

@@ -69,6 +69,7 @@
 <div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 波段帳 · 資料：Yahoo Finance 日線（GitHub 每天 14:45 掃描）＋證交所即時價</div>
 
 <script src="risk.js"></script>
+<script src="states.js"></script>
 <script src="war.js"></script>
 <script>
 let S = null, LIVE = {};
@@ -143,6 +144,8 @@ function render() {
     const m = sc.market;
     $('regime').innerHTML = !W.canBuy(S)
       ? `<div class="regime stop"><div class="big">🚫 ${W.NO_BUY}</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線${m.trend === 1 ? '多' : '空'}，只當觀察。已買的照停損線處理</div></div>`
+      : W.scanGaps(sc).length
+      ? `<div class="regime stop"><div class="big">⚠ 名單不完整，今天先不買</div><div class="meta">${W.esc(W.scanGaps(sc).join('；'))}。已買的照停損線處理</div></div>`
       : sc.buyOk
       ? `<div class="regime go"><div class="big">✅ 可以買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>多方</b>，${m.flip ? W.md(m.flip) + ' 翻多' : ''}<br>日線收盤跌破 <b>${W.idx(m.lower)}</b> 就暫停買進（已買的照停損線處理）</div></div>`
       : `<div class="regime stop"><div class="big">⛔ 今天不買</div><div class="meta">加權指數 ${W.idx(m.close)}（${W.md(sc.date)} 收盤）日線 Target Trend <b>空方</b>${m.flip ? '，' + W.md(m.flip) + ' 翻空' : ''}<br>日線收盤站上 <b>${W.idx(m.upper)}</b> 才恢復買進；已買的照停損線處理，不因大盤翻空就賣</div></div>`;
@@ -164,10 +167,11 @@ function renderCands() {
   const sc = S.scan, P = S.positions;
   if (!sc) { $('cands').innerHTML = ''; return; }
   const list = (sc.cands || []).filter(c => !P.some(p => p.code === c.code));
-  if (!W.canBuy(S)) {      // 只留唯讀觀察：沒有限價、股數、停損，也沒有「已買」按鈕
+  const gaps = W.scanGaps(sc), warn = gaps.length ? `<div class="notice warn" style="margin-top:0">⚠ 這次的名單不完整：${W.esc(gaps.join('；'))}。不能當成整個市場的結果。</div>` : '';
+  if (!W.canBuy(S) || gaps.length) {      // 只留唯讀觀察：沒有限價、股數、停損，也沒有「已買」按鈕
     $('cand-h').firstChild.textContent = '👀 觀察名單 ';
     $('cand-sub').textContent = `${W.md(sc.date)} 收盤，符合條件 ${list.length} 檔`;
-    $('cands').innerHTML = `<details><summary class="muted" style="cursor:pointer">點開看（只觀察，不是買進建議）</summary>${list.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>RSI2</th><th>60 日漲幅</th></tr>${list.map(c => `<tr><td>${W.esc(c.name)} ${W.esc(c.code)}</td><td>${W.px(c.close)}</td><td>${c.rsi2.toFixed(1)}</td><td>${W.pct(c.rs60)}</td></tr>`).join('')}</table></div>` : '<div class="muted">沒有</div>'}</details>`;
+    $('cands').innerHTML = `${warn}<details><summary class="muted" style="cursor:pointer">點開看（只觀察，不是買進建議）</summary>${list.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>RSI2</th><th>60 日漲幅</th></tr>${list.map(c => `<tr><td>${W.esc(c.name)} ${W.esc(c.code)}</td><td>${W.px(c.close)}</td><td>${c.rsi2.toFixed(1)}</td><td>${W.pct(c.rs60)}</td></tr>`).join('')}</table></div>` : '<div class="muted">沒有</div>'}</details>`;
     return;
   }
   $('cand-h').firstChild.textContent = '🟢 明天買進名單 ';
@@ -234,7 +238,9 @@ function renderPos() {
     const today = W.todayYmd();
     const day = W.heldDays(p, lv);
     let cls = '', badge = '';
-    if (chk) { cls = 'warnc'; badge = `<span class="tag yellow">先核對，不要直接賣</span>`; }
+    const st = W.stateOf(p, lv);
+    if (p.chk === 'halt' && chk) { cls = 'warnc'; badge = `<span class="tag yellow">停牌，不判斷停損</span>`; }
+    else if (chk) { cls = 'warnc'; badge = `<span class="tag yellow">先核對，不要直接賣</span>`; }
     else if (p.broke) { cls = 'alert'; badge = `<span class="tag red">收盤跌破停損 → 賣出</span>`; }
     else if (W.dueState(p, lv) && W.dueState(p, lv) !== 'sell') { cls = 'warnc'; badge = `<span class="tag yellow">滿 60 天，先核對：${W.esc(W.dueState(p, lv))}</span>`; }
     else if (W.dueState(p, lv)) { cls = 'alert'; badge = `<span class="tag red">滿 60 天 → 今天賣</span>`; }
@@ -242,7 +248,8 @@ function renderPos() {
     else if (lv && now < stop && W.closedToday()) { cls = 'warnc'; badge = `<span class="tag yellow">${W.closeWord(lv) === '收盤' ? '收盤' : '最後成交價'}在停損線下，等收盤整理確認</span>`; }
     else if (lv && now < stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
     else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
-    else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個交易日滿 60 天</span>`; }
+    else if (W.dueMaybe(p, lv)) { cls = 'warnc'; badge = `<span class="tag yellow">天數待核，可能已滿 60 天</span>`; }
+    else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個有成交的交易日滿 60 天</span>`; }
     return `<div class="card ${cls}">
       <div class="card-top"><div><span class="name">${W.esc(p.name)}</span><span class="code">${p.code}</span>${badge}</div>
         <div class="price ${pnl >= 0 ? 'up' : 'down'}">${W.px(now)}<span style="font-size:12px"> ${W.pct(pnl)}</span></div></div>
@@ -250,7 +257,7 @@ function renderPos() {
         <span class="k">買進</span><span>${W.md(p.date)} @ <b>${W.px(p.price)}</b>・${split || chk ? '' : W.sharesTxt(p.shares)}（${W.money(p.price * p.shares)}）${split || chk ? '<span class="muted">股數請看券商 App</span>' : ''}</span>
         ${chk ? `<span class="k">先核對</span><span><b>${W.esc(chk)}</b>。請到券商 App 看參考價、股數和公司公告。${p.broke ? `${W.md(p.lastDate)} 收盤曾跌破當時的停損線 ${W.px(p.stop)}。` : ''}</span>` : ''}
         <span class="k">停損線</span><span>${chk && p.stop ? `上次是 ${W.px(p.stop)}<span class="muted">（可能還沒換算，不能直接比）</span>` : p.stop ? `收盤 &lt; <b>${W.px(stop)}</b>（距離 ${W.pct(dist)}）${exd ? `<span class="tag yellow">今天除權息，已從 ${W.px(p.stop)} 換算</span>` : ''}${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
-        <span class="k">持有</span><span>第 <b>${day}</b> / 60 天${p.skip ? `<span class="muted">（另有 ${p.skip} 天沒成交或沒資料，不算）</span>` : ''}<div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
+        <span class="k">持有</span><span>第 <b>${day}</b> / 60 天<span class="muted">（到 ${W.md(p.lastDate)}：${W.esc(W.daysText(p))}）${lv ? `今天：${st.name}` : '今天沒有行情可以看'}</span><div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
         <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜移動停利線 = ${W.px(p.hiClose)} − ${W.px(3 * An)} = ${W.px(p.hiClose - 3 * An)}${p.trailOn ? '' : `（還低於起始停損，先用起始停損；收盤 > ${W.px(p.price * (p.adj || 1) + 0.5 * An)} 才開始上調）`}` : ''}${p.err && !chk ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
       </div>
       <div class="actions">

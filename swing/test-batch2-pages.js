@@ -33,7 +33,7 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
     });
     await p.goto(base + page); await p.clock.runFor(400); await p.waitForTimeout(350);
     if (SHOT && shot) await p.screenshot({ path: `${SHOT}/${shot}.png`, fullPage: page !== 'holdings.html' });
-    return { p, ctx, errs, text: (sel = 'body') => p.evaluate(s => document.querySelector(s).innerText, sel) };
+    return { p, ctx, errs, text: (sel = 'body') => p.evaluate(s => document.querySelector(s)[s === '#health' ? 'textContent' : 'innerText'], sel) };
   }
   const one = async (page, d, sel, shot) => { const x = await open(page, d, shot), t = await x.text(sel); await x.ctx.close(); return t + (x.errs.length ? '【頁面錯誤】' + x.errs.join() : ''); };
 

@@ -52,12 +52,13 @@ const STEPS = [
   [815, 1440, '14:45 之後', '收到 Telegram 收盤整理：停損線上調多少、哪檔要賣、哪檔要先核對。'],
 ];
 
-let RD = null, ERR = null, MERGED = null;
+let RD = null, ERR = null, MERGED = null, HL = '';
 // 系統狀態每分鐘重新判斷一次，就算這次沒有重讀資料，心跳太久沒更新也會變紅
 function renderHealth() {
   const box = $('health-box'), open = box ? box.open : null, h = W.health(S, ERR, MERGED);
   $('health').innerHTML = W.healthHtml(h);
-  if (open !== null && h.level === 'ok') $('health-box').open = open;
+  if (open !== null && h.level === 'ok' && HL === 'ok') $('health-box').open = open;      // 一直正常時，照你上次點開或收起的樣子；從不正常變正常就收起來
+  HL = h.level;
 }
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 async function loadRadar() {

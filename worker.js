@@ -583,7 +583,7 @@ async function sourceState(env, now, fresh) {
   return 'open';
 }
 const MAYBE_HOLIDAY = '兩個行情來源都沒有今天可用的資料，不能確定今天有沒有開盤，也可能是休市。';
-const HOLIDAY_TIP = '確定今天休市的話，到首頁的系統狀態按「確認休市」，今天就不會再提醒行情待核。';
+const HOLIDAY_TIP = '確定今天休市的話，點開首頁的「系統狀態」，按「確認休市」，今天就不會再提醒行情待核。';
 // 時間是新的、成交價卻空白：13:15 起，距離第一次看到空白滿 10 分鐘就算沒行情（剛好一兩分鐘沒成交是正常的）
 //   f 第一次看到空白、n 最近一次看到空白、gap 中間有幾分鐘沒檢查到。有 gap 就不能說「連續」，只能說監測不完整
 function blankLong(box, today, blank, now) {

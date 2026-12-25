@@ -23,6 +23,7 @@
         if (!Number.isFinite(r.known)) throw new Error('沒有得知時間');
         if (recs.length && r.known < recs[recs.length - 1].known) throw new Error('得知時間不能倒填');
         if (dirty(r)) throw new Error('紀錄裡有金鑰或私人參數');
+        if (r.gone !== undefined) throw new Error('撤回要另存一筆，不能寫在原紀錄上');      // 寫在原紀錄上，拿掉就看不出來
         const copy = freeze(JSON.parse(JSON.stringify(r)));
         recs.push(copy); ids.add(r.id); chain.push(sha((chain[chain.length - 1] || '') + stable(copy)));
         return recs.length;
@@ -43,17 +44,20 @@
   }
   /*
    * 整批發布：證據、快照、警戒紀錄全部算好、重算相同，才一次換上去。任何一步失敗，畫面維持上一份並標待核，不會先清空再寫。
-   * base 是「我以為現在是第幾版」，跟實際不同就是有人先發布了，這次作廢
+   * base 是「我以為現在是第幾版」，跟實際不同就是有人先發布了，這次作廢。
+   * locked：從存檔讀回來、但沒有錨可以核對的。只能拿來查，不能當現況（cur 是 null），也不能再發布，免得蓋掉真正的警戒
    */
-  function ledger(sha, adapter, from) {
+  const ledger = (sha, adapter) => open(sha, adapter, null, null);
+  function open(sha, adapter, from, locked) {
     const A = adapter || S1A, st = store(sha, A), hist = from ? from.hist.map(freeze) : []; let cur = hist[hist.length - 1] || null;
     if (from) from.recs.forEach(r => st.append(r));
     const no = why => ({ ok: false, why, keep: cur });
     return {
-      get cur() { return cur; }, get hist() { return hist.slice(); }, get recs() { return st.recs; }, get chain() { return st.chain; },
+      locked, get cur() { return locked ? null : cur; }, get hist() { return hist.slice(); }, get recs() { return st.recs; }, get chain() { return st.chain; },
       append: r => st.append(r),
-      note(key, who, perms, now) { if (!cur) return no('none'); const o = N.note(cur.reg, key, who, perms, now); if (!o.ok) return no(o.why); cur = freeze({ ...cur, v: cur.v + 1, op: 'note', reg: o.reg }); hist.push(cur); return { ok: true, cur }; },
+      note(key, who, perms, now) { if (locked) return { ok: false, why: locked, keep: null }; if (!cur) return no('none'); const o = N.note(cur.reg, key, who, perms, now); if (!o.ok) return no(o.why); cur = freeze({ ...cur, v: cur.v + 1, op: 'note', reg: o.reg }); hist.push(cur); return { ok: true, cur }; },
       publish({ sel, now, code, opt, base, alive }) {
+        if (locked) return { ok: false, why: locked, keep: null };
         if (base !== (cur ? cur.v : 0)) return no('race');
         try {
           const { s, card } = st.snapshot(sel, now, code, opt); if (card.stopped) return no('stopped');
@@ -92,22 +96,56 @@
     }
     return { ok: true, reg, last };
   }
+  // 還原不出來的時候，不能寫「沒有警戒」。看得到的舊警戒照列；一輪都看不到，就明說不知道
+  const LOST = '警戒未知：歷史不可重建，不代表沒有警戒';
+  const unsure = rounds => { const v = N.view({ rounds, notes: [] }); return { ...v, unknown: true, unverified: true, line: v.rows.length ? `${v.line}（從存檔讀回，還沒核實，可能不完整）` : LOST }; };
+  const live = r => Object.fromEntries(Object.entries((r && r.rounds) || {}).filter(([, x]) => x.state !== '結束'));
   /*
-   * 重新載入：指紋、雜湊鏈、每一版重播都要對，給了錨也要對。對不上就不給現況。
-   * 舊警戒照樣交出來看：核對得過的那一段，加上存檔自己寫的，兩邊取聯集，並標明還沒核實
+   * 重新載入。指紋、雜湊鏈、每一版重播都要對，再跟另外存放的錨對。status 分五種，不能混在一起：
+   *   new         全新：沒有紀錄、沒有歷史，也沒有錨。可以開始用
+   *   verified    重播相同，而且跟錨一致：現況可用，可以接著發布
+   *   unanchored  重播相同，但沒有錨可以對：可能是整份換成舊的。只供查核，現況是 null，不能發布
+   *   truncated   有紀錄卻沒有警戒歷史、存檔是空的卻有錨、或跟錨對不上：被截斷、換過，或寫到一半
+   *   broken      讀不出來、指紋不對、重播不同（含程式版本不同）
+   * 後三種都附上 history：核對得過的那一段、存檔自己寫的、錨旁邊另外留的最後可信警戒，三邊取聯集
    */
-  function reopen(sha, adapter, text, code, anchor) {
-    let d = null; try { d = JSON.parse(text); } catch (e) { return { ok: false, why: 'broken', history: null }; }
-    const body = d && d.body, hist = body && Array.isArray(body.hist) ? body.hist : null, last = hist && hist[hist.length - 1];
+  function reopen(sha, adapter, text, code, anchor, trusted) {
+    let d = null; try { d = JSON.parse(text); } catch (e) { d = null; }
+    const body = d && d.body, hist = body && Array.isArray(body.hist) ? body.hist : null, last = hist && hist[hist.length - 1], recs = body && Array.isArray(body.recs) ? body.recs : null;
     let b = null; const redo = () => { if (!b) try { b = rebuild(sha, adapter, body, code); } catch (e) { b = { ok: false, why: 'broken', reg: null }; } return b; };
-    const fail = why => { let h = null; try { const good = hist && Array.isArray(body.recs) ? redo().reg : null, said = last && last.reg, live = r => Object.fromEntries(Object.entries((r && r.rounds) || {}).filter(([, x]) => x.state !== '結束')); if (good || said) h = { ...N.view({ rounds: { ...live(said), ...live(good) }, notes: [] }), unverified: true }; } catch (e) { h = null; } return { ok: false, why, history: h }; };
-    if (!hist || !Array.isArray(body.recs) || sha(stable(body)) !== d.sum) return fail('broken');
-    if (!redo().ok) return fail(b.why);
-    let l; try { l = ledger(sha, adapter, body); } catch (e) { return fail('broken'); }
-    if (stable(l.chain) !== stable(d.chain)) return fail('chain');
-    if (anchor && stable(anchor) !== stable(l.anchor)) return fail('anchor');
-    return { ok: true, ledger: l, anchored: !!anchor };
+    const old = () => { let r = {}; [() => last && last.reg, () => (hist && recs ? redo().reg : null), () => trusted].forEach(f => { try { const x = live(f()); N.view({ rounds: x, notes: [] }); r = { ...r, ...x }; } catch (e) { /* 這一份讀不懂，看下一份 */ } }); return unsure(r); };
+    const fail = (status, why) => ({ ok: false, status, why, history: old() });
+    if (!hist || !recs || !Array.isArray(d.chain) || sha(stable(body)) !== d.sum) return fail('broken', 'broken');
+    if (!hist.length) {
+      if (recs.length || d.chain.length || (anchor && (anchor.v || anchor.n))) return fail('truncated', 'no-history');
+      const l = open(sha, adapter, null, null); return { ok: true, status: 'new', ledger: l, anchored: false };
+    }
+    if (!redo().ok) return fail('broken', b.why);
+    let l; try { l = open(sha, adapter, body, anchor ? null : 'unanchored'); } catch (e) { return fail('broken', 'broken'); }
+    if (stable(l.chain) !== stable(d.chain)) return fail('broken', 'chain');
+    if (anchor && stable(anchor) !== stable(l.anchor)) return fail('truncated', 'anchor');
+    return anchor ? { ok: true, status: 'verified', ledger: l, anchored: true } : { ok: true, status: 'unanchored', ledger: l, anchored: false, history: old() };
   }
-  const api = { ledger, reopen, store, digest, stable, scrub, dirty };
+  /*
+   * 存檔模型（只在記憶體試做，沒有寫任何正式位置）。files 放大份存檔，有兩格輪流寫；marks 是另一個地方，只放一小筆：用哪一格、錨、最後可信的警戒。
+   * 先寫沒在用的那一格、讀回來核對，最後才一次換掉 marks。中途斷掉，marks 還指著舊的那格，舊的現況完整可用。
+   * marks 也跟著被換成舊的，這裡看不出來：要靠它放在存檔的人改不到的地方
+   */
+  function vault(sha, adapter, files, marks) {
+    return {
+      save(l) {
+        if (l.locked) return { ok: false, why: l.locked };
+        const m = marks.get(), slot = m && m.slot === 'a' ? 'b' : 'a', text = l.dump();
+        try { files.put(slot, text); if (files.get(slot) !== text) return { ok: false, why: 'write' }; marks.set({ slot, anchor: l.anchor, alerts: JSON.parse(JSON.stringify({ rounds: live(l.cur && l.cur.reg), notes: [] })) }); return { ok: true, slot }; } catch (e) { return { ok: false, why: 'write' }; }
+      },
+      load(code) {
+        const m = marks.get(), any = ['a', 'b'].map(k => files.get(k)).filter(x => x != null);
+        if (!m && any.length) { const r = reopen(sha, adapter, any[any.length - 1], code); return { ok: false, status: r.status === 'new' ? 'truncated' : r.status, why: 'no-anchor', history: r.history || unsure({}) }; }      // 有存檔、錨卻不見：不能當成全新
+        if (!m) return { ok: true, status: 'new', ledger: ledger(sha, adapter), anchored: false };
+        return reopen(sha, adapter, files.get(m.slot) == null ? '' : files.get(m.slot), code, m.anchor, m.alerts);
+      },
+    };
+  }
+  const api = { ledger, reopen, vault, LOST, store, digest, stable, scrub, dirty };
   if (node) module.exports = api; else root.S1V = api;
 })(typeof window !== 'undefined' ? window : globalThis);

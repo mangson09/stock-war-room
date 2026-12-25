@@ -13,7 +13,8 @@ let n = 0, bad = 0; const seen = new Set(), clone = v => JSON.parse(JSON.stringi
 const ok = (id, what, v, got) => { n++; seen.add(id); if (!v) bad++; if (!v || process.argv.includes('--all')) console.log(`${v ? '✓' : '✗ 錯誤'}　${id}　${what}${got == null ? '' : '　→ ' + got}`); };
 const D0 = LEAD(0.5);                                      // 日線：上升確立，重要低點 100，段高 110
 // 日線到昨天，60 分鐘到指定時間
-const make = (d, h, uh, o) => { o = o || {}; const a = feed('d1', d, at('13:30', o.dd || Y)), b = feed('h1', h, uh || at('11:00')); if (o.event) a.events = b.events = o.event; return F.fromInput({ d1: a, h1: b }, o); };
+const SQ = require('./square.js')(K);      // 過去的整天先改成日線和分鐘一致（見 square.js）
+const make = (d, h, uh, o) => { o = o || {}; const a = feed('d1', d, at('13:30', o.dd || Y)), b = feed('h1', h, uh || at('11:00')); if (o.event) a.events = b.events = o.event; return F.fromInput((o.raw ? x => x : SQ)({ d1: a, h1: b }), o); };
 const show = (r, now, o) => A.diagnose(r, sel, now, { ...OPT, ...o });
 const st = c => (c.stopped ? 'stop' : `${c.raw.d.sn.code}/${c.raw.h.sn.code}${c.raw.h.sn.pending ? ':' + c.raw.h.sn.pending : ''}`);
 const slots = (d, tf) => K.slotsOf(d, tf), H = (d, i) => slots(d, 'h1')[i], ix = r => r.slice().sort((a, b) => a.known - b.known);
@@ -29,10 +30,10 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   const again = swap(undefined).concat({ ...b, id: 'again', known: at('09:00', '2026-12-25'), proof: undefined }); c = show(again, at('09:01', '2026-12-25'));
   ok('V1-2', '隔日重抓相同：仍不是終值', c.raw.h.pend.why === 'noproof' && c.raw.h.pend.slot.start === H(T, 0).start, st(c));
   c = show(swap(undefined), at('11:06')); ok('V1-3', '已有下一根棒：前一根仍不是終值', c.raw.h.pend.why === 'noproof' && c.raw.h.pend.slot.start === H(T, 0).start);
-  const flag = swap(undefined, { isClose: true, closePrice: '102' }); ok('V1-4', 'isClose 為真、收盤價相同：仍不是終值，日線照常', (z => z.raw.h.pend.why === 'noproof' && z.raw.d.sn.code === 'est')(show(flag, at('11:06'))));
+  const flag = swap(undefined, { isClose: true, closePrice: '102' }); ok('V1-4', 'isClose 為真、收盤價相同：仍不是終值，日線照常', (z => z.raw.h.pend.why === 'noproof' && z.raw.d.sn.code !== 'pending')(show(flag, at('11:06'))));
   c = show(swap(undefined), at('16:31')); ok('V1-5', '過了 16:30 沒有發布證據：不放行', c.raw.h.pend.why === 'noproof');
   c = show(r.map(x => (x === b ? { ...x, src: at('10:00') } : x)), NOW); ok('V1-6', '呼叫的人自己填涵蓋時間：拒收，整條線停下', c.stopped && c.violations[0].why === 'preset');
-  c = show(make(D0, HL, null, { contract: false }), at('11:06')); ok('V1-7', '契約表是空的：分鐘終值 0 筆，日線照常，15 分不顯示', c.raw.h.seq.length === 0 && c.raw.h.sn.code === 'pending' && c.raw.d.sn.code === 'est' && c.good.tf === 'd1' && c.bad.tf === 'd1' && !c.more.m15 && c.facts.some(f => /不代表波段安全/.test(f)));
+  c = show(make(D0, HL, null, { contract: false, raw: true }), at('11:06')); ok('V1-7', '契約表是空的：分鐘終值 0 筆，日線照常，15 分不顯示', c.raw.h.seq.length === 0 && c.raw.h.sn.code === 'pending' && c.raw.d.sn.code === 'est' && c.good.tf === 'd1' && c.bad.tf === 'd1' && !c.more.m15 && c.facts.some(f => /不代表波段安全/.test(f)));
   ok('V1-7', '沒有核准、沒有承諾、有反例、別的端點：都不成立', [{ approvedBy: 'Claude' }, { commitment: '' }, { counterexample: true }, { endpoint: 'other' }, { tfs: ['m15'] }].every(z => show(r.map(x => (x.id === 'fake-contract' ? { ...x, ...z } : x)), at('11:06')).raw.h.seq.length === 0));
   const lost = make(D0, D0.concat(mk([99, 98.5], 0.5))), off = lost.map(x => (x.id === 'fake-contract' ? { ...x, disabled: at('11:30') } : x)), p = show(off, at('11:20')), q = show(off, at('11:31'));
   ok('V1-8', '契約停用：先前警戒照亮、現況待核、停用以前的畫面不變', C.isRisk(p.raw.h.sn) && p.raw.h.sn.code !== 'pending' && q.raw.h.sn.pending === 'contract' && C.isRisk(q.raw.h.sn) && EV.digest(p) === EV.digest(show(lost, at('11:20'))), st(q));
@@ -74,7 +75,7 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
     ok('V2-8', '沒有下一個交易日的日曆：不出價位', show(drop(fri, x => x.id === 'R-K-2027-07-05'), at('16:00', '2027-07-02'), { fixedA: 40 }).good.price === null);
   }
   {
-    const r = make(D0.concat(mk([99], 0.5)), HL), fl = F.calendar(Y, 'closed', { v: 'K2', supersedes: `K-${Y}`, known: at('11:10') }), x = r.concat(fl), a = show(x, at('11:05')), z = show(x, at('11:20'));
+    const r = make(D0.concat(mk([99], 0.5)), HL, null, { raw: true }), fl = F.calendar(Y, 'closed', { v: 'K2', supersedes: `K-${Y}`, known: at('11:10') }), x = r.concat(fl), a = show(x, at('11:05')), z = show(x, at('11:20'));
     ok('V2-9', '開市改休市、手上有行情與警戒：標矛盾、待核，警戒保留', C.isRisk(a.raw.d.sn) && a.raw.d.sn.code === 'lost' && z.raw.d.sn.pending === 'calclash' && C.isRisk(z.raw.d.sn) && EV.digest(a) === EV.digest(show(r, at('11:05'))), `${a.raw.d.sn.code} → ${z.raw.d.sn.pending}`);
     const back = show(x.concat(F.calendar(Y, 'open', { v: 'K3', supersedes: 'K2', known: at('11:30') })), at('11:31')); ok('V2-9', '再改回開市：恢復，警戒仍在', back.raw.d.sn.code === 'lost' && C.isRisk(back.raw.d.sn));
     ok('V2-9', '沒有行情的那天改休市：正常跳過', (q => q.raw.d.sn.code !== 'pending')(show(drop(r, v => v.type === 'bars' && v.day === Y).concat(fl), at('11:20'))));
@@ -99,8 +100,8 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   ok('V3-4', '達到次數也只能提請：不是 Manson 確認就不成立', !R.lost(s, { ok: true }, 'Claude', at('19:00', days[3])).ok && R.lost(s, { ok: true }, 'Manson', at('19:00', days[3])).ok);
   {
     // 日線缺 10/26，跌破在它之前；五日內三次重抓都空，由 Manson 確認
-    const many = D0.concat(mk([99, 98, 98, 98, 98, 98], 0.5), mk(new Array(22).fill(98), 0.5)), r = make(many, HL), ds = [...new Set(r.filter(v => v.tf === 'd1' && v.type === 'bars').map(v => v.day))], miss = ds[D0.length + 2], i = ds.indexOf(miss), sl = slots(miss, 'd1')[0];
-    const tries = [1, 2, 3].map(j => ({ kind: 'empty', healthy: true, from: sl.start, to: sl.end, at: at('18:00', ds[i + j]) })), lostRec = { type: 'lost', id: 'LOST', symbol: F.SYM, tf: 'd1', day: miss, start: sl.start, known: at('19:00', ds[i + 5]), by: 'Manson', tries }, orig = r.find(v => v.tf === 'd1' && v.day === miss), g = ix(drop(r, v => v === orig).concat(lostRec));
+    const many = D0.concat(mk([99, 98, 98, 98, 98, 98], 0.5), mk(new Array(22).fill(98), 0.5)), r = make(many, HL, null, { raw: true }), ds = [...new Set(r.filter(v => v.tf === 'd1' && v.type === 'bars').map(v => v.day))], miss = ds[D0.length + 2], i = ds.indexOf(miss), sl = slots(miss, 'd1')[0];
+    const got = [1, 2, 3].map(j => F.receipt('d1', miss, sl.start, sl.end, at('18:00', ds[i + j]))), tries = got.map(x => x.id), lostRec = { type: 'lost', id: 'LOST', symbol: F.SYM, tf: 'd1', day: miss, start: sl.start, known: at('19:00', ds[i + 5]), by: 'Manson', tries }, orig = r.find(v => v.tf === 'd1' && v.day === miss), g = ix(drop(r, v => v === orig).concat(got, lostRec));
     const c = show(g, at('11:05')); ok('V3-6', '缺口後另起參考，原警戒與待核都在', c.raw.d.sn.code === 'pending' && C.isRisk(c.raw.d.sn) && c.raw.d.ref && c.raw.d.ref.seq.length === ds.length - 1 - i, st(c));
     const cut = k => show(g, at('16:00', ds[i + k])).raw.d.ref; ok('V3-6', '第 20 根還不判斷，第 21 根才判斷', cut(20).seq.length === 20 && cut(20).sn.pending === 'warmup' && cut(21).seq.length === 21 && cut(21).sn.pending !== 'warmup');
     ok('V3-6', '少一次重抓、或不是 Manson 確認：不另起參考', [{ tries: tries.slice(1) }, { by: 'Claude' }].every(z => !show(g.map(v => (v.id === 'LOST' ? { ...v, ...z } : v)), at('11:05')).raw.d.ref));
@@ -121,8 +122,8 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   ok('V3-11', '正式修訂兩版同號、內容不同：待核', show(r.concat([{ ...v2, rev: 1 }, { ...v2, id: 'V3', rev: 1, rows: [{ ...b1.rows[0], c: 102.6 }] }]), at('11:06')).raw.h.sn.pending === 'conflict');
   {
     // 端到端：官方日高跟分鐘合成不同 → 產生對帳紀錄 → 60 分從今天第一根停，警戒保留
-    const lose = D0.concat(mk([99, 98, 98.5, 98, 98.5], 0.5)), dz = D0.concat(mk([98.5], 0.5)), w = make(dz.map((v, i) => (i === dz.length - 1 ? { c: 98.5, h: 120, l: 97.5 } : v)), lose, at('13:30'), { dd: T }), rc = A.reconcile(w, sel, T, at('15:10')), a = show(w, at('15:10')), c = show(w.concat(rc), at('15:11'));
-    ok('V3-7', '端到端：對帳不符，60 分待核、警戒保留、日線照常', rc.status === 'mismatch' && a.recon === 'await' && a.notes.some(t => /還沒和官方日線對完帳/.test(t)) && c.raw.h.sn.pending === 'recon' && C.isRisk(c.raw.h.sn) && c.raw.d.sn.code !== 'pending', `${rc.notes} ${st(c)}`);
+    const lose = D0.concat(mk([99, 98, 98.5, 98, 98.5], 0.5)), dz = D0.concat(mk([98.5], 0.5)), w = make(dz.map((v, i) => (i === dz.length - 1 ? { c: 98.5, h: 120, l: 97.5 } : v)), lose, at('13:30'), { dd: T }), rc = A.reconcile(w, sel, T, at('15:10')), a = show(w, at('15:10')), c = show(w.concat(rc), at('15:11')), z = show(w, at('13:29'));
+    ok('V3-7', '端到端：對帳不符，不等對帳紀錄 60 分就待核；警戒保留、日線照常', rc.status === 'mismatch' && z.raw.h.sn.code !== 'pending' && a.raw.h.sn.pending === 'recon' && C.isRisk(a.raw.h.sn) && c.raw.h.sn.pending === 'recon' && C.isRisk(c.raw.h.sn) && c.raw.d.sn.code !== 'pending', `${rc.notes} ${st(c)}`);
   }
 }
 
@@ -152,23 +153,23 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   {
     const reg = (r, ts) => ts.reduce((s, t) => { const as = A.assemble(r, sel, OPT), u = N.update(s.reg, show(r, t), as.inp, t); return { reg: u.reg, bad: s.bad.concat(u.vanished) }; }, { reg: null, bad: [] });
     // 日線：收 101、99（失守）。12/23 那根先收到，12/22 那根後來正式更正成也失守 → 首次失守提早一根
-    const r0 = make(D0.concat(mk([101.5, 99], 0.5)), HL), d22 = r0.find(v => v.tf === 'd1' && v.day === '2026-12-22'), rr = r0.concat({ ...d22, id: 'D22b', rev: 1, known: at('10:30'), rows: [{ ...d22.rows[0], h: '102', l: '98', c: '99' }], proof: F.proof('d1', '2026-12-22', at('10:30')) }), g = reg(rr, [at('10:06'), at('10:31')]), ds = Object.values(g.reg.rounds).filter(v => v.tf === 'd1');
+    const r0 = make(D0.concat(mk([101.5, 99], 0.5)), HL, null, { raw: true }), d22 = r0.find(v => v.tf === 'd1' && v.day === '2026-12-22'), rr = r0.concat({ ...d22, id: 'D22b', rev: 1, known: at('10:30'), rows: [{ ...d22.rows[0], h: '102', l: '98', c: '99' }], proof: F.proof('d1', '2026-12-22', at('10:30')) }), g = reg(rr, [at('10:06'), at('10:31')]), ds = Object.values(g.reg.rounds).filter(v => v.tf === 'd1');
     ok('V4-10', '首次失守提早一根：舊輪保留、新輪另立並註明來源，身分不變', ds.length === 2 && ds.every(v => v.state !== '結束') && ds.some(v => v.heir) && ds.some(v => v.from && v.from.length === 1) && !g.bad.length, ds.map(v => v.state).join('、'));
     // R1：公告到齊而結案，之後更正又成立 → 重新亮起、第 2 代
     const w = ix(evs([one(101, 90.9, at('11:10')), fix(101, 101, at('11:20'))])), g2 = reg(w, [at('11:08'), at('11:12'), at('11:21')]), q = Object.values(g2.reg.rounds).find(v => v.tf === 'h1');
     ok('V4-11', '已結案後依更正又成立：重新亮起，第 2 代，保留結案紀錄', q.gen === 2 && q.state !== '結束' && q.log.map(v => v.state).join('、').includes('結束') && !g2.bad.length, q.log.map(v => v.state + v.gen).join('、'));
-    ok('V4-11', '警戒無故消失會被抓到', (s => { const as = A.assemble(rr, sel, OPT), c = show(base(), at('10:31')); return N.update(s.reg, c, as.inp, at('10:31')).vanished.length === 1; })(reg(rr, [at('10:06')])));
+    ok('V4-11', '警戒無故消失會被抓到', (s => { const as = A.assemble(rr, sel, OPT), c = show(make(D0, HL, null, { raw: true }), at('10:31')); return N.update(s.reg, c, as.inp, at('10:31')).vanished.length === 1; })(reg(rr, [at('10:06')])));
   }
   {
     // 停牌減資：12/21、22 停牌（官方無成交），12/23 恢復買賣，前收 101 → 參考價 202
-    const hv = v => ({ h: v.h, l: v.l, c: v.c }), r0 = make(D0.concat(mk([101, 101, 204], 1)), LEAD_L2, null), dn = ['2026-12-21', '2026-12-22'], cut = drop(r0, v => v.type === 'bars' && v.tf === 'd1' && dn.includes(v.day)).concat(dn.map(d => ({ type: 'noTrade', id: 'NT' + d, symbol: F.SYM, tf: 'd1', day: d, start: slots(d, 'd1')[0].start, known: at('15:00', d), dataset: 'fake-day', endpoint: 'close', proof: F.proof('d1', d, at('15:00', d)) })), F.event('CR', 'v1', Y, 101, 202, at('08:00', Y), { what: 'reduction' })), c = show(ix(cut), at('08:30'));
+    const hv = v => ({ h: v.h, l: v.l, c: v.c }), r0 = make(D0.concat(mk([101, 101, 204], 1)), LEAD_L2, null, { raw: true }), dn = ['2026-12-21', '2026-12-22'], cut = drop(r0, v => v.type === 'bars' && v.tf === 'd1' && dn.includes(v.day)).concat(dn.map(d => ({ type: 'noTrade', id: 'NT' + d, symbol: F.SYM, tf: 'd1', day: d, start: slots(d, 'd1')[0].start, known: at('15:00', d), dataset: 'fake-day', endpoint: 'close', proof: F.proof('d1', d, at('15:00', d)) })), F.event('CR', 'v1', Y, 101, 202, at('08:00', Y), { what: 'reduction' })), c = show(ix(cut), at('08:30'));
     ok('V4-12', '停牌減資只在恢復買賣日換算一次', c.raw.d.sn.code !== 'pending' && c.raw.d.sn.PL === E.toU(200) && c.raw.d.last.c === 204 && hv(c.raw.d.last).c === 204, st(c));
     const st0 = EV.store(sha, A); ix(cut).filter(v => v.known <= at('08:30')).forEach(v => st0.append(v)); const s = st0.snapshot(sel, at('08:30'), 's1', OPT).s;
     ok('V4-12', '重新載入重算相同', st0.replay(s, 's1').ok && st0.verify() && EV.digest(show(clone(st0.recs), at('08:30'))) === s.out);
     ok('V4-12', '程式版本不同：不比對，直接停', st0.replay(s, 's2').why === 'version');
   }
   {
-    const all = base(), K0 = at('10:00'), hist = ix(all.map(v => (v.type === 'bars' && v.known < K0 ? { ...v, known: K0, proof: { ...v.proof, to: K0 } } : v))), c = show(hist, at('10:30'));
+    const all = make(D0, HL, null, { raw: true }), K0 = at('10:00'), hist = ix(all.map(v => (v.type === 'bars' && v.known < K0 ? { ...v, known: K0, proof: { ...v.proof, to: K0 } } : v))), c = show(hist, at('10:30'));
     ok('V4-13', '今天才取得的歷史：寫明過去警戒無法重建；整批同時到不算補件', c.notes.some(t => /過去的警戒無法重建/.test(t)) && c.raw.d.sn.code === 'est' && show(hist, at('09:59')).raw.d.sn.code === 'pending', c.notes.join());
   }
   {
@@ -180,7 +181,7 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
   // V4-14：R1 原案例走完整轉接層，和凍結版核心同樣結論
   for (const [w, kd] of [['公告準時', '08:00'], ['公告晚到', '11:10']]) {
     const d = feed('d1', D0, at('13:30', Y)), h = feed('h1', D0.concat(mk([91, 93], 0.5)), at('11:00')); d.events = h.events = { [T]: { prev: 101, ref: 90.9, known: at(kd) } };
-    const old = require(path.join(__dirname, '../../trend/card.js')).build({ kind: 'stock', d1: d, h1: h }, at('11:16')), c = show(F.fromInput({ d1: d, h1: h }), at('11:16'), { lag: { d1: 2, h1: 2 } });
+    const old = require(path.join(__dirname, '../../trend/card.js')).build({ kind: 'stock', ...SQ({ d1: d, h1: h }) }, at('11:16')), sq = SQ({ d1: d, h1: h }), c = show(F.fromInput(sq), at('11:16'), { lag: { d1: 2, h1: 2 } });
     ok('V4-14', `R1（${w}）：狀態、警戒、結案筆數與凍結版相同`, old.raw.h.sn.code === c.raw.h.sn.code && C.isRisk(old.raw.h.sn) === C.isRisk(c.raw.h.sn) && old.raw.h.done.length === c.raw.h.done.length && old.headline === c.headline, `${c.raw.h.sn.code}，結案 ${c.raw.h.done.length}`);
   }
 }
@@ -189,15 +190,15 @@ const HL = D0.concat(mk([102, 103], 0.5)), base = () => make(D0, HL), lit = c =>
 {
   const r = make(D0.concat(mk([99], 0.5)), D0.concat(mk([99, 98.5], 0.5))), as = A.assemble(r, sel, OPT), t = at('11:06'), c = show(r, t), u = N.update(null, c, as.inp, t).reg, keys = Object.keys(u.rounds), P = ['notes:write'];
   let g = u; keys.forEach(k => { g = N.note(g, k, 'Manson', P, t).reg; }); const v = N.view(g);
-  ok('V6-1', '全部看過並收合：仍寫出警戒、幾輪、最早時間、沒有解除', keys.length === 2 && v.rows.length === 2 && v.rows.every(x => x.read) && /警戒 2 輪仍在（日線 1、60 分鐘 1），最早 12\/23 13:30/.test(v.line) && /沒有解除/.test(v.line), v.line);
-  const d23 = r.find(x => x.tf === 'd1' && x.day === Y), r2 = r.concat({ ...d23, id: 'd23b', rev: 1, known: at('11:10'), rows: [{ ...d23.rows[0], c: 98.9 }], proof: F.proof('d1', Y, at('11:10')) }), g2 = N.update(g, show(r2, at('11:11')), A.assemble(r2, sel, OPT).inp, at('11:11')).reg;
-  ok('V6-2', '證據改變：該輪恢復未看過，另一輪不受影響', N.view(g2).rows.filter(x => !x.read).length === 1 && N.view(g2).rows.find(x => !x.read).tf === 'd1', N.view(g2).line);
+  ok('V6-1', '全部看過並收合：仍寫出警戒、幾輪、最早時間、沒有解除', keys.length === 2 && v.rows.length === 2 && v.rows.every(x => x.read) && /警戒 2 輪仍在（日線 1、60 分鐘 1），最早 12\/18 13:30/.test(v.line) && /沒有解除/.test(v.line), v.line);
+  const h0 = hbar(r, T, 0), r2 = r.concat({ ...h0, id: 'h0b', rev: 1, known: at('11:10'), rows: [{ ...h0.rows[0], c: 98.9 }], proof: F.proof('h1', T, at('11:10')) }), g2 = N.update(g, show(r2, at('11:11')), A.assemble(r2, sel, OPT).inp, at('11:11')).reg;
+  ok('V6-2', '證據改變：該輪恢復未看過，另一輪不受影響', N.view(g2).rows.filter(x => !x.read).length === 1 && N.view(g2).rows.find(x => !x.read).tf === 'h1', N.view(g2).line);
   const r3 = make(D0.concat(mk([99], 0.5)), D0.concat(mk([99, 98.5, 98.6], 0.5)), at('12:00')); ok('V6-2', '只有無關的新棒：維持已看過', N.view(N.update(g, show(r3, at('12:01')), A.assemble(r3, sel, OPT).inp, at('12:01')).reg).rows.every(x => x.read));
   ok('V6-3', '看過前後：方向、風險、卡片都相同', EV.digest(show(r, t)) === EV.digest(c) && C.isRisk(c.raw.d.sn) && Object.values(g.rounds).every((x, i) => x.state === Object.values(u.rounds)[i].state));
   ok('V6-4', '沒有寫入權限：拒絕；重複按只算一次', !N.note(u, keys[0], 'Manson', ['read'], t).ok && !N.note(u, keys[0], '', P, t).ok && N.note(g, keys[0], 'Manson', P, t).reg.notes.length === g.notes.length);
   ok('V6-5', '沒有「解除」功能', !Object.keys(N).some(k => /clear|dismiss|release|解除/i.test(k)));
   const b = hbar(r, T, 0), same = drop(r, x => x.type === 'contract').concat({ ...b, id: 'next', known: at('09:00', '2026-12-25') }); ok('V6-6', '隔日都沒變、但沒有承諾：分鐘終值仍是 0', show(same, at('09:01', '2026-12-25')).raw.h.seq.length === 0);
-  const ce = r.map(x => (x.id === 'fake-contract' ? { ...x, counterexample: false, disabled: at('11:30') } : x)); ok('V6-7', '出現反例而停用：60 分停用，日線可用，警戒保留', (z => z.raw.h.sn.pending === 'contract' && z.raw.d.sn.code === 'lost' && C.isRisk(z.raw.h.sn))(show(ce, at('11:31'))));
+  const ce = r.map(x => (x.id === 'fake-contract' ? { ...x, counterexample: false, disabled: at('11:30') } : x)); ok('V6-7', '出現反例而停用：60 分停用，日線可用，警戒保留', (z => z.raw.h.sn.pending === 'contract' && z.raw.d.sn.code !== 'pending' && C.isRisk(z.raw.d.sn) && C.isRisk(z.raw.h.sn))(show(ce, at('11:31'))));
   const src = fs.readdirSync(dir).filter(f => f.endsWith('.js') && !/^(test|review)/.test(f)).map(f => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
   ok('V6-8', '沒有排程、通知、寫檔、連線的程式碼', src.every(([, s]) => !/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|require\(['"](?:node:)?(?:https?|net|tls|dgram|dns|fs|child_process|http2)['"]\)|setInterval|localStorage|indexedDB|telegram\.org|api\.fugle|query1\.finance/i.test(s)), src.length + ' 個檔');
 }

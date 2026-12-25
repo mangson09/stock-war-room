@@ -29,7 +29,7 @@
     if (i < 0) return { ok: false, n: 0 };
     const good = tries.filter(x => x.kind === 'empty' && x.healthy === true && x.from <= slot.start && x.to >= slot.end && win.has(K.ymdOf(x.at)) && x.at > slot.end);
     // 最後一次重抓要是好的：之後又出錯、又異常，代表來源還有沒解決的問題
-    const last = tries.filter(x => x.from <= slot.start && x.to >= slot.end && x.at > slot.end).reduce((a, x) => (!a || x.at >= a.at ? x : a), null), end = span.length === 5 ? (closeOf ? closeOf(span[4]) : K.dayMs(span[4]) + 810 * 60000) : null;
+    const last = tries.filter(x => x.from <= slot.start && x.to >= slot.end && x.at > slot.end).reduce((a, x) => (!a || x.at >= a.at ? x : a), null), ends = span.map(d => (closeOf ? closeOf(d) : K.dayMs(d) + 810 * 60000)), end = span.length === 5 && ends.every(Number.isFinite) ? ends[4] : null;     // 五天都要真的收盤過，不只最後一天
     const n = new Set(good.map(x => K.ymdOf(x.at))).size, bad = tries.some(x => x.kind === 'data' && x.from <= slot.start && x.to >= slot.end && x.hit === true);
     return { ok: n >= 3 && !bad && good.includes(last) && end != null && now >= end, n };
   }

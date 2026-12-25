@@ -4,9 +4,17 @@
 (function (root) {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports, get = (f, g) => (node ? require(f) : root[g]);
-  const K = get('./bars.js', 'TBARS'), F = get('./fake.js', 'S1F'), X = get('./demo.js', 'TDEMO'), A = get('./adapter.js', 'S1A'), N = get('./alerts.js', 'S1N'), G = get('./guard.js', 'S1G'), L = get('./cases.js', 'TCASES');
+  const K = get('./bars.js', 'TBARS'), F = get('./fake.js', 'S1F'), X = get('./demo.js', 'TDEMO'), A = get('./adapter.js', 'S1A'), N = get('./alerts.js', 'S1N'), G = get('./guard.js', 'S1G'), L = get('./cases.js', 'TCASES'), EV = get('./evidence.js', 'S1V'), Q = get('./contract.js', 'S1C'), S = get('./sessions.js', 'S1S');
   const T = '2026-12-24', Y = '2026-12-23', at = (h, d) => F.at(d || T, h), scene = (id, h) => { const m = X.build({ ...X.SCENES.find(s => s.id === id), ...(h ? { at: h } : {}) }); return { recs: F.fromInput(m.inp).concat(F.calendar('2026-12-25', 'closed', { known: 0 }), F.calendar('2026-12-28', 'open', { known: 0, confirmed: false })), now: m.now }; }, minus = (r, f) => r.filter(x => !f(x)), noDeal = r => minus(r, x => x.id === 'fake-contract');
   const mark = (r, id, f) => r.map(x => (x.id === id ? f(x) : x)), barOf = (r, tf, day, i) => { const s = K.slotsOf(day, tf)[i], t = tf === 'd1' ? day : F.iso(s.start); return r.find(x => x.type === 'bars' && x.tf === tf && x.day === day && x.rows[0].t === t); };
+  // 存檔再讀回來的情境：只有日線的小資料，真的發布、存檔、重開一次。mess 先動手腳
+  const saved = mess => {
+    const T0 = '2026-12-24', days = A.weekdays('2026-11-02', T0), bars = L.LEAD(0.5).concat(L.mk([99], 0.5)), use = days.slice(-bars.length), now = at('16:00');
+    const recs = [F.symbol({ d1: use[0], h1: T0, m15: T0 }), F.OFFICIAL, ...F.checks(use[0], T0, 0), F.calendar('2026-12-28', 'open', { known: 0, confirmed: false }), F.calendar('2026-12-25', 'closed', { known: 0 }), ...use.flatMap((d, i) => [F.calendar(d, 'open'), F.session(d), F.bars('d1', d, [{ t: d, h: bars[i].h, l: bars[i].l, c: bars[i].c }], at('15:00', d))])].map((x, i) => (x.id ? x : { ...x, id: 'r' + i })), opt = { fixedA: 2 };
+    const l = EV.ledger(Q.sha256, F); recs.forEach(r => l.append(r)); const p = l.publish({ sel: F.sel, now, code: Q.RULES, opt, base: 0 }); if (!p.ok) throw new Error(p.why);
+    const d = JSON.parse(l.dump()); mess(d.body); d.sum = Q.sha256(Q.stable(d.body)); const o = EV.reopen(Q.sha256, F, JSON.stringify(d), Q.RULES);
+    return { recs, now, opt, alerts: o.history, fresh: { state: o.status === 'unanchored' ? '存檔還沒核對' : '警戒歷史讀不回來', live: false } };
+  };
   const SCENES = [
     { id: 'daily', name: '只有日線', say: '分鐘線的來源沒有保證「這根已收完」，所以只用日線。先前記下的 60 分鐘警戒仍然列出來。', make() { const s = scene('lost'); return { ...s, recs: noDeal(s.recs), steps: [[s.recs, at('10:05')]] }; } },
     { id: 'ok', name: '日線＋60 分', say: '假設來源已正式保證每根棒完整（這份保證是編的），60 分鐘才會參與判斷。', make: () => scene('pullback') },
@@ -25,13 +33,23 @@
     { id: 'read', name: '警戒都看過了', say: '標成「看過」只是註記。方向、風險和警戒輪數都不變。', make() { const s = scene('lost'); return { ...s, read: true }; } },
     { id: 'stop', name: '來源保證停用', say: '10:30 發現來源有一根事後改變，停用它的保證。60 分鐘待核，先前的警戒保留。', make() { const s = scene('lost'); return { ...s, recs: mark(s.recs, 'fake-contract', c => ({ ...c, disabled: at('10:30') })), steps: [[s.recs, at('10:05')]] }; } },
     { id: 'sleep', name: '手機休眠後打開', say: '頁面三小時沒有更新。重新檢查以前，不把舊判斷當成現在的狀況。', make() { const s = scene('pullback'); return { ...s, fresh: G.fresh({ now: s.now + 3 * 3600000, tick: s.now, source: 'ok', due: s.now, got: true, proof: true }) }; } },
+    { id: 'nohist', name: '警戒歷史讀不回來', say: '存檔裡的警戒歷史被整份刪掉。這時不能寫「沒有警戒」，只能寫不知道。', make: () => saved(b => { b.hist = []; }) },
+    { id: 'reopen', name: '重新載入，還沒核對', say: '存檔讀得回來，可是沒有另外存的核對碼，不知道是不是被換成舊的。警戒照列，但不當成現在的狀況。', make: () => saved(() => {}) },
   ];
+  /*
+   * 一張卡依賴的每一種資料各有版本：行情、契約、級距、場次、公告、警戒、規則。畫面和背景各自算一次，全部相同才採用。
+   * feed 是這一次的更新證據 {seq 第幾次取得, at 幾點取得, data 資料內容第幾版}。級距和契約直接算內容指紋
+   */
+  const versions = (id, feed) => ({ quotes: `${id}#${feed.data}`, session: `${id}#${feed.data}`, events: `${id}#${feed.data}`, alerts: `${id}#${feed.data}`, proof: `${feed.seq}@${feed.at}`, contract: Q.sha256(Q.stable([F.CONTRACT, F.OFFICIAL, F.ISSUERS])), ticks: Q.sha256(Q.stable(S.TICKS)), rules: Q.RULES });
+  // 組裝、診斷、警戒都站在同一個時間 t，用同一份紀錄；算完整份才交出去
   function build(sc) {
-    const { recs, now, opt, steps, read, fresh } = sc.make(), card = F.diagnose(recs, F.sel, now, opt); let reg = null;
-    (steps || []).concat([[recs, now]]).forEach(([r, t]) => { reg = N.update(reg, t === now ? card : F.diagnose(r, F.sel, t, opt), F.assemble(r, F.sel, opt).inp, t).reg; });
+    const { recs, now, opt, steps, read, fresh, alerts } = sc.make(), one = (r, t) => { const o = { ...opt, now: t }; return [F.diagnose(r, F.sel, t, o), F.assemble(r, F.sel, o).inp]; }; let reg = null, card = null;
+    (steps || []).concat([[recs, now]]).forEach(([r, t]) => { const [c, inp] = one(r, t); card = c; reg = N.update(reg, c, inp, t).reg; });
     if (read) Object.keys(reg.rounds).forEach(k => { reg = N.note(reg, k, '示範', ['notes:write'], now).reg; });
-    return { card, alerts: N.view(reg), fresh: fresh || { state: '正常', live: true } };
+    // print：真正拿來算的紀錄合起來的指紋。同一版卻算出不同指紋，代表版本號不可信
+    const print = Q.sha256(recs.map(r => `${r.id}|${r.known}|${r.stamp ? r.stamp.seal : Q.stable(r)}`).join());
+    return { card, alerts: alerts || N.view(reg), fresh: fresh || { state: '正常', live: true }, now, print };
   }
-  const api = { SCENES, build };
+  const api = { SCENES, build, versions };
   if (node) module.exports = api; else root.S1D = api;
 })(typeof window !== 'undefined' ? window : globalThis);

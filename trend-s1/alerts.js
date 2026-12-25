@@ -19,7 +19,7 @@
   // 這一輪依賴的證據：首次失守那根以前有沒有被動過、公告和對帳有沒有變，連變成什麼內容都記，不只記時間。之後的新棒不算
   function evidence(o, a, now) {
     const m = K.revisions(o, now).filter(v => v.kind === 'event' || v.kind === 'block' || v.slot.start <= a.k), c = (o.checked && Object.entries(o.checked).filter(([k]) => +k <= a.k).flatMap(([, v]) => v).filter(t => t <= now)) || [];
-    const ev = o.events ? (typeof o.events === 'function' ? o.events(now) : o.events) : {}, says = v => (v.kind === 'event' ? ev[v.slot.day] || null : v.kind === 'block' ? v.why || null : [].concat(o.bars.get(v.slot.start) || []).filter(b => b.arr <= now).map(b => [b.ev, b.h, b.l, b.c, b.rev, b.gone <= now]).concat([[(o.noTrade || {})[v.slot.start] <= now]]));
+    const ev = o.events ? (typeof o.events === 'function' ? o.events(now) : o.events) : {}, says = v => (v.kind === 'event' ? ev[v.slot.day] || null : v.kind === 'block' ? v.why || null : [].concat(o.bars.get(v.slot.start) || []).filter(b => b.arr <= now).map(b => [b.ev, b.h, b.l, b.c, b.rev, b.gone <= now]).concat([[K.spans((o.noTrade || {})[v.slot.start]).some(([a, b]) => a <= now && !(b <= now && b != null))]]));
     return JSON.stringify([m.map(v => [v.at, v.kind, v.slot.start, says(v)]), c.sort(), a.held ? [a.held.kind, a.held.at] : null]);
   }
   /*
@@ -30,19 +30,39 @@
    *   原資料更正後，這一輪改成從別根開始：原輪留著，標成 own（只認自己的證據）。更正同時新出現的那一輪記在 heir，只供追查來歷
    * 承接的那一輪結束，不代表原輪結束。原輪要靠自己：只用它亮起時的資料、加上之後準時到的收盤重算，照原規則真的修復或反轉，才結束
    */
-  // 拿掉這一輪亮起以後才對「當時已有的棒」做的更正、撤回和公告更正，其餘照舊
-  function asBorn(o, r) {
-    const t = r.born, bars = new Map(), slotEnd = k => { const s = K.slotsOf(K.ymdOf(k), o.tf).find(x => x.start === k); return s ? s.end : k; };
-    o.bars.forEach((v, k) => { const l = [].concat(v).filter(b => b.arr <= t || slotEnd(k) > t).map(b => (b.arr <= t && b.gone > t ? { ...b, gone: undefined } : b)); if (l.length) bars.set(k, l); });
-    const noTrade = Object.fromEntries(Object.entries(o.noTrade || {}).filter(([k, at]) => at <= t || slotEnd(+k) > t));
+  /*
+   * 一輪警戒自己的證據。亮起時已經收完、而且已有可信答案的棒：只看亮起那一刻的樣子。
+   * 亮起以後才收完（或亮起時還沒收到）的棒：只認第一次收到的可信答案，之後的更正不改寫（更正只記成「資料有爭議」）。第一次的答案後來被撤回，才改用還沒撤回的下一個，
+   * 但那個替代版本不算準時收到，要等再下一次準時收盤才可能結案。公告：第一次正式公告照用（R1），亮起以後的更正和撤回不看
+   * first：亮起以後收完的每一根，準時收到第一個答案沒有
+   */
+  function asBorn(o, r, now) {
+    const t = r.born, bars = new Map(), noTrade = {}, first = new Map(), list = v => [].concat(v || []), out = b => b.gone != null && b.gone >= b.arr && b.gone <= now;
+    new Set([...o.bars.keys(), ...Object.keys(o.noTrade || {}).map(Number)]).forEach(k => {
+      const day = K.ymdOf(k), all = K.slotsOf(day, o.tf), s0 = all.find(x => x.start === k); if (!s0) return;
+      const q = o.sess && s0 === all[all.length - 1] ? o.sess(day, now) : null, s = q && q.state === 'closed' ? { ...s0, end: q.close } : s0, v = list(o.bars.get(k)).filter(b => b.arr <= now), nt = K.spans(o.noTrade && o.noTrade[k]).filter(([a]) => a <= now);
+      const at = (l, m, x) => { const y = K.resolve({ bars: new Map([[k, l]]), noTrade: { [k]: m } }, s, x); return !!(y.bar || y.skip); };
+      let l = v.filter(b => b.arr <= t).map(b => (b.gone > t ? { ...b, gone: undefined } : b)), m = nt.filter(([a]) => a <= t).map(([a, b]) => [a, b > t ? null : b]);
+      if (s.end > t || !at(l, m, t)) {
+        const sure = (l, m) => [...new Set(l.map(b => b.arr).concat(m.map(([a]) => a)))].sort((a, b) => a - b).find(x => at(l, m, x));
+        const l1 = v.filter(b => !out(b)), m1 = nt.filter(([, b]) => !(b != null && b <= now)), c = sure(l1, m1), c0 = sure(v.map(b => ({ ...b, gone: undefined })), nt.map(([a]) => [a, null]));
+        l = c == null ? l1 : l1.filter(b => b.arr <= c); m = c == null ? m1 : m1.filter(([a]) => a <= c);
+        first.set(k, c != null && c === c0 && c <= s.end + (o.lag || 0) * K.MIN);
+      }
+      if (l.length) bars.set(k, l); if (m.length) noTrade[k] = m;
+    });
     const ev = o.events, born = typeof ev === 'function' && ev.capped ? Object.assign(x => ev.capped(t)(x), { turns: ev.turns.filter(v => !v.fix || v.at <= t), capped: c => ev.capped(Math.min(c, t)), times: ev.times }) : ev;
-    return { ...o, bars, noTrade, events: born };
+    return { o: { ...o, bars, noTrade, events: born }, first };
   }
+  // 照原規則真的修復或反轉，而且最後那一根是準時收到的，才結束。算不到、待核、最後一根是補來的：都保留
   function ownEnd(o, r, now) {
     if (!o || r.born == null) return null;
-    const x = C.diagnose(asBorn(o, r), now), list = segs(x).filter(([p]) => p === r.part);
-    if (!list.length || list[0][1].sn.code === 'pending') return null;                         // 有任何待核、算不到今天，就不能結束
-    const f = C.fate(list[0][1], r.start); return f.rule === 'void' ? null : f.rule;
+    const b = asBorn(o, r, now), x = C.diagnose(b.o, now), list = segs(x).filter(([p]) => p === r.part);
+    if (!list.length || list[0][1].sn.code === 'pending') return null;
+    const y = list[0][1], f = C.fate(y, r.start), turns = (b.o.events && b.o.events.turns) || [];
+    if (f.rule === 'void') return turns.some(v => !v.fix && v.at > r.born && v.at <= now) ? 'void' : null;      // R1：第一次正式公告到齊，換算後從頭就沒有失守
+    if ((y.last && b.first.has(y.last.start) && !b.first.get(y.last.start))) return null;
+    return f.rule;
   }
   function update(reg, card, inp, now) {
     const old = reg || { rounds: {}, notes: [] }, rounds = { ...old.rounds }, list = active(card), here = new Map(list.map(a => [a.key, a])), bad = [];
@@ -66,7 +86,11 @@
       if (other && other.length) {
         keep(key, r, '更正後只認自己的證據'); rounds[key] = { ...rounds[key], own: true, ...(heir ? { heir: { key: heir.key, id: rounds[heir.key].id, gen: rounds[heir.key].gen } } : {}) };
         if (heir) rounds[heir.key] = { ...rounds[heir.key], from: [...new Set((rounds[heir.key].from || []).concat(r.id))] };
-      } else if (done || f.rule !== 'void') push(key, r, '結束', done ? `更正：${f.rule}` : f.rule); else bad.push(key);
+      } else if (done || f.rule !== 'void') {
+        // 卡片上看起來已經修復，還要用這一輪自己的證據再算一次：只靠收完以後才更正的數字，不能結案
+        const own = ownEnd(inp && inp[r.tf], r, now);
+        if (own) push(key, r, '結束', done ? `更正：${own}` : own); else { keep(key, r, '更正後只認自己的證據'); rounds[key] = { ...rounds[key], own: true }; }
+      } else bad.push(key);
     });
     return { reg: { rounds, notes: old.notes }, vanished: bad };
   }

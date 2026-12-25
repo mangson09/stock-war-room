@@ -53,10 +53,15 @@
   // 撤回時間要是有限的數字，而且不早於到手時間；空白、文字、過早的都當成沒有撤回
   const goneBy = (b, t) => num(b.gone) && num(b.arr) && b.gone >= b.arr && b.gone <= t;
 
+  // S1：無成交確認可以有結束時間（證明被撤回、契約停用、場次更正）。noTrade 的值是一個時間，或一串 [從幾點, 到幾點]
+  const spans = v => (v == null ? [] : Array.isArray(v) ? v : [[v, null]]);
+  const ntAt = (o, k, t, end) => spans(o.noTrade && o.noTrade[k]).some(([a, b]) => num(a) && a <= t && !(end != null && a < end) && !(num(b) && b <= t));
+  const ntTimes = (o, k) => spans(o.noTrade && o.noTrade[k]).flat().filter(num);
+
   // 站在時間 t，這一根有沒有唯一可信的答案。結果只看內容，跟資料排列順序無關
   function resolve(o, s, t) {
-    const got = list(o.bars.get(s.start)).filter(b => !(b.arr > t) && !goneBy(b, t)), nt = o.noTrade && o.noTrade[s.start];
-    if (num(nt) && nt >= s.end && nt <= t) return got.some(b => !b.hole) ? { why: 'trade' } : { skip: true };   // 說沒成交，卻又有成交資料。佔位紀錄沒有價格，不算成交
+    const got = list(o.bars.get(s.start)).filter(b => !(b.arr > t) && !goneBy(b, t));
+    if (ntAt(o, s.start, t, s.end)) return got.some(b => !b.hole) ? { why: 'trade' } : { skip: true };   // 說沒成交，卻又有成交資料。佔位紀錄沒有價格，不算成交
     const fin = got.filter(b => isFinal(b, s));
     if (!fin.length) return { why: ['time', 'stamp', 'slot', 'part', 'noproof'].find(w => got.some(b => grade(b, s) === w)) || (got.length ? 'partial' : 'gap') };
     const top = Math.max(...fin.map(tier)), lv = fin.filter(b => tier(b) === top), best = Math.max(...lv.map(revNo)), g = lv.filter(b => revNo(b) === best);
@@ -73,7 +78,7 @@
   const doubted = (o, s, t) => (o.doubts || []).some(d => num(d.arr) && d.arr <= t && num(d.src) && d.src >= s.end && !(num(d.from) && s.end <= d.from) && !(num(d.to) && s.start >= d.to));
   // 現在這個答案，在哪些時段就已經成立。重送相同內容不會改晚；中間曾經矛盾的時段會被扣掉
   function heldSince(o, s, now, r) {
-    const nt = o.noTrade && o.noTrade[s.start], at = [...new Set(list(o.bars.get(s.start)).flatMap(b => [b.arr, b.gone]).concat(nt).filter(t => num(t) && t <= now))].sort((x, y) => x - y), out = [];
+    const at = [...new Set(list(o.bars.get(s.start)).flatMap(b => [b.arr, b.gone]).concat(ntTimes(o, s.start)).filter(t => num(t) && t <= now))].sort((x, y) => x - y), out = [];
     at.forEach((t, i) => {
       const q = resolve(o, s, t);
       if (r.skip ? q.skip : q.bar && same(q.bar, r.bar)) out.push([t, i + 1 < at.length ? at[i + 1] : Infinity]);
@@ -96,7 +101,7 @@
     for (const k of keys) {
       const s = slotsOf(ymdOf(k), o.tf).find(x => x.start === k);
       if (!s || (from && k <= from.after)) continue;
-      const nt = o.noTrade && o.noTrade[k], all = list(o.bars.get(k)), lost = o.lost && o.lost[k];
+      const nt = ntTimes(o, k), all = list(o.bars.get(k)), lost = o.lost && o.lost[k];
       const at = [...new Set(all.flatMap(b => [b.arr, b.gone]).concat(nt, (o.doubts || []).map(d => d.arr)).filter(t => num(t) && t <= now))].sort((a, b) => a - b);
       let prev = null, had = false, hurt = false;     // hurt：還沒有可信答案以前，收過不能採用的終值
       for (const t of at) {
@@ -106,7 +111,7 @@
         else if (moved && (had || hurt)) out.push({ at: t, slot: s, kind: 'dispute', why: r.why, skip: r.skip });
         had = had || sure; hurt = hurt || troubled(o, s, t); prev = r;
       }
-      if (all.length || nt != null) { first = Math.min(first, at.length ? at[0] : Infinity); behind.push([s, all]); }
+      if (all.length || nt.length) { first = Math.min(first, at.length ? at[0] : Infinity); behind.push([s, all]); }
     }
     // S1：對帳不符、日曆改版、來源契約停用。開始和結束那一刻，都可能動到已經說過的話
     (o.blocks || []).forEach(k => {
@@ -137,7 +142,7 @@
     cuts.forEach(({ k, at }) => {
       const v = list(bars.get(k)).filter(b => b.arr < at);
       if (v.length) bars.set(k, v); else bars.delete(k);
-      if (noTrade[k] >= at) delete noTrade[k];
+      const w = spans(noTrade[k]).filter(([a]) => a < at).map(([a, b]) => [a, b >= at ? null : b]); if (!w.length) delete noTrade[k]; else noTrade[k] = w;
     });
     return { ...o, bars, noTrade };
   }
@@ -243,7 +248,7 @@
     return { seq, pend, tail: adj, stale };
   }
   function laterFinal(o, s, now) {
-    if (Object.keys(o.noTrade || {}).some(k => +k > s.start && o.noTrade[k] <= now)) return true;
+    if (Object.keys(o.noTrade || {}).some(k => +k > s.start && ntAt(o, k, now))) return true;
     for (const [k, v] of o.bars) {
       if (+k <= s.start || +k >= now) continue;
       const x = slotsOf(ymdOf(+k), o.tf).find(q => q.start === +k);
@@ -379,6 +384,6 @@
     return null;
   }
 
-  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice, isFinal, eventClash, turnsOf, revisions, without, known, resolve };
+  const api = { FRAMES, LAG, MIN, dayMs, ymdOf, hm, slotsOf, asOf, parseYahoo, factorOf, legalPrice, isFinal, eventClash, turnsOf, revisions, without, known, resolve, spans };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TBARS = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -26,10 +26,13 @@
     const violations = [], flag = (r, why) => violations.push({ id: r.id, why, known: r.known });
     // 中介紀錄要有核准的發出者蓋章。人工確認類沒有章就不採用；其他的少了會讓資料看起來更正常，所以整條線停下。
     // 正式入口沒有任何發出者：核對範圍和對帳都不算數，日曆就沒有一天核對過，整張卡待核
+    // 收到的資料（行情、無成交、晚到的證明、重抓收據）要有收件端的收件章，綁住內容、編號和收到時間；沒有就只是觀察，不能當證據
+    const memo = new Map(), hashOf = r => { let h = memo.get(r); if (!h) memo.set(r, h = Q.contentHash(r)); return h; }, loose = new Set();
     const recs = all.filter(r => {
       if (r.known > now) return false;
+      if (Q.INTAKE.includes(r.type)) { if (issuers.length && Q.stamped(r, issuers, now, hashOf(r)) === 'ok') return true; loose.add(r); return r.type === 'bars'; }
       if (!Q.FACTS.includes(r.type) && !Q.HUMAN.includes(r.type)) return true;
-      const v = Q.stamped(r, issuers); if (v === 'ok') return true;
+      const v = Q.stamped(r, issuers, now); if (v === 'ok') return true;
       if (Q.HUMAN.includes(r.type)) return false;
       if (issuers.length) flag(r, 'stamp');
       return !issuers.length && r.type !== 'check' && r.type !== 'recon';
@@ -49,8 +52,15 @@
     if (!allDays.length) throw new Error('沒有日曆紀錄');
     recs.filter(r => r.type === 'contract' || r.type === 'card').forEach(r => flag(r, 'contract'));
     mine.filter(r => Q.claims(r)).forEach(r => flag(r, 'preset'));
+    /*
+     * 撤回：另存的一筆紀錄，用內容指紋指名。原資料不動，撤回以前的回看不變；撤回以後，同樣內容不論存了幾份、換什麼編號、之後又重送，都不能再用。
+     * 指不到任何一筆的撤回，分不出少了什麼，停下。資料自己帶的 gone 只會讓它更早失效，拿掉它不會讓撤回消失
+     */
+    const pulled = new Map(); own.filter(r => r.type === 'withdraw').forEach(w => { if (!pulled.has(w.target) || w.known < pulled.get(w.target)) pulled.set(w.target, w.known); });
+    const has = pulled.size ? new Set(own.filter(r => Q.INTAKE.includes(r.type) || Q.HUMAN.includes(r.type)).map(hashOf)) : null; own.filter(r => r.type === 'withdraw' && !has.has(r.target)).forEach(r => flag(r, 'withdraw'));
+    const goneOf = r => { const w = pulled.size ? pulled.get(hashOf(r)) : null, l = [w == null ? null : Math.max(w, r.known), num(r.gone) && r.gone >= r.known ? r.gone : null].filter(num); return l.length ? Math.min(...l) : null; }, alive = r => !(goneOf(r) <= now && goneOf(r) != null);
     // 證明比行情晚到：那一刻起才算數，不倒填
-    const lateProof = mine.filter(r => r.type === 'proof').map(p => { const b = mine.find(r => r.type === 'bars' && r.id === p.bars); return b && !b.proof && p.known >= b.known ? { ...b, id: `${b.id}+${p.id}`, known: p.known, got: b.known, proof: p.proof } : null; }).filter(Boolean);
+    const lateProof = mine.filter(r => r.type === 'proof').map(p => { const b = mine.find(r => r.type === 'bars' && r.id === p.bars); return b && !b.proof && p.known >= b.known ? { ...b, id: `${b.id}+${p.id}`, known: p.known, got: b.known, proof: p.proof, gone: Math.max(p.known, Math.min(...[goneOf(b), goneOf(p)].map(t => (num(t) ? t : Infinity)))), late: b } : null; }).filter(Boolean);
 
     // ── 收到的棒 ──
     const slotOf = (day, tf, ms) => {
@@ -60,9 +70,9 @@
     const maps = { d1: new Map(), h1: new Map(), m15: new Map() }, doubts = { d1: [], h1: [], m15: [] }, used = [];
     const put = (tf, k, b) => { const v = maps[tf].get(k); maps[tf].set(k, v ? v.concat(b) : [b]); };
     const flood = Object.fromEntries(TFS.map(tf => [tf, G.countRevised(mine, symbol, tf, Infinity)]));     // 修訂過多：從超過的那一刻起不再收新版本，整個週期停住
-    mine.concat(lateProof).filter(r => r.type === 'bars' && TFS.includes(r.tf) && !(flood[r.tf].stop && r.known > flood[r.tf].at)).forEach(r => {
+    mine.concat(lateProof.map(({ late, ...r }) => { if (loose.has(late)) loose.add(r); memo.set(r, hashOf(late)); return r; })).filter(r => r.type === 'bars' && TFS.includes(r.tf) && !(flood[r.tf].stop && r.known > flood[r.tf].at)).forEach(r => {
       if (r.adjusted !== false) { flag(r, 'adjusted'); return; }            // 只收未還原的原始價
-      const groups = new Map(); let badTime = false;
+      const groups = new Map(), gone = goneOf(r); let badTime = false;
       (r.rows || []).forEach(x => {
         const t = r.tf === 'd1' ? (Q.realDay(x.t) && x.t === r.day ? { ms: K.slotsOf(x.t, 'd1')[0].start } : { why: 'time' }) : Q.time(x.t, r.unit, r.day);
         if (t.why) { badTime = true; return; }
@@ -73,8 +83,8 @@
       });
       groups.forEach(g => {
         const day = r.day, tails = K.slotsOf(day, r.tf), isTail = tails[tails.length - 1].start === g.s.start, se = sess(day, r.known), slot = { ...g.s, tail: isTail, end: isTail && se.state === 'closed' ? se.close : g.s.end };
-        const p = Q.prove(r, slot, contracts, se, market); if (p.violation) { flag(r, p.why); return; }
-        const base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(p.src && p.rev != null ? { rev: p.rev } : {}), ...(p.src ? { by: p.terms.publisher, basis: p.terms.basis } : {}), ...(r.snapshot != null ? { snapshot: r.snapshot } : {}), ...(num(r.gone) ? { gone: r.gone } : {}) };
+        const p0 = Q.prove(r, slot, contracts, se, market, hashOf(r)), p = p0.src && loose.has(r) ? { why: 'noproof' } : p0; if (p.violation) { flag(r, p.why); return; }
+        const base = { arr: r.known, ev: r.id, ...(p.src ? { src: p.src } : { src: null, noproof: true }), ...(p.level === '甲' ? { trusted: true } : {}), ...(p.src && p.rev != null ? { rev: p.rev } : {}), ...(p.src ? { by: p.terms.publisher, basis: p.terms.basis } : {}), ...(r.snapshot != null ? { snapshot: r.snapshot } : {}), ...(num(gone) ? { gone } : {}) };
         const cell = y => { const v = ['h', 'l', 'c'].map(k => Q.price(y[k])); return v.some(q => q.bad) ? { h: NaN, l: NaN, c: NaN } : v.some(q => q.none) ? null : { h: v[0].n, l: v[1].n, c: v[2].n }; };
         // 收盤撮合有兩個不同時間，分不出是不是同一筆：不擇一
         const times = new Set(g.close.map(z => z.ms)), odd = badTime ? true : g.stray || times.size > 1 ? 'slot' : null;
@@ -96,7 +106,7 @@
       const s = K.slotsOf(f.day, tf), arr = s.flatMap(x => (maps[tf].get(x.start) || []).map(b => b.arr));
       if (arr.length) blocks[tf].push({ from: s[0].start, at: Math.max(f.at, Math.min(...arr)), ...(f.until ? { until: f.until } : {}), why: 'calclash', day: f.day });
     }));
-    contracts.filter(c => c.disabled != null || c.until != null).forEach(c => TFS.forEach(tf => { const k = used.filter(u => u.tf === tf && u.contract === c.id).map(u => u.start), at = Math.min(...[c.disabled, c.until].filter(v => v != null).map(v => (num(v) ? v : 0))); if (k.length) blocks[tf].push({ from: Math.min(...k), at, why: 'contract' }); }));
+    const halts = () => contracts.filter(c => c.disabled != null || c.until != null).forEach(c => TFS.forEach(tf => { const k = used.filter(u => u.tf === tf && u.contract === c.id).map(u => u.start), at = Math.min(...[c.disabled, c.until].filter(v => v != null).map(v => (num(v) ? v : 0))); if (k.length) blocks[tf].push({ from: Math.min(...k), at, why: 'contract' }); }));
     TFS.forEach(tf => { if (flood[tf].stop) blocks[tf].push({ from: K.dayMs(flood[tf].day), at: flood[tf].at, why: 'flood' }); });
 
     // 日曆已改為休市、但手上有行情的那天，仍要排進去才停得下來
@@ -107,15 +117,28 @@
     const times = [...new Set(cal.times.concat(events.times, recs.filter(r => r.type === 'session').map(r => r.known)))];
     // 無成交、永久缺都要重新核對條件，不能只憑一筆紀錄說了算
     const slotAt = (r, t) => { const l = K.slotsOf(r.day, r.tf), v = l.find(x => x.start === r.start), se = sess(r.day, t), tail = v && l[l.length - 1] === v; return v && { ...v, tail, end: tail && se.state === 'closed' ? se.close : v.end }; };
-    const noTradeOf = tf => Object.fromEntries(mine.filter(r => r.type === 'noTrade' && r.tf === tf).filter(r => { const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market); return v && R.noTrade(v, p, r.volume, cls, r.rows).ok; }).map(r => [r.start, r.known]));
-    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf).filter(r => { const v = slotAt(r, r.known); return v && R.lost(v, R.lostReady(v, (r.tries || []).filter(x => x.at <= r.known), cal.at(r.known).days, r.known, d => { const q = sess(d, r.known); return q.state === 'closed' ? q.close : null; }), r.by, r.known).ok; }).map(r => [r.start, r.known]));
+    // 無成交不是「確認過一次就永遠算數」。每一筆都有有效期間：證明撤回、契約停用或到期、尾棒的場次更正，從那一刻起失效；以前的回看不變
+    const sessTimes = day => recs.filter(r => r.type === 'session' && r.market === market && (r.symbol == null || r.symbol === symbol) && (r.day ? r.day === day : r.from <= day && day <= r.to)).map(r => r.known);
+    const quiet = Object.fromEntries(TFS.map(tf => [tf, {}]));
+    mine.filter(r => r.type === 'noTrade' && quiet[r.tf]).forEach(r => {
+      const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market, hashOf(r)); if (!v || !R.noTrade(v, p, r.volume, cls, r.rows).ok) return;
+      const moved = v.tail ? sessTimes(r.day).filter(t => t > r.known && !(q => q.state === 'closed' && q.close === v.end)(sess(r.day, t))) : [], ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num);
+      (quiet[r.tf][r.start] = quiet[r.tf][r.start] || []).push([r.known, ends.length ? Math.min(...ends) : null]); used.push({ tf: r.tf, start: r.start, contract: p.contract });
+    });
+    halts();
+    /*
+     * 永久缺：人工確認只是最後一步，前面要有至少三筆各自獨立、收件端蓋章的重抓收據（編號、時間、範圍、結果、當時健康、回應指紋），確認紀錄逐筆列出編號。
+     * 判斷時看「當時全部的收據」，不是只看被列出來的：漏列一筆抓到資料的，也不能成立
+     */
+    const triesAt = (r, v) => { const l = mine.filter(x => x.type === 'try' && x.tf === r.tf && x.known <= r.known && x.from <= v.start && x.to >= v.end && x.reply && !(goneOf(x) != null && goneOf(x) <= r.known)), ids = new Set(l.map(x => x.id)), said = Array.isArray(r.tries) ? r.tries : []; return ids.size === l.length && new Set(said).size === said.length && said.length >= 3 && said.every(id => ids.has(id)) ? l.map(x => ({ ...x, at: x.known })) : []; };
+    const lostOf = tf => Object.fromEntries(mine.filter(r => r.type === 'lost' && r.tf === tf && alive(r)).filter(r => { const v = slotAt(r, r.known); return v && R.lost(v, R.lostReady(v, triesAt(r, v), cal.at(r.known).days, r.known, d => { const q = sess(d, r.known); return q.state === 'closed' ? q.close : null; }), r.by, r.known).ok; }).map(r => [r.start, r.known]));
     const make = tf => {
       const start = base[tf], from = K.dayMs(start), checked = {};
-      mine.filter(r => r.type === 'checked' && r.tf === tf).forEach(r => { (checked[r.start] = checked[r.start] || []).push(r.known); });
+      mine.filter(r => r.type === 'checked' && r.tf === tf && alive(r)).forEach(r => { (checked[r.start] = checked[r.start] || []).push(r.known); });
       return {
         tf, start, days: allDays.filter(d => d >= start), closed: [], cover, evCover, events, strict: true, sess, times,
         cal: (t => { const c = calAt(t); return { days: c.days.filter(d => d >= start), closed: c.closed }; }),
-        blocks: blocks[tf], doubts: doubts[tf], noTrade: noTradeOf(tf), lost: lostOf(tf), checked,
+        blocks: blocks[tf], doubts: doubts[tf], noTrade: quiet[tf], lost: lostOf(tf), checked,
         bars: new Map([...maps[tf]].filter(([k]) => k >= from)), lag: (opt.lag && opt.lag[tf]) || { d1: 180, h1: 5, m15: 5 }[tf], ...(opt.fixedA ? { opt: { fixedA: opt.fixedA } } : {}),
       };
     };
@@ -131,7 +154,7 @@
      *   同口徑  看各來源契約寫的計算口徑是不是同一種
      *   獨立    60 分這一根，除了 15 分的發布者以外，還有兩個不同發布者各自證明過、數字相同
      */
-    const dayCheck = (day, t) => {
+    const dayCheck = (day, t, quick) => {
       const se = sess(day, t), list = tf => K.slotsOf(day, tf).map((s, i, l) => { const v = i === l.length - 1 && se.state === 'closed' ? { ...s, end: se.close } : s; return { s: v, r: K.resolve(inp[tf], v, t) }; });
       const d = list('d1')[0].r, h = list('h1'), m = list('m15'), cell = (tf, s, v) => (maps[tf].get(s.start) || []).filter(b => b.arr <= t && !(b.gone <= t) && b.by && R.same(b, v));
       const rows = (l, f) => l.filter(x => x.r.bar || x.r.skip).map(x => ({ slot: x.s, skip: !!x.r.skip, ...(x.r.bar || {}), indep: !!(f && x.r.bar && f(x)) }));
@@ -140,24 +163,33 @@
       const odd = d.why === 'conflict' || (d.skip && H.concat(M).some(b => !b.skip));                                    // 官方自己矛盾，或官方說整天沒成交、分鐘卻有成交
       const o = R.day({ official: d.bar ? 'ok' : odd ? 'conflict' : 'none', d: d.bar, h: H, m: M, scope: bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed', full: { h1: full(h), m15: full(m) } });
       if (o.status === 'official-conflict' || o.status === 'scope') { o.h1 = K.slotsOf(day, 'h1')[0].start; o.m15 = K.slotsOf(day, 'm15')[0].start; }
-      return { ...o, basis: Q.sha256(Q.stable(use.map(b => [b.start || b.slot && b.slot.start, b.ev, b.h, b.l, b.c]).concat([[d.why || null, d.skip ? 1 : 0]]))) };
+      return quick ? o : { ...o, basis: Q.sha256(Q.stable(use.map(b => [b.start || b.slot && b.slot.start, b.ev, b.h, b.l, b.c]).concat([[d.why || null, d.skip ? 1 : 0]]))) };
     };
     /*
-     * 對帳紀錄 {type:'recon', v, supersedes, day, known, h1, m15, status, basis} 只代表「這個時間核對過」，結論照上面重算；寫的跟算的不同就是假的，停下。
-     * 先前的衝突，只有之後整天到齊、跟官方日線相符的核對才能解除；結果是空的、還沒到齊，都不能解除。版本接不起來就整天停
+     * 擋下來不等人：證據一到就比，看得出矛盾的那一刻就停，不管有沒有對帳紀錄。
+     * 對帳紀錄 {type:'recon', v, supersedes, day, known, h1, m15, status, basis} 只是「這個時間核對過」的留痕，結論照上面重算；寫的跟算的不同就是假的，停下。
+     * 解除比擋下嚴：要整天到齊、跟官方日線相符，而且有一筆對帳紀錄核對的正是現在這一份證據（basis 相同）。結果是空的、還沒到齊、資料又變過，都不能解除。版本接不起來就整天停
      */
-    const recons = new Map();
-    [...S.group(mine.filter(r => r.type === 'recon'), r => r.day)].forEach(([day, l]) => {
+    const recons = new Map(), logs = S.group(mine.filter(r => r.type === 'recon'), r => r.day), dirty = new Map();
+    // 每一天：有沒有分鐘資料、有沒有哪一根變過、哪些時間證據有變
+    const note = (tf, k, many, at) => { const d = K.ymdOf(k), o = dirty.get(d) || { min: false, many: false, at: new Set() }; o.min = o.min || tf !== 'd1'; o.many = o.many || many; at.filter(num).forEach(t => o.at.add(t)); dirty.set(d, o); };
+    TFS.forEach(tf => { maps[tf].forEach((v, k) => note(tf, k, v.length > 1 || v.some(b => b.gone != null), v.flatMap(b => [b.arr, b.gone]))); Object.entries(quiet[tf]).forEach(([k, l]) => note(tf, +k, true, l.flat())); });
+    logs.forEach((l, d) => note('h1', K.dayMs(d), true, []));
+    dirty.forEach((q, day) => {
+      const l = logs.get(day) || []; if (!q.min && !l.length) return;
+      // 每一根都只收過一個版本、現在算起來沒有矛盾：之前也不會有，不用逐刻重算
+      if (!l.length && !q.many && sessTimes(day).length <= 1) { const o = dayCheck(day, now, true); if (o.h1 == null && o.m15 == null) return; }
       const open = { h1: null, m15: null }, shut = (tf, t) => { if (open[tf]) { open[tf].until = t; open[tf] = null; } }, stop = (tf, from, t) => { const f = open[tf] ? Math.min(open[tf].from, from) : from; if (open[tf] && open[tf].from === f) return; shut(tf, t); open[tf] = { from: f, at: t, why: 'recon' }; blocks[tf].push(open[tf]); };
-      const log = [];
-      [...new Set(l.map(r => r.known))].sort((a, b) => a - b).forEach(t => {
-        const c = Q.chainAt(l, t); if (c.why) { ['h1', 'm15'].forEach(tf => stop(tf, K.slotsOf(day, tf)[0].start, t)); log.push('mismatch'); return; }
-        const r = c.at, o = dayCheck(day, r.known);
-        if (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15) { flag(r, 'recon'); return; }
-        ['h1', 'm15'].forEach(tf => { if (o[tf] != null) stop(tf, o[tf], t); else if (o.clear[tf]) shut(tf, t); });
-        log.push(open.h1 || open.m15 ? (o.status === 'official-conflict' || o.status === 'scope' ? o.status : 'mismatch') : o.status);
+      let seen = null;
+      [...new Set([...q.at, ...sessTimes(day), ...l.map(r => r.known)])].filter(t => t <= now).sort((a, b) => a - b).forEach(t => {
+        const c = Q.chainAt(l, t); if (c.why) { ['h1', 'm15'].forEach(tf => stop(tf, K.slotsOf(day, tf)[0].start, t)); seen = 'mismatch'; return; }
+        const r = c.at, o = dayCheck(day, t, !r);
+        if (r && r.known === t && (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15)) { flag(r, 'recon'); return; }
+        const same = !!r && r.basis === o.basis;
+        ['h1', 'm15'].forEach(tf => { if (o[tf] != null) stop(tf, o[tf], t); else if (o.clear[tf] && same) shut(tf, t); });
+        seen = open.h1 || open.m15 ? (o.status === 'official-conflict' || o.status === 'scope' ? o.status : 'mismatch') : same ? o.status : null;      // 核對過之後資料又變了：回到「還沒對帳」
       });
-      recons.set(day, log[log.length - 1]);
+      if (seen) recons.set(day, seen);
     });
     return { inp, violations, seg, sess, cal, events, maps, dayCheck, recons, own };
   }

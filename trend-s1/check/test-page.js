@@ -11,7 +11,7 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
     const u = new URL(r.request().url()); if (u.host !== 's1.invalid') { outside.push(u.href); return r.abort(); }
     const f = path.join(root, decodeURIComponent(u.pathname)); if (!f.startsWith(root) || !fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
     let body = fs.readFileSync(f); const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(f)];
-    if (f.endsWith('demo-job.js')) { jobs++; body = `{const t=Date.now();while(Date.now()-t<${slow});}\n${body}`; if (tamper) body = String(body).replace('{ token, key, ...r, origin: self.S1A.origin(r.card) }', tamper); }
+    if (f.endsWith('demo-job.js')) { jobs++; body = `{const t=Date.now();while(Date.now()-t<${slow});}\n${body}`; if (tamper) body = String(body).replace('{ token, key, ...r, versions: self.S1D.versions(key, feed), origin: self.S1A.origin(r.card) }', tamper); }
     return r.fulfill({ status: 200, contentType: type, body });
   });
   const p = await ctx.newPage(); await p.addInitScript(() => { const r = Date.now; window.jump = 0; Date.now = () => r() + window.jump; }); p.on('pageerror', e => errs.push(e.message));
@@ -19,9 +19,9 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   await p.goto(BASE + 'index.html'); await done('daily', 'ok'); let v = await st();
   ok('正常：背景算完才顯示，沒有待核橫幅', !v.aged && jobs === 1 && v.t.length > 80);
   const ids = await p.$$eval('.pick button', l => l.map(x => x.dataset.id)), wide = []; for (const k of ids) { await pick(k); await done(k, 'ok'); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wide.push(k); }
-  ok(`${ids.length} 個情境都算得出來，手機寬度沒有橫捲動`, ids.length === 10 && !wide.length, wide.join());
+  ok(`${ids.length} 個情境都算得出來，手機寬度沒有橫捲動`, ids.length === 12 && !wide.length, wide.join());
   // 換股票：舊的還沒算完
-  await p.reload(); await done('sleep', 'ok'); slow = 1200; await pick('ok'); await nap(100); slow = 0; await pick('cal'); await done('cal', 'ok'); const a = (await st()).t; await nap(1800); v = await st();
+  await p.reload(); await done('reopen', 'ok'); slow = 1200; await pick('ok'); await nap(100); slow = 0; await pick('cal'); await done('cal', 'ok'); const a = (await st()).t; await nap(1800); v = await st();
   ok('連續切換：先要求的晚回來，不會蓋掉後要求的', v.k === 'cal' && v.t === a);
   slow = 1200; await pick('delay'); await nap(200); v = await st(); ok('第一次看的股票還沒算完：不顯示方向和價位，也不留別檔的', v.k === 'delay' && v.s === 'busy' && /計算中/.test(v.t) && !/收盤/.test(v.t), v.t.slice(0, 40)); slow = 0;
   // 來源停用
@@ -32,9 +32,24 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   // 逾時
   slow = 7000; await pick('read'); await done('read', 'fail', 9000); v = await st(); ok('超過 5 秒：真的中止，標逾時待核，舊警戒照列', /逾時/.test(v.t) && v.aged && v.old); const w2 = v.t; await nap(3000); ok('逾時的工作之後不會冒出結果', (await st()).t === w2); slow = 0;
   // 假結果
+  const V = 'versions: self.S1D.versions(key, feed)', O = 'origin: "synthetic"';
   await pick('fix'); await done('fix', 'ok');
-  for (const [name, t] of [['正式入口以外的卡片（沒有來源標記）', '{ token, key, ...r }'], ['編號不對', '{ token: token - 1, key, ...r, origin: "synthetic" }'], ['別檔的結果', '{ token, key: "ok2", ...r, origin: "synthetic" }'], ['沒有自編標記', '{ token, key, ...r, card: { ...r.card, synthetic: undefined }, origin: "synthetic" }']]) { tamper = t; await pick('fix'); await done('fix', 'fail'); v = await st(); ok(`${name}：不當成現況`, v.aged && /待核/.test(v.t)); }
-  tamper = ''; await pick('fix'); await done('fix', 'ok');
+  for (const [name, t] of [['正式入口以外的卡片（沒有來源標記）', `{ token, key, ...r, ${V} }`], ['編號不對', `{ token: token - 1, key, ...r, ${V}, origin: "synthetic" }`], ['別檔的結果', `{ token, key: "ok2", ...r, ${V}, origin: "synthetic" }`], ['沒有自編標記', `{ token, key, ...r, ${V}, card: { ...r.card, synthetic: undefined }, origin: "synthetic" }`]]) { tamper = t; await pick('fix'); await done('fix', 'fail'); v = await st(); ok(`${name}：不當成現況`, v.aged && /待核/.test(v.t)); }
+  // 版本：背景用的每一種資料，跟畫面這邊差一種就不採用
+  const zone = () => p.evaluate(() => ({ chart: document.getElementById('chart').dataset.live, more: document.getElementById('more').dataset.live, c: document.getElementById('chart').innerText, d: document.getElementById('more').textContent, chips: document.querySelector('.chips') ? document.querySelector('.chips').innerText : '' }));
+  for (const k of ['quotes', 'session', 'events', 'alerts', 'proof', 'contract', 'ticks', 'rules']) { tamper = `{ token, key, ...r, versions: { ...self.S1D.versions(key, feed), ${k}: 'x' }, ${O} }`; await pick('fix'); await done('fix', 'fail'); ok(`30zb-6 版本不同（${k}）：不採用`, (await st()).aged); }
+  tamper = `{ token, key, ...r, ${O} }`; await pick('fix'); await done('fix', 'fail'); ok('30zb-6 沒有附版本：不採用', (await st()).aged);
+  tamper = `{ token, key, ...r, ${V}, print: 'other', ${O} }`; await pick('fix'); await done('fix', 'fail'); ok('30zb-6 同一版卻換了內容（指紋不同）：不採用', (await st()).aged);
+  tamper = ''; await pick('fix'); await done('fix', 'ok'); let q = await zone(); ok('30zb-6 正常：每一區都標明資料截至幾點，沒有「上次」', q.chart === 'yes' && q.more === 'yes' && /資料截至 12\/24/.test(q.c) && /資料截至 12\/24/.test(q.d) && !/上次的資料|（上次）/.test(q.c + q.d + q.chips), JSON.stringify(q).slice(0, 80));
+  await source(false); q = await zone(); v = await st(); ok('30zb-6 來源停用：圖、展開說明、兩個方向各自標成上次的資料和截止時間，舊警戒照列', q.chart === 'no' && q.more === 'no' && /上次的資料，截至 12\/24/.test(q.c) && /上次的資料，截至 12\/24/.test(q.d) && (q.chips.match(/（上次）/g) || []).length === 2 && v.old, JSON.stringify(q).slice(0, 120));
+  const set = d => p.evaluate(v => dispatchEvent(new CustomEvent('s1-source', { detail: v })), d);
+  await set({ on: true, fail: true }); await nap(1500); v = await st(); ok('30zb-6 恢復了、但要不到新的更新證據：仍不當成現況', v.s === 'fail' && v.aged && /還沒拿到新的更新證據/.test(v.t), v.t.slice(0, 40));
+  await set({ fail: false, delay: 1500 }); await nap(300); v = await st(); const j0 = jobs; ok('30zb-6 新的更新證據還在路上：不先算、不發布', v.s === 'fail' && v.aged); await done('fix', 'ok'); ok('30zb-6 拿到新證據後才重算，並寫明是第幾次取得', jobs === j0 + 1 && /第 \d+ 次取得/.test((await st()).t));
+  await set({ delay: 1200 }); await nap(100); await set({ on: false }); await nap(2000); v = await st(); ok('30zb-6 證據在路上時停用：晚到的證據作廢', v.s === 'fail' && /來源已停用/.test(v.t)); await set({ on: true, delay: 0 }); await done('fix', 'ok');
+  slow = 800; await set({ data: 2 }); await nap(150); await set({ data: 3 }); await done('fix', 'ok'); ok('30zb-6 計算中資料又更新：舊的作廢，只發布最後一版', jobs >= 2 && !(await st()).aged); slow = 0;
+  await p.evaluate(() => { window.jump += 100000; }); await done('fix', 'fail', 9000).catch(() => {}); await done('fix', 'ok', 15000); ok('30zb-6 頁面一直開著、證據超過 90 秒：自己標過期並重新取得', !(await st()).aged);
+  await pick('nohist'); await done('nohist', 'ok'); v = await st(); ok('30zb-4 警戒歷史被刪：畫面寫「警戒未知」，不是沒有警戒，也不當現況', /警戒未知：歷史不可重建/.test(v.t) && v.aged && v.old);
+  await pick('reopen'); await done('reopen', 'ok'); v = await st(); ok('30zb-4 重新載入但沒有核對碼：警戒照列、標明還沒核實，不當現況', /還沒核實/.test(v.t) && /存檔還沒核對/.test(v.t) && v.aged && v.old); await pick('fix'); await done('fix', 'ok');
   // 休眠：把頁面的時鐘往前撥三小時再回到前景
   await p.evaluate(() => { window.jump += 3 * 3600000; }); slow = 800; await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await nap(150); v = await st(); ok('休眠 3 小時醒來：先標待核、重算，不直接當現況', v.s === 'busy' && v.aged); await done('fix', 'ok'); ok('重算完成後恢復', !(await st()).aged);
   await pick('fix'); await nap(100); await p.evaluate(() => { window.jump += 60000; }); await done('fix', 'fail'); ok('計算中休眠、醒來才收到結果：用時鐘判逾時，不發布', /逾時/.test((await st()).t)); slow = 0;

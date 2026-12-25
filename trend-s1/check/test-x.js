@@ -9,7 +9,8 @@ const SG = ({ forged, ...r }) => (forged ? r : F.sign(r.symbol && !r.market ? { 
 const T = '2026-12-24', Y = '2026-12-23', at = (h, d) => F.at(d || T, h), sel = F.sel, sha = s => crypto.createHash('sha256').update(s).digest('hex'), OPT = { fixedA: 2, lag: { d1: 180, h1: 5, m15: 5 } };
 let n = 0, bad = 0; const ok = (id, what, v, got) => { n++; if (!v) bad++; if (!v || process.argv.includes('--all')) console.log(`${v ? '✓' : '✗ 錯誤'}　${id}　${what}${got == null ? '' : '　→ ' + got}`); };
 const D0 = LEAD(0.5), HL = D0.concat(mk([102, 103], 0.5));
-const make = (d, h, uh, o) => { o = o || {}; const a = feed('d1', d, at('13:30', o.dd || Y)), b = feed('h1', h, uh || at('11:00')); if (o.event) a.events = b.events = o.event; return F.fromInput({ d1: a, h1: b }, o); };
+const SQ = require('./square.js')(K);      // 過去的整天先改成日線和分鐘一致（見 square.js）
+const make = (d, h, uh, o) => { o = o || {}; const a = feed('d1', d, at('13:30', o.dd || Y)), b = feed('h1', h, uh || at('11:00')); if (o.event) a.events = b.events = o.event; return F.fromInput((o.raw ? x => x : SQ)({ d1: a, h1: b }), o); };
 const show = (r, now, o) => A.diagnose(r, sel, now, { ...OPT, ...o }), slots = (d, tf) => K.slotsOf(d, tf), H = (d, i) => slots(d, 'h1')[i], drop = (r, f) => r.filter(x => !f(x));
 const hbar = (r, d, i) => r.find(x => x.type === 'bars' && x.tf === 'h1' && x.day === d && x.rows[0].t === F.iso(H(d, i).start)), base = () => make(D0, HL), why = c => (c.stopped ? 'stop' : c.raw.h.pend ? c.raw.h.pend.why : c.raw.h.sn.pending || 'ok'), P = (tf, k, z) => F.proof(tf, T, k, z);
 const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTime = r => r.slice().sort((a, b) => a.known - b.known);
@@ -79,15 +80,15 @@ const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTi
 {
   const r = byTime(make(D0.concat(mk([99], 0.5)), D0.concat(mk([99, 98.5], 0.5)))), cut = t => r.filter(v => v.known <= t), go = (rs, sha0, adapter) => { const l = EV.ledger(sha0 || sha, adapter || A); rs.forEach(v => l.append(v)); return l; };
   const l = go(cut(at('11:00'))), p = l.publish({ sel, now: at('11:01'), code: 'c1', opt: OPT, base: 0 }); ok('X4', '發布成功，日線和 60 分各一輪警戒', p.ok && N.view(l.cur.reg).rows.length === 2, N.view(l.cur.reg).line);
-  const text = l.dump(), o = EV.reopen(sha, A, text, 'c1'); ok('X4', '重新載入：逐欄相同，警戒都在', o.ok && EV.stable(o.ledger.cur) === EV.stable(l.cur));
+  const text = l.dump(), o = EV.reopen(sha, A, text, 'c1', l.anchor); ok('X4', '重新載入：逐欄相同，警戒都在', o.ok && EV.stable(o.ledger.cur) === EV.stable(l.cur));
   const off = r.map(v => (v.id === 'fake-contract' ? { ...v, disabled: at('11:05') } : v)), l2 = go(byTime(off).filter(v => v.known <= at('11:00'))); l2.publish({ sel, now: at('11:01'), code: 'c1', opt: OPT, base: 0 });
-  const p2 = l2.publish({ sel, now: at('11:06'), code: 'c1', opt: OPT, base: 1 }), o2 = EV.reopen(sha, A, l2.dump(), 'c1'); ok('X4', '來源停用後重開：60 分待核，兩輪警戒還在', p2.ok && p2.card.raw.h.sn.pending === 'contract' && o2.ok && N.view(o2.ledger.cur.reg).rows.length === 2);
+  const p2 = l2.publish({ sel, now: at('11:06'), code: 'c1', opt: OPT, base: 1 }), o2 = EV.reopen(sha, A, l2.dump(), 'c1', l2.anchor); ok('X4', '來源停用後重開：60 分待核，兩輪警戒還在', p2.ok && p2.card.raw.h.sn.pending === 'contract' && o2.ok && N.view(o2.ledger.cur.reg).rows.length === 2);
   // 來源整個拿掉（分鐘終值變成 0 筆），歷史紀錄仍要留著
   const none = drop(cut(at('11:00')), v => v.id === 'fake-contract'), as = A.assemble(none, sel, OPT), u = N.update(l.cur.reg, show(none, at('11:10')), as.inp, at('11:10')); ok('X4', '60 分完全沒有終值時，先前的 60 分警戒仍列出，不算消失', !u.vanished.length && N.view(u.reg).rows.length === 2 && N.view(u.reg).rows.some(v => v.tf === 'h1' && v.state === '保留'), N.view(u.reg).line);
   const short = A.assemble(r, sel, { ...OPT, start: { d1: '2026-12-21', h1: '2026-12-21', m15: T } }), sc = show(r, at('11:10'), { start: { d1: '2026-12-21', h1: '2026-12-21', m15: T } }), u2 = N.update(l.cur.reg, sc, short.inp, at('11:10')); ok('X4', '縮短歷史、改起算日：舊警戒不會因此不見', N.view(u2.reg).rows.length === 2 && u2.reg.rounds[Object.keys(l.cur.reg.rounds)[0]].state !== '結束', u2.vanished.length ? '判為違規、停止更新' : '保留');
   {
     // 15 分警戒：15 分後來不能顯示，警戒仍在
-    const d = feed('d1', D0, at('13:30', Y)), h = feed('h1', HL, at('11:00')), m = feed('m15', D0.concat(mk([99, 98.5], 0.5)), at('11:00')), rr = byTime(F.fromInput({ d1: d, h1: h, m15: m })), l3 = go(rr.filter(v => v.known <= at('11:00'))); l3.publish({ sel, now: at('11:01'), code: 'c', opt: OPT, base: 0 }); const had = N.view(l3.cur.reg).rows.filter(v => v.tf === 'm15').length, q = drop(rr, v => v.id === 'fake-contract'), u3 = N.update(l3.cur.reg, show(q, at('11:10')), A.assemble(q, sel, OPT).inp, at('11:10'));
+    const m = feed('m15', D0.concat(mk([99, 99, 99, 99, 98.5, 98.5, 98.5, 98.5], 0.5)), at('11:00')), rr = byTime(F.fromInput(SQ.up({ d1: feed('d1', D0, at('13:30', Y)), m15: m }))), l3 = go(rr.filter(v => v.known <= at('11:00'))); l3.publish({ sel, now: at('11:01'), code: 'c', opt: OPT, base: 0 }); const had = N.view(l3.cur.reg).rows.filter(v => v.tf === 'm15').length, q = drop(rr, v => v.id === 'fake-contract'), u3 = N.update(l3.cur.reg, show(q, at('11:10')), A.assemble(q, sel, OPT).inp, at('11:10'));
     ok('X4', '15 分不顯示時，舊的 15 分警戒仍列出', had === 1 && N.view(u3.reg).rows.some(v => v.tf === 'm15') && !u3.vanished.length, N.view(u3.reg).line);
   }
   const j = JSON.parse(text), broke = f => { const v = JSON.parse(text); f(v); return EV.reopen(sha, A, JSON.stringify(v), 'c1'); };
@@ -109,7 +110,7 @@ const thr = f => { try { f(); return false; } catch (e) { return true; } }, byTi
 // ── X6 正例與界線 ──
 {
   const r = base(), noD = drop(r, v => v.type === 'bars' && v.tf === 'd1'), c = show(noD, at('11:06')); ok('X6', '沒有官方日線、60 分有證明：60 分照講自己的，日線不給主方向', c.raw.d.sn.code === 'pending' && c.raw.h.sn.code !== 'pending' && !(c.good && c.good.tf === 'd1'), c.headline);
-  const day = show(drop(r, v => v.id === 'fake-contract'), at('11:06')); ok('X6', '只有日線：日線可用，不拿日線或昨天的 60 分頂替', day.raw.d.sn.code === 'est' && day.raw.h.sn.code === 'pending' && day.good.tf === 'd1' && !day.more.m15);
+  const day = show(drop(make(D0, HL, null, { raw: true }), v => v.id === 'fake-contract'), at('11:06')); ok('X6', '只有日線：日線可用，不拿日線或昨天的 60 分頂替', day.raw.d.sn.code === 'est' && day.raw.h.sn.code === 'pending' && day.good.tf === 'd1' && !day.more.m15);
   const lr = byTime(make(D0.concat(mk([99], 0.5)), D0.concat(mk([99, 98.5], 0.5)))), l = EV.ledger(sha, A); lr.filter(v => v.known <= at('11:00')).forEach(v => l.append(v)); l.publish({ sel, now: at('11:01'), code: 'c', opt: OPT, base: 0 }); const k = Object.keys(l.cur.reg.rounds);
   ok('X6', '沒有寫入權限的註記：拒絕，紀錄不變', l.note(k[0], 'Manson', [], at('11:02')).why === 'permission' && l.cur.reg.notes.length === 0); k.forEach(x => l.note(x, 'Manson', ['notes:write'], at('11:02')));
   ok('X6', '全部已看過：幾輪、沒有解除，都還寫著', /警戒 2 輪仍在/.test(N.view(l.cur.reg).line) && /沒有解除/.test(N.view(l.cur.reg).line));

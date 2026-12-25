@@ -8,6 +8,8 @@
   const num = Number.isFinite;
   // 正式核准的來源表。空的：S1 沒有任何來源可以證明終值。只能改程式、經 Manson 核准才會增加，資料裡自己帶來的契約一律不收
   const REGISTRY = Object.freeze([]);
+  // 規則和程式的版本。畫面和背景各自載入一份，兩邊不同（例如其中一邊拿到舊的快取）就不採用結果
+  const RULES = 's1-v1.0-30zb';
 
   // SHA-256（瀏覽器和 Node 共用，不靠外部套件）
   const RK = [], H0 = []; for (let n = 2; RK.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) { p = false; break; } if (p) { const f = x => ((x - Math.floor(x)) * 4294967296) | 0; if (H0.length < 8) H0.push(f(Math.sqrt(n))); RK.push(f(Math.cbrt(n))); } }
@@ -36,12 +38,15 @@
   }
   /*
    * 一份回應的內容指紋。除了下面幾個欄位，紀錄裡的每個欄位都算進去：修訂序號、快照、成交種類、單位、市場……改一個就對不上。
-   * 沒算進去的：我方自己的編號和收到時間（id、known、got）、證明和蓋章本身、撤回時間 gone（只會讓資料不能用，不會變可信）
+   * 沒算進去的：我方自己的編號和收到時間（id、known、got）、證明和蓋章本身，這些另外由收件章綁住（intakeText）。
+   * 撤回不能寫在資料自己身上（gone 拿掉就看不出來），要另存一筆 withdraw 紀錄，用這個指紋指名撤回哪一份內容
    */
   const FREE = new Set(['id', 'known', 'got', 'proof', 'stamp', 'gone']);
   const contentHash = r => sha256(stable(Object.fromEntries(Object.entries(r).filter(([k]) => !FREE.has(k)))));
   // 核准的權威要驗的原文。證明：除了簽記以外的每一欄；中介紀錄：除了蓋章以外的每一欄，連得知時間都算
-  const sealText = ({ seal, ...p }) => stable(p), stampText = ({ stamp, ...r }) => stable([r, stamp && stamp.issuer]);
+  const sealText = ({ seal, ...p }) => stable(p), who = s => [s && s.issuer, (s && s.version) || null], stampText = ({ stamp, ...r }) => stable([r, ...who(stamp)]);
+  // 收件章：把「哪一份內容、哪一個編號、幾點收到、帶著哪一份證明」綁在一起。改了收到時間或編號，章就對不上，不能倒填
+  const intakeText = (r, hash) => stable(['intake', r.type, r.id, r.known, r.got == null ? null : r.got, hash || contentHash(r), (r.proof && r.proof.seal) || null, r.gone == null ? null : r.gone, ...who(r.stamp)]);
   // 場次身分：市場、日期、一般交易。盤中就能核對，不必等收盤紀錄
   const sessionOf = (market, day) => `${market}:${day}:regular`;
 
@@ -108,17 +113,17 @@
   const NEED = ['kind', 'publisher', 'dataset', 'endpoint', 'symbol', 'day', 'from', 'to', 'scope', 'session', 'version', 'revision', 'doc', 'evidence', 'market', 'contract', 'contractVersion', 'hash', 'seal'];
   // 資料不能自己宣稱可信
   const CLAIM = ['src', 'trusted', 'noproof', 'arr', 'ev', 'verified', 'testMode', 'fakeMode', 'synthetic', 'approvedBy'], claims = r => CLAIM.some(k => r[k] !== undefined) || [r.proof].concat(r.rows).some(x => x && CLAIM.some(k => x[k] !== undefined));
-  function prove(rec, slot, contracts, sess, market) {
+  function prove(rec, slot, contracts, sess, market, hash) {
     const p = rec.proof;
     if (claims(rec)) return { why: 'preset', violation: true };   // 呼叫的人不能自己填涵蓋時間
     if (!p || NEED.some(k => p[k] == null || p[k] === '')) return { why: 'noproof' };
-    if (p.symbol !== rec.symbol || p.market !== market || p.hash !== contentHash(rec) || p.dataset !== rec.dataset || p.endpoint !== rec.endpoint || p.day !== slot.day || p.scope !== 'regular') return { why: 'noproof' };
+    if (p.symbol !== rec.symbol || p.market !== market || p.hash !== (hash || contentHash(rec)) || p.dataset !== rec.dataset || p.endpoint !== rec.endpoint || p.day !== slot.day || p.scope !== 'regular') return { why: 'noproof' };
     if (!num(p.from) || !num(p.to) || p.from > slot.start || p.to < slot.end || p.to > (num(rec.got) ? rec.got : rec.known) || rec.got > rec.known) return { why: 'noproof' };
     if (p.session !== sessionOf(market, slot.day)) return { why: 'noproof' };                 // 每一根都要是這個市場、這一天的一般交易
     if (slot.tail && !(sess && sess.state === 'closed' && sess.close === slot.end && p.closing === sess.id && sess.known <= rec.known)) return { why: 'noproof' };
     if (p.kind !== 'supplier' && p.kind !== 'official') return { why: 'noproof' };
     const l = (contracts || []).filter(x => x.id === p.contract && x.version === p.contractVersion), c = l.length === 1 ? l[0] : null;
-    if (!c || c.kind !== p.kind || c.approvedBy !== 'Manson' || !c.commitment || c.counterexample || !c.tfs.includes(rec.tf) || c.publisher !== p.publisher || c.dataset !== rec.dataset || c.endpoint !== rec.endpoint || c.scope !== p.scope || !(c.known <= rec.known) || (c.disabled != null && !(rec.known < c.disabled)) || (c.until != null && !(rec.known < c.until))) return { why: 'noproof' };
+    if (!c || c.kind !== p.kind || c.approvedBy !== 'Manson' || !c.commitment || c.counterexample || !c.tfs.includes(rec.tf) || !within(c, market, rec.symbol) || c.publisher !== p.publisher || c.dataset !== rec.dataset || c.endpoint !== rec.endpoint || c.scope !== p.scope || !(c.known <= rec.known) || (c.disabled != null && !(rec.known < c.disabled)) || (c.until != null && !(rec.known < c.until))) return { why: 'noproof' };
     // 單位、資料版本、文件都以核准的契約為準，不是資料說了算；證明本身要由契約指定的權威驗過，自己算得出指紋不算
     if (!c.unit || (rec.type === 'bars' && rec.unit !== c.unit) || !c.format || p.version !== c.format || !c.doc || p.doc !== c.doc || typeof c.verify !== 'function' || c.verify(sealText(p), p.seal) !== true) return { why: 'noproof' };
     const rev = c.numbered === true && p.revision === 'numbered' && Number.isSafeInteger(rec.rev) ? rec.rev : null;   // 契約有編號制度，而且序號在驗過的內容裡，才算正式修訂
@@ -128,16 +133,20 @@
 
   /*
    * 中介紀錄（商品、日曆、場次、公司事件、核對範圍、對帳、人工確認）也要有核准的發出者蓋章，不能因為欄位齊全就相信。
-   * 發出者登錄在同一張來源表：{kind:'issuer', id, types 能發哪些紀錄, person? 代表哪個人, approvedBy, verify}。
-   * 回傳 ok 可以用、forged 沒蓋章或章不對、scope 章是真的但沒有權限發這種紀錄
+   * 發出者登錄在同一張來源表：{kind:'issuer', id, version, types 能發哪些紀錄, markets、symbols? 能管哪些市場和商品, from、until? 有效期間, disabled? 停用時間, person? 代表哪個人, approvedBy, verify}。
+   * 回傳 ok 可以用、forged 沒蓋章或章不對、scope 章是真的但沒有權限發這種紀錄、expired 發出時不在有效期間、off 站在 t 已經停用
+   * 停用跟到期不同：到期只是不能再發新的；停用是不再相信這個發出者，從那一刻起它發過的全部不算（停用以前的回看不變）
    */
-  const FACTS = ['symbol', 'calendar', 'session', 'event', 'check', 'recon'], HUMAN = ['lost', 'checked'];
-  function stamped(r, issuers) {
-    const s = r.stamp, l = s ? issuers.filter(x => x.id === s.issuer) : [], c = l.length === 1 ? l[0] : null;
-    if (!c || c.approvedBy !== 'Manson' || typeof c.verify !== 'function' || c.verify(stampText(r), s.seal) !== true) return 'forged';
-    return (c.types || []).includes(r.type) && (!HUMAN.includes(r.type) || (c.person && r.by === c.person)) ? 'ok' : 'scope';
+  const FACTS = ['symbol', 'calendar', 'session', 'event', 'check', 'recon', 'withdraw'], HUMAN = ['lost', 'checked'], INTAKE = ['bars', 'noTrade', 'proof', 'try'];
+  const within = (c, market, symbol) => (!c.markets || c.markets.includes(market)) && (!c.symbols || symbol == null || c.symbols.includes(symbol));
+  function stamped(r, issuers, t, hash) {
+    const s = r.stamp, l = s ? issuers.filter(x => x.id === s.issuer && x.version === s.version) : [], c = l.length === 1 ? l[0] : null, text = () => (INTAKE.includes(r.type) ? intakeText(r, hash) : stampText(r));
+    if (!c || !c.version || c.approvedBy !== 'Manson' || typeof c.verify !== 'function' || c.verify(text(), s.seal) !== true) return 'forged';
+    if (!(c.types || []).includes(r.type) || (HUMAN.includes(r.type) && !(c.person && r.by === c.person)) || !Array.isArray(c.markets) || !within(c, r.market, r.type === 'symbol' ? r.code : r.symbol)) return 'scope';
+    if (!num(c.from) || !(r.known >= c.from) || (c.until != null && !(r.known < c.until))) return 'expired';
+    return c.disabled != null && !((t == null ? Infinity : t) < c.disabled) ? 'off' : 'ok';
   }
 
-  const api = { chainAt, price, time, clock, prove, dayOf, realDay, NEED, REGISTRY, sha256, stable, contentHash, claims, sealText, stampText, sessionOf, stamped, FACTS, HUMAN };
+  const api = { chainAt, price, time, clock, prove, dayOf, realDay, NEED, REGISTRY, RULES, sha256, stable, contentHash, claims, sealText, stampText, intakeText, sessionOf, stamped, FACTS, HUMAN, INTAKE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.S1C = api;
 })(typeof window !== 'undefined' ? window : globalThis);

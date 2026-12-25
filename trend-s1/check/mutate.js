@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process'), dir = path.join(__dirname, '..');
 const M = [
-  ['V1 不核對內容指紋', 'contract.js', "p.hash !== contentHash(rec) ||", ''],
+  ['V1 不核對內容指紋', 'contract.js', "p.hash !== (hash || contentHash(rec)) ||", ''],
   ['V1 不核對市場', 'contract.js', 'p.market !== market ||', ''],
   ['V1 證明沒涵蓋到收棒也收', 'contract.js', 'p.to < slot.end ||', ''],
   ['V1 證明可以宣稱涵蓋到未來', 'contract.js', 'p.to > (num(rec.got) ? rec.got : rec.known) ||', ''],
@@ -62,42 +62,83 @@ const M = [
   ['Z1 證明裡自稱可信也放行', 'contract.js', '[r.proof].concat(r.rows)', '[].concat(r.rows)'],
   ['Z2 看得到未來的紀錄', 'adapter.js', 'if (r.known > now) return false;', ''],
   ['Z2 中介紀錄沒蓋章也用', 'adapter.js', "if (v === 'ok') return true;", "if (v) return true;"],
-  ['Z2 蓋章者沒權限也用', 'contract.js', '(c.types || []).includes(r.type) &&', ''],
+  ['Z2 蓋章者沒權限也用', 'contract.js', '!(c.types || []).includes(r.type) ||', ''],
   ['Z2 商品版本衝突取第一筆', 'adapter.js', 'if (tip.why || segs.some(', 'if (!seg && segs.some(', ['adapter.js', 'seg = tip.at;', 'seg = tip.at || segs[0];']],
   ['Z2 同代號不看市場', 'adapter.js', 'same.filter(r => r.market === market)', 'same'],
   ['Z2 沒寫市場照收', 'adapter.js', "same.filter(r => !r.market).forEach(r => flag(r, 'market'));", ''],
   ['Z2 正式入口吃測試設定', 'adapter.js', 'opt = (synthetic && opt) || {};', 'opt = opt || {};'],
   ['Z3 承接輪結束就跟著結束', 'alerts.js', "if (why) push(key", "if (why || (r.heir && Object.values(rounds).some(q => q !== r && q.tf === r.tf && q.state === '結束'))) push(key"],
-  ['Z3 原輪改用現在的資料判斷', 'alerts.js', 'C.diagnose(asBorn(o, r), now)', 'C.diagnose(o, now)'],
+  ['Z3 原輪改用現在的資料判斷', 'alerts.js', 'C.diagnose(b.o, now)', 'C.diagnose(o, now)'],
   ['Z3 算不到也結束原輪', 'alerts.js', "if (!list.length || list[0][1].sn.code === 'pending') return null;", "if (!list.length || list[0][1].sn.code === 'pending') return '算不到';"],
   ['Z3 看過只比時間不比內容', 'alerts.js', 'v.slot.start, says(v)]', 'v.slot.start]'],
   ['Z4 不連通的循環不檢查', 'contract.js', "if (n !== seen.length) return { why: 'chain' };", ''],
   ['Z4 公布時間倒走不檢查', 'contract.js', "if (x.published != null && y.published != null && y.published < x.published) return { why: 'time' };", ''],
   ['Z4 兩條場次取第一條', 'sessions.js', 'fit.length === 1 ? fit[0] : null', 'fit[0] || null'],
   ['Z4 市場級也能說 13:33', 'sessions.js', '&& (!whole || end === d0 + CLOSE * MIN)', ''],
-  ['Z4 重開只驗總指紋', 'evidence.js', 'if (!redo().ok) return fail(b.why);', 'redo();'],
+  ['Z4 重開只驗總指紋', 'evidence.js', "if (!redo().ok) return fail('broken', b.why);", 'redo();'],
   ['Z4 重播不比警戒', 'evidence.js', '|| stable(u.reg) !== stable(h.reg)', ''],
-  ['Z4 不比錨', 'evidence.js', "if (anchor && stable(anchor) !== stable(l.anchor)) return fail('anchor');", ''],
+  ['Z4 不比錨', 'evidence.js', "if (anchor && stable(anchor) !== stable(l.anchor)) return fail('truncated', 'anchor');", ''],
   ['Z4 現況可以直接改', 'evidence.js', "cur = freeze({ v: (cur ? cur.v : 0) + 1, op: 'publish'", "cur = Object({ v: (cur ? cur.v : 0) + 1, op: 'publish'"],
   ['Z5 官方矛盾只停不獨立的', 'reconcile.js', "if (official === 'conflict') { whole('official');", "if (official === 'conflict') { stop('h1', firstOpen(hs), 'official');"],
   ['Z5 15 分沒到齊就比', 'reconcile.js', 'full15 ? same(f, b) : f.h <= b.h && f.l >= b.l', 'same(f, b)'],
   ['Z5 一家就算獨立', 'adapter.js', '.filter(b => !fine.has(b))).size >= 2', '.filter(b => !fine.has(b))).size >= 1'],
   ['Z5 同發布者也算獨立', 'reconcile.js', '|| (x.by != null && x.by === b.by)', ''],
-  ['Z5 相信對帳紀錄自己寫的結論', 'adapter.js', "if (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15) { flag(r, 'recon'); return; }", 'Object.assign(o, { h1: r.h1, m15: r.m15, status: r.status, clear: { h1: r.h1 == null, m15: r.m15 == null } });'],
-  ['Z5 空的對帳可解除衝突', 'adapter.js', 'else if (o.clear[tf]) shut(tf, t);', 'else shut(tf, t);'],
+  ['Z5 相信對帳紀錄自己寫的結論', 'adapter.js', "if (r && r.known === t && (r.basis !== o.basis || r.status !== o.status || r.h1 !== o.h1 || r.m15 !== o.m15)) { flag(r, 'recon'); return; }", 'if (r && r.known === t) Object.assign(o, { h1: r.h1, m15: r.m15, status: r.status, clear: { h1: r.h1 == null, m15: r.m15 == null } });'],
+  ['Z5 空的對帳可解除衝突', 'adapter.js', 'else if (o.clear[tf] && same) shut(tf, t);', 'else if (same) shut(tf, t);'],
   ['Z5 口徑不看契約', 'adapter.js', "bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed'", "'same'"],
   ['Z5 沒成交的證明裡有成交也收', 'reconcile.js', "if ((rows || []).length) return { ok: false, why: 'trade' };", ''],
   ['Z5 來源又異常仍可提請', 'reconcile.js', '&& good.includes(last)', ''],
   ['Z6 舊要求晚到也發布', 'guard.js', 'if (mine !== token) return false;', '', ['guard.js', 'o.token === mine && o.key === key &&', ''], ['guard.js', 'if (work) work.kill();', '']],
   ['Z6 停用時照算', 'guard.js', "if (v0 == null || v0 === false) return Promise.resolve({ ok: false, why: '來源已停用，待核' });", ''],
   ['Z6 休眠後不用時鐘驗逾時', 'guard.js', 'late() ?', 'false ?'],
+  // ── 30zb ──
+  ['ZB3 卡片說修復就結案，不用自己的證據再算', 'alerts.js', 'const own = ownEnd(inp && inp[r.tf], r, now);', "const own = done ? done.fate.rule : f.rule;"],
+  ['ZB3 亮起後的更正可以改寫收盤', 'alerts.js', 'l = c == null ? l1 : l1.filter(b => b.arr <= c);', 'l = l1;'],
+  ['ZB3 補來的最後一根也能結案', 'alerts.js', '(y.last && b.first.has(y.last.start) && !b.first.get(y.last.start))', 'false'],
+  ['ZB3 撤回後的替代版本算準時', 'alerts.js', 'c != null && c === c0 &&', 'c != null &&'],
+  ['ZB3 被撤回的收盤還拿來結案', 'alerts.js', 'l1 = v.filter(b => !out(b))', 'l1 = v.map(b => ({ ...b, gone: undefined }))'],
+  ['ZB3 第一次正式公告不能結案', 'alerts.js', "? 'void' : null;", '? null : null;'],
+  ['ZB3 亮起時還沒收到的那根永遠當缺', 'alerts.js', 'if (s.end > t || !at(l, m, t)) {', 'if (s.end > t) {'],
+  ['ZB1 不看撤回紀錄', 'adapter.js', 'const w = pulled.size ? pulled.get(hashOf(r)) : null', 'const w = null'],
+  ['ZB1 撤回倒填到資料一開始', 'adapter.js', 'Math.max(w, r.known)', 'r.known'],
+  ['ZB1 指不到資料的撤回不理會', 'adapter.js', "forEach(r => flag(r, 'withdraw'))", 'forEach(() => {})'],
+  ['ZB1 存檔照收 gone', 'evidence.js', 'if (r.gone !== undefined) throw', 'if (false) throw'],
+  ['ZB2 停用的發出者照用', 'contract.js', "? 'off' : 'ok'", "? 'ok' : 'ok'"],
+  ['ZB2 不看發出者的有效期間', 'contract.js', "if (!num(c.from) || !(r.known >= c.from) || (c.until != null && !(r.known < c.until))) return 'expired';", ''],
+  ['ZB2 不看發出者的市場和商品', 'contract.js', '|| !Array.isArray(c.markets) || !within(c, r.market, r.type === \'symbol\' ? r.code : r.symbol)', ''],
+  ['ZB2 不看發出者的版本', 'contract.js', 'x.id === s.issuer && x.version === s.version', 'x.id === s.issuer'],
+  ['ZB2 收件章不看', 'adapter.js', 'p = p0.src && loose.has(r) ? { why: \'noproof\' } : p0;', 'p = p0;'],
+  ['ZB2 收件章不含收到時間', 'contract.js', "stable(['intake', r.type, r.id, r.known,", "stable(['intake', r.type, r.id,"],
+  ['ZB2 永久缺不看收據', 'adapter.js', 'triesAt(r, v), cal', '(r.tries || []).map(x => (x.at ? x : mine.find(y => y.id === x) || {})).map(x => ({ ...x, at: x.at || x.known })), cal'],
+  ['ZB2 漏列的收據不看', 'adapter.js', 'said.every(id => ids.has(id)) ? l.map(', 'said.every(id => ids.has(id)) ? l.filter(x => said.includes(x.id)).map('],
+  ['ZB2 五天只看最後一天收盤', 'reconcile.js', 'span.length === 5 && ends.every(Number.isFinite)', 'span.length === 5'],
+  ['ZB4 空的歷史照開', 'evidence.js', "if (recs.length || d.chain.length || (anchor && (anchor.v || anchor.n))) return fail('truncated', 'no-history');", ''],
+  ['ZB4 沒有錨也能發布', 'evidence.js', "anchor ? null : 'unanchored'", 'null'],
+  ['ZB4 還原不出來寫成沒有警戒', 'evidence.js', "可能不完整）` : LOST }", "可能不完整）` : '' }"],
+  ['ZB4 先切換再寫檔', 'evidence.js', 'try { files.put(slot, text);', 'try { marks.set({ slot, anchor: l.anchor, alerts: { rounds: {}, notes: [] } }); files.put(slot, text);'],
+  ['ZB4 錨不見當成全新', 'evidence.js', 'if (!m && any.length) {', 'if (false) {'],
+  ['ZB5A 無成交不看撤回和停用', 'adapter.js', 'ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num)', 'ends = [...moved]'],
+  ['ZB5A 無成交不看場次更正', 'adapter.js', 'ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num)', 'ends = [goneOf(r), p.terms.disabled, p.terms.until].filter(num)'],
+  ['ZB5A 有成交資料仍選無成交', 'bars.js', "return got.some(b => !b.hole) ? { why: 'trade' } : { skip: true };", 'return { skip: true };'],
+  ['ZB5B 沒有對帳紀錄就不比', 'adapter.js', 'if (!q.min && !l.length) return;', 'if (!l.length) return;'],
+  ['ZB5B 更正後不用重新核對就解除', 'adapter.js', 'o.clear[tf] && same', 'o.clear[tf]'],
+  ['ZB5B 資料變了仍寫相符', 'adapter.js', 'const same = !!r && r.basis === o.basis;', 'const same = !!r;'],
+  ['ZB6 組裝不給截止時間', 'scenes.js', 'F.assemble(r, F.sel, o).inp', 'F.assemble(r, F.sel, opt).inp'],
+  // ── 頁面 ──
+  ['頁面 不核對版本', 'index.html', "|| !o.versions || S1C.stable(o.versions) !== S1C.stable(S1D.versions(o.key, src.feed))", ''],
+  ['頁面 同版換內容照收', 'index.html', 'prints.get(k) !== o.print', 'false'],
+  ['頁面 恢復後不等新證據', 'index.html', 'src.feed = null; src.ver++; desk.drop(cur, src.on ? why', "src.feed = { seq: ++src.seq, at: Date.now(), data: src.data }; src.ver++; if (src.on) { desk.ask(cur); return; } desk.drop(cur, src.on ? why"],
+  ['頁面 圖和說明不標上次', 'index.html', "const mark = () => (view.live ?", "const mark = () => (true ?"],
+  ['頁面 方向不標上次', 'index.html', "fresh.live ? '' : '（上次）'", "''"],
+  ['頁面 證據過期不處理', 'index.html', 'src.on && src.feed && aged()', 'false', ['index.html', "|| aged()) refresh('待檢查')", ") refresh('待檢查')"]],
+  ['頁面 警戒未知不顯示', 'index.html', '${alerts.line ? `<div class="old">', '${alerts.rows.length ? `<div class="old">'],
 ];
 const run = (file, tmp, args) => new Promise(r => { let out = ''; const p = spawn(process.execPath, [path.join(__dirname, file), ...args], { env: { ...process.env, S1DIR: tmp } }); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', c => r({ c, out })); });
 const one = async ([name, ...first]) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : []; fs.mkdirSync(tmp); fs.copyFileSync(path.join(dir, '../tt.js'), path.join(home, 'tt.js'));
-  fs.readdirSync(dir).filter(f => f.endsWith('.js')).forEach(f => fs.copyFileSync(path.join(dir, f), path.join(tmp, f)));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : []; fs.mkdirSync(tmp); ['tt.js', 'war.css'].forEach(f => fs.copyFileSync(path.join(dir, '..', f), path.join(home, f))); const page = name.startsWith('頁面') || name === '未改';
+  fs.readdirSync(dir).filter(f => /\.(js|html)$/.test(f)).forEach(f => fs.copyFileSync(path.join(dir, f), path.join(tmp, f)));
   for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'); if (!s.includes(a)) return { name, miss: true }; fs.writeFileSync(p, s.replace(a, () => b)); }
-  const rs = [await run('test-z.js', tmp, []), await run('test-x.js', tmp, []), await run('test-s1.js', tmp, ['--quick'])]; fs.rmSync(home, { recursive: true });
+  const rs = name.startsWith('頁面') ? [] : [await run('test-zb.js', tmp, []), await run('test-z.js', tmp, []), await run('test-x.js', tmp, []), await run('test-s1.js', tmp, ['--quick'])]; if (page) rs.push(await run('test-page.js', tmp, [])); fs.rmSync(home, { recursive: true });
   const ids = [...new Set(rs.flatMap(x => [...x.out.matchAll(/錯誤　(\S+)　/g)].map(m => m[1])))].filter(x => x !== '矩陣' && x !== 'V5-11'), crash = rs.some(x => !/項，錯誤 \d+ 項/.test(x.out) || /測具中斷　/.test(x.out));
   return { name, ids, crash };
 };

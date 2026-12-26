@@ -1,0 +1,512 @@
+// D1 隔離原型的測試。真的 workerd＋D1（本機），兩個獨立的 Worker，沒有網路，全部假資料
+import { lab, fill, id, P, SWING, scan, row, inbox, out, sound, adm, note, tries, snap, rewind, ORD, T0, MIN, D } from './lab.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { SCHEMA } from '../schema.js';
+import { checkBackup, sha, canon } from '../store.js';
+import { shape } from '../domain.js';
+const want = process.env.ONLY, patch = process.env.PATCH ? JSON.parse(process.env.PATCH) : {}, T = [];
+let ok = 0; const bad = [];
+const who = new AsyncLocalStorage();
+const is = (what, a, b = true) => { if (JSON.stringify(a) === JSON.stringify(b)) ok++; else bad.push(`${who.getStore()}｜${what}：得到 ${JSON.stringify(a)}，應該是 ${JSON.stringify(b)}`); };
+const test = (n, f, o = {}) => T.push([n, f, o]);
+const sell = (st, p, x = {}) => ({ kind: 'sell', op: id('web'), head: st.head, now: T0, req: { id: p, price: 100, date: D }, ...x });
+const edit = (st, p, shares, x = {}) => ({ kind: 'edit', op: id('web'), head: st.head, now: T0, req: { id: p, shares }, ...x });
+const ids = st => st.data.swing.positions.map(p => p.id);
+const act = L => L.filter(x => /賣|買|減碼|出場/.test(x.text)).length;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const raw = async (L, q, ...v) => { try { await L.db.prepare(q).bind(...v).run(); return 'ok'; } catch (e) { return (e.message.match(/D1P:\w+/) || [/constraint/i.test(e.message) ? '限制' : e.message])[0]; } };
+// 直接對資料庫塞一個動作（不經過程式）。沒寫的欄位照現在的狀態補成正確的，寫了的照寫
+const TURN = ['freeze', 'import', 'restore', 'open', 'leave', 'stay', 'retire', 'hush'];
+const op = async (L, x, or = '') => { const s = await L.db.prepare('SELECT * FROM state').first() || x.s, k = x.kind || 'edit', o = { op: id('raw'), base: s.rev, baseOp: s.op, baseDb: s.db, baseRun: s.run, db: k === 'hush' ? 'new-db' : s.db, run: (x.baseRun ?? s.run) + (TURN.includes(k) ? 1 : 0), kind: k, ask: 'x', res: '{}', mode: 'live', data: s.data, sum: s.sum, at: T0, past: 0, ...x }; delete o.s; if (o.rev === undefined) o.rev = o.base + 1; const K = Object.keys(o); return raw(L, `INSERT ${or} INTO ops (${K.join(',')}) VALUES (${K.map(() => '?').join(',')})`, ...K.map(k => o[k])); };
+const day2 = '2026-12-23', T1 = T0 + 1440 * MIN, last = h => h.split('/')[3];
+
+// ── 1 交易一致性 ──
+test('1.1 掃描：持倉、掃描結果、成績、通知同一版提交', async (L, st) => {
+  const r = await L.A('do', scan(st)), s = await L.A('state');
+  is('存好、合格', [r.s, r.good, s.rev, s.okNow], [200, true, st.rev + 1, true]);
+  is('持倉、成績都是新的', [s.data.swing.positions[0].last, s.data.runs[D].q], [101, 1]);
+  is('有排進通知', !!(await out(L, 'close:' + D))); is('通知排好，版本一樣', [(await out(L, 'close:' + D))?.status, (await out(L, 'close:' + D))?.rev], ['wait', s.rev]);
+});
+test('1.2 同一組裡最後一步失敗：前面全部退回', async (L, st) => {
+  await L.db.prepare(`CREATE TRIGGER boom BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'boom'); END`).run();
+  const r = await L.A('do', scan(st)), s = await L.A('state');
+  is('沒有存進任何東西', [r.s, s.head, s.data], [503, st.head, st.data]);
+  is('動作紀錄也沒有', (await L.db.prepare('SELECT count(*) n FROM ops').first()).n, st.rev);
+});
+test('1.3 不能繞過動作紀錄直接改', async (L, st) => {
+  is('直接改持倉', await raw(L, `UPDATE state SET data = '{}'`), 'D1P:direct');
+  is('直接跳版本', await raw(L, 'UPDATE state SET rev = rev + 1'), 'D1P:direct');
+  is('刪掉主要紀錄', await raw(L, 'DELETE FROM state'), 'D1P:keep');
+  is('再塞一列', await raw(L, `INSERT OR REPLACE INTO state VALUES (1, 'd', 0, 0, 'init', 'frozen', 0, '', '{}', 'x', 1)`), 'D1P:direct');
+  is('改動作紀錄', await raw(L, `UPDATE ops SET kind = 'x' WHERE rev = 1`), 'D1P:keep');
+  is('刪動作紀錄', await raw(L, 'DELETE FROM ops WHERE rev = 1'), 'D1P:keep');
+  is('清掉現在這一版的內容', await raw(L, 'UPDATE ops SET data = NULL WHERE rev = ?', st.rev), 'D1P:keep');
+  is('都沒有變', (await L.A('state')).head, st.head);
+});
+test('1.4 觸發器少一條，或主要紀錄不見：全部停用，不回空的持倉', async (L, st) => {
+  const tr = SCHEMA.find(x => x.includes('ops_guard'));
+  await L.db.prepare('DROP TRIGGER ops_guard').run();
+  for (const [p, b] of [['state'], ['do', sell(st, 'h1')], ['sweep', { now: T0 }], ['backup', {}]]) { const r = await L.A(p, b); is(p, [r.s, r.code, r.data === undefined], [503, 'schema', true]); }
+  await L.db.prepare(tr).run(); is('補回來就正常', (await L.A('state')).s, 200);
+  const full = await L.db.prepare('SELECT * FROM state').first(); await L.db.prepare('DROP TRIGGER state_nodel').run(); await L.db.prepare('DELETE FROM state').run(); await L.db.prepare(SCHEMA.find(x => x.includes('state_nodel'))).run();
+  is('沒有主要紀錄：讀不到', [(await L.A('state')).code, (await L.A('state')).why], ['lost', 'none']);
+  is('沒有主要紀錄：不能寫', (await L.A('do', sell(st, 'h1'))).code, 'lost');
+  is('沒有主要紀錄：資料庫也擋', await op(L, { s: full }), 'D1P:none');
+});
+test('1.5 內容被動過手腳：檢查碼對不起來就是讀不到', async L => {
+  for (const n of ['state_guard']) await L.db.prepare('DROP TRIGGER ' + n).run();
+  await L.db.prepare(`UPDATE state SET data = '{"swing":{"positions":[],"closed":[]}}'`).run();
+  await L.db.prepare(SCHEMA.find(x => x.includes('state_guard'))).run();
+  const r = await L.A('state'); is('不是 0 筆', [r.s, r.why, r.data === undefined], [503, 'sum', true]);
+});
+test('1.6 主要紀錄不見：直接對資料庫塞動作也不收', async L => {
+  const full = await L.db.prepare('SELECT * FROM state').first(); await L.db.prepare('DROP TRIGGER state_nodel').run(); await L.db.prepare('DELETE FROM state').run(); is('資料庫也擋', await op(L, { s: full }), 'D1P:none');
+});
+
+// ── 2 版本控制 ──
+test('2.1 舊版本、未來版本、不存在的版本都不能寫', async (L, st) => {
+  await L.A('do', edit(st, 'h1', 500));
+  const s = await L.A('state');
+  is('舊的', [(await L.A('do', sell(st, 'h2'))).code, (await L.A('do', sell(st, 'h2'))).s], ['stale', 409]);
+  is('未來的 99', (await L.A('do', sell(st, 'h2', { head: `${s.run}/99/${last(s.head)}` }))).code, 'stale');
+  is('號碼對、動作不對（時光倒流後的另一條線）', (await L.A('do', sell(st, 'h2', { head: `${s.run}/${s.rev}/web-other` }))).code, 'stale');
+  is('沒有帶版本', (await L.A('do', { ...sell(st, 'h2'), head: undefined })).code, 'run');
+  is('持倉不動', (await L.A('state')).head, s.head);
+});
+test('2.2 直接對資料庫塞 58 號檔的兩個例子', async (L, st) => {
+  await L.A('do', edit(st, 'h1', 500)); await L.A('do', edit(await L.A('state'), 'h1', 600));
+  const s = await L.A('state');
+  is('拿舊版本插入', await op(L, { base: s.rev - 1 }), 'D1P:stale');
+  await L.db.prepare('DROP TRIGGER ops_nodel').run(); await L.db.prepare('DELETE FROM ops WHERE rev = ?').bind(s.rev - 1).run(); await L.db.prepare(SCHEMA.find(x => x.includes('ops_nodel'))).run();
+  is('動作紀錄曾被清掉，仍然擋', await op(L, { base: s.rev - 2 }), 'D1P:stale');
+  is('未來版本 99 → 100', await op(L, { base: 99 }), 'D1P:stale');
+  is('跳號', await op(L, { rev: s.rev + 2 }), '限制');
+  is('重建歷史專用的欄位不能用來繞過', await op(L, { past: 1 }), 'D1P:past');
+  is('沒有變', (await L.A('state')).head, s.head);
+});
+test('2.3 清理之後，版本和去重照樣有效', async (L, st) => {
+  const a = edit(st, 'h1', 500); await L.A('do', a); await L.A('do', edit(await L.A('state'), 'h1', 600));
+  const r = await L.A('prune', { now: T0 + 40 * 86400000 });
+  is('清掉舊內容', r.list[0] > 0); is('舊的動作重試，還是回當初的結果', [(await L.A('do', a)).again, (await L.A('state')).data.swing.positions[0].shares], [true, 600]);
+  is('舊版本還是擋', (await L.A('do', edit(st, 'h1', 1))).code, 'stale');
+  is('規則都成立', await sound(L), []);
+});
+
+test('2.4 資料庫自己的規則（不靠程式）', async (L, st) => {
+  const s = await L.db.prepare('SELECT * FROM state').first();
+  is('號碼對、動作編號不對', await op(L, { baseOp: 'someone-else' }), 'D1P:stale');
+  is('別的資料庫', await op(L, { baseDb: 'other', db: 'other' }), 'D1P:run'); is('舊的輪次', await op(L, { baseRun: s.run - 1 }), 'D1P:run');
+  is('停用但輪次沒有加一', await op(L, { kind: 'freeze', mode: 'frozen', run: s.run }), '限制'); is('偷換資料庫身分', await op(L, { db: 'other' }), '限制');
+  is('停用順便改內容', await op(L, { kind: 'freeze', mode: 'frozen', data: '{}' }), 'D1P:data');
+  is('狀態跟動作不合', await op(L, { mode: 'frozen' }), 'D1P:mode'); is('沒有封鎖卻要解除', await op(L, { kind: 'settle' }), 'D1P:quiet');
+  is('動作編號用過', await op(L, { op: s.op }), 'D1P:dup'); is('INSERT OR REPLACE 也擋', await op(L, { op: s.op }, 'OR REPLACE'), 'D1P:dup');
+  is('內容不是 JSON', await op(L, { data: '壞的' }), '限制');
+  is('都沒有變', (await L.A('state')).head, st.head);
+});
+
+// ── 3 同時寫入 ──
+test('3.1 兩個 Worker 同時賣不同的兩筆：只有一個成功，另一個明確被擋', async L => {
+  for (let k = 0; k < 15; k++) {
+    const s = await L.A('state'); if (ids(s).length < 2) { await L.A('do', { kind: 'buy', op: id('web'), head: s.head, req: { code: '91' + String(k).padStart(2, '0'), price: 50, shares: 10, date: D } }); continue; }
+    const [x, y] = ids(s), R = await Promise.all([L.A('do', sell(s, x)), L.B('do', sell(s, y))]), t = await L.A('state');
+    is('一個存、一個擋', R.map(r => r.s).sort(), [200, 409]);
+    is('被擋的那筆還在，賣掉的進紀錄', [ids(t).length, t.data.swing.closed[0].id === (R[0].s === 200 ? x : y)], [ids(s).length - 1, true]);
+  }
+  is('規則都成立', await sound(L), []);
+});
+test('3.2 40 個寫入搶同一個版本：剛好一個成功', async (L, st) => {
+  const R = await Promise.all(Array.from({ length: 40 }, (_, k) => (k % 2 ? L.A : L.B)('do', edit(st, 'h1', 100 + k))));
+  is('一個 200，39 個 409', [R.filter(r => r.s === 200).length, R.filter(r => r.s === 409).length], [1, 39]);
+  const s = await L.A('state'); is('版本只加一', s.rev, st.rev + 1);
+  is('存的就是成功的那一個', s.data.swing.positions[0].shares, 100 + R.findIndex(r => r.s === 200));
+});
+test('3.3 80 個修改各自重讀重試：一個都沒有弄丟', async (L, st) => {
+  let clash = 0;
+  await Promise.all(Array.from({ length: 80 }, async (_, k) => {
+    const w = k % 2 ? L.A : L.B, op = id('web'), code = String(5000 + k);
+    for (;;) { const s = await w('state'), r = await w('do', { kind: 'buy', op, head: s.head, req: { code, price: 10, shares: 1, date: D } }); if (r.s === 200) return; if (r.s !== 409) throw new Error(JSON.stringify(r)); clash++; }
+  }));
+  const s = await L.A('state'), C = new Set(s.data.swing.positions.map(p => p.code));
+  is('80 筆都在', Array.from({ length: 80 }, (_, k) => C.has(String(5000 + k))).filter(Boolean).length, 80);
+  is('版本剛好加 80，而且真的有撞在一起過', [s.rev - st.rev, clash > 0], [80, true]); is('規則都成立', await sound(L), []);
+});
+test('3.4 掃描和網頁修改同時：修改不會不見，掃描對新的持倉重新審', async L => {
+  for (let k = 0; k < 10; k++) {
+    const s = await L.A('state'), sc = scan(s, null, { made: T0 + k }), n = 700 + k, [a, b] = await Promise.all([L.A('do', { ...sc, now: T0 + k }), L.B('do', edit(s, 'h1', n))]), t = await L.A('state');
+    is('修改成功就一定還在；被擋就一定沒有', t.data.swing.positions[0].shares === n, b.s === 200);
+    is('掃描存好或明確被拒', [200, 409].includes(a.s));
+    if (b.s === 200) is('改過的那一版不能說合格', t.okNow, false);
+  }
+  is('規則都成立', await sound(L), []);
+});
+
+test('3.5 讀完、還沒寫的空檔被別人先寫（暫停點固定重現）', async (L, st) => {
+  const slow = L.A('do', edit(st, 'h1', 111), '', { gate: 'write' }); await L.hold('write'); is('後來的先存好', (await L.B('do', edit(st, 'h2', 222))).s, 200); await L.go('write');
+  is('先讀的那個被擋', (await slow).code, 'stale'); const s = await L.A('state'); is('沒有互蓋', s.data.swing.positions.slice(0, 2).map(p => p.shares), [1000, 222]);
+  const sc = L.A('do', scan(s), '', { gate: 'write#2' }); await L.hold('write#2'); await L.B('do', edit(s, 'h1', 333)); await L.go('write#2'); await Promise.race([sc, L.hold('write#2').then(() => L.go('write#2'))]); const r = await sc, z = await L.A('state');
+  is('掃描自動重讀重審，改過的那筆只標待核', [r.s, r.good, z.data.swing.positions[0].shares, z.data.swing.positions[0].chk, z.data.swing.positions[0].last], [200, false, 333, 'stale', 100]);
+  is('其他筆照樣更新', z.data.swing.positions[1].last, 101);
+});
+
+// ── 4 重複提交 ──
+test('4.1 同一個動作送 20 次（兩邊同時）：只做一次，每次都回同一個結果', async (L, st) => {
+  const a = sell(st, 'h1'), R = await Promise.all(Array.from({ length: 20 }, (_, k) => (k % 2 ? L.A : L.B)('do', a))), s = await L.A('state');
+  is('全部說成功，版本相同', [R.every(r => r.s === 200), new Set(R.map(r => r.head)).size], [true, 1]);
+  is('只賣一次', [s.rev, s.data.swing.closed.length], [st.rev + 1, 1]);
+  is('一個是真的做，19 個是回舊結果', R.filter(r => !r.again).length, 1);
+});
+test('4.2 同一個編號、不同內容：拒絕', async (L, st) => {
+  const a = edit(st, 'h1', 500); await L.A('do', a);
+  const r = await L.A('do', { ...a, req: { id: 'h1', shares: 5 } }); is('拒絕', [r.s, r.code], [409, 'reused']);
+  is('欄位順序不同算同一個', (await L.A('do', { ...a, req: { shares: 500, id: 'h1' } })).again, true);
+  is('持倉沒變', (await L.A('state')).data.swing.positions[0].shares, 500);
+});
+test('4.3 同一份掃描送兩次：不重複、不多排通知', async (L, st) => {
+  const a = scan(st); await L.A('do', a); const r = await L.B('do', a);
+  is('回舊結果，放在「當時」裡，不當成現在的', [r.again, r.good, r.then.good, r.still], [true, undefined, true, 'yes']); is('通知只有一列', (await L.db.prepare('SELECT count(*) n FROM outbox').first()).n, 1);
+});
+
+// ── 5 寫入中斷 ──
+test('5.1 寫進去了但回應斷掉：當場查得到，回成功；重試不重做', async (L, st) => {
+  const a = sell(st, 'h1'), r = await L.A('do', a, 'after@2');
+  is('查到自己的編號', [r.s, r.again], [200, true]); is('再送一次', (await L.A('do', a)).again, true);
+  is('只賣一次', (await L.A('state')).data.swing.closed.length, 1);
+});
+test('5.2 還沒寫就斷線：說「不確定」，不說沒存；同編號重試才成功', async (L, st) => {
+  const a = sell(st, 'h1'), r = await L.A('do', a, 'before@2');
+  is('不確定', [r.s, r.code], [503, 'unknown']); is('持倉不動', (await L.A('state')).head, st.head);
+  is('重試', [(await L.A('do', a)).s, (await L.A('state')).data.swing.closed.length], [200, 1]);
+});
+test('5.3 放棄之後改做別的，舊的才晚到：舊的被擋', async (L, st) => {
+  const a = sell(st, 'h1'); await L.A('do', a, 'before@2'); await L.A('do', edit(st, 'h1', 500));
+  is('晚到的', (await L.A('do', a)).code, 'stale'); is('後來的修改還在', (await L.A('state')).data.swing.positions[0].shares, 500);
+});
+test('5.4 資料庫連不上、額度用完：讀不到就是讀不到，不發任何通知', async (L, st) => {
+  await L.A('do', scan(st, [row(P(1), { last: 80, stop: 90 }), row(P(2)), row(P(3))]));
+  for (const f of ['down', 'quota']) {
+    const s = await L.A('state', null, f), w = await L.A('do', sell(st, 'h1'), f), n = await L.A('sweep', { now: T0 + MIN }, f);
+    is(f, [s.code, s.data === undefined, w.s, n.code], ['lost', true, 503, 'lost']);
+  }
+  is('沒有送', (await inbox(L)).length, 0);
+});
+
+// ── 6 通知 ──
+const broke = st => scan(st, [row(P(1), { last: 80, stop: 90 }), row(P(2)), row(P(3))]);
+test('6.1 兩邊、20 個發送者同時搶：平台只收到一則', async (L, st) => {
+  await L.A('do', broke(st));
+  const Z = Array.from({ length: 20 }, (_, k) => (k % 2 ? L.A : L.B)('sweep', { now: T0 + MIN }, '', { gate: 'claim' })); await L.hold('claim', 20); await L.go('claim'); const W = await Promise.all(Z); is('20 個都看到要送、都去搶，1 個拿到，其他安靜離開', ['sent', 'skip'].map(k => W.filter(r => r.s === 200 && r.log[0] && r.log[0][1] === k).length), [1, 19]);
+  const I = await inbox(L); is('一則、有要賣', [I.length, act(I)], [1, 1]);
+  const r = await out(L, 'close:' + D); is('已送、試一次、合格版', [r.status, r.tries, r.q], ['sent', 1, 1]);
+  await L.A('sweep', { now: T0 + 60 * MIN }); is('之後不再送', (await inbox(L)).length, 1);
+});
+test('6.2 掃描後、送出前剛改股數：照新的內容寫，舊的賣出不出現', async (L, st) => {
+  await L.A('do', broke(st)); const s = await L.A('state'); await L.B('do', edit(s, 'h1', 500));
+  await L.A('sweep', { now: T0 + MIN }); const I = await inbox(L);
+  is('送了一則，沒有叫賣', [I.length, act(I), /缺資料/.test(I[0].text)], [1, 0, true]); is('不計合格', (await out(L, 'close:' + D)).q, 0);
+});
+test('6.3 寫好文字之後才被改：拿不到發送資格，下一輪重寫', async L => {
+  for (let k = 0; k < 12; k++) {
+    const s = await L.A('state'), p = s.data.swing.positions[0], n = { id: `exit:${p.id}:${k}` };
+    is('有排', (await L.A('notify', note(s, n.id, p.id))).s, 200);
+    const [, e] = await Promise.all([L.A('sweep', { now: T0 }), L.B('do', edit(s, p.id, 2000 + k))]);
+    is('修改有存', e.s, 200);
+    const r = await out(L, n.id), was = (await inbox(L)).some(x => x.id === n.id);
+    is('送出的一定是當時那一版；修改先存好就一定不送', [was, r.sentRev], [r.status === 'sent', r.status === 'sent' ? s.rev : r.sentRev]);
+    await L.A('sweep', { now: T0 }); const z = await out(L, n.id);
+    is('最後不是送過就是作廢', ['sent', 'void'].includes(z.status)); is('最多一則', (await inbox(L)).filter(x => x.id === n.id).length <= 1);
+  }
+});
+test('6.4 平台收下了、但程式中斷沒寫回：不重送買賣，只補一則核對，不計合格', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'send-crash');
+  is('停在送出中', (await out(L, 'close:' + D)).status, 'sending');
+  await L.B('sweep', { now: T0 + 2 * MIN }); is('3 分鐘內不動', (await inbox(L)).length, 1);
+  await L.B('sweep', { now: T0 + 4 * MIN }); let I = await inbox(L);
+  is('補一則，沒有買賣字', [I.length, act(I)], [2, 1]);
+  for (let k = 5; k < 300; k += 5) await L.A('sweep', { now: T0 + k * MIN });
+  I = await inbox(L); is('之後再也不送', I.length, 2);
+  const r = await out(L, 'close:' + D); is('不是已送出', [r.status, r.extra, r.unsure > 0], ['checked', 1, true]);
+  is('每一次都有紀錄可以核對', (await L.db.prepare('SELECT count(*) n FROM tries').first()).n, 2);
+});
+test('6.5 回應斷掉、逾時：同樣只補一則核對', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'send-lost'); is('不知道', (await out(L, 'close:' + D)).status, 'unknown');
+  await L.A('sweep', { now: T0 + 4 * MIN }, 'send-maybe'); for (let k = 8; k < 200; k += 4) await L.A('sweep', { now: T0 + k * MIN });
+  is('買賣只出現一次，核對用掉就沒了', [(await inbox(L)).length, act(await inbox(L)), (await out(L, 'close:' + D)).extra], [1, 1, 1]);
+});
+test('6.6 明確沒送到：會重試，成功後停', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'send-no'); is('沒送到', (await out(L, 'close:' + D)).status, 'failed');
+  await L.A('sweep', { now: T0 + 20000 }); is('太快不重試', (await inbox(L)).length, 0);
+  await L.A('sweep', { now: T0 + MIN }); await L.A('sweep', { now: T0 + 2 * MIN }); is('送到一次', [(await inbox(L)).length, (await out(L, 'close:' + D)).status], [1, 'sent']);
+});
+test('6.7 一直送不到：試到上限為止；過期不送', async (L, st) => {
+  await L.A('do', broke(st)); for (let k = 0; k < 20; k++) await L.A('sweep', { now: T0 + k * MIN }, 'send-no');
+  is('最多 6 次', (await out(L, 'close:' + D)).tries, 6);
+  const s = await L.A('state'); await L.A('notify', note(s, 'exit:h2:old', 'h2', { until: T0 + MIN }));
+  await L.A('sweep', { now: T0 + MIN }); is('過期', (await out(L, 'exit:h2:old')).status, 'wait'); is('沒有送', (await inbox(L)).length, 0);
+});
+test('6.8 送出後的晚到結果：不蓋掉別人的，也不會讓已送變回沒送', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 });
+  is('已送是終點', await raw(L, `UPDATE outbox SET status = 'wait'`), 'D1P:done');
+  is('有受理', (await L.A('notify', note(await L.A('state'), 'close:' + D, 'h1', { kind: 'close', need: { date: D } }))).s, 200);
+  await L.A('sweep', { now: T0 + 10 * MIN }); is('同一天再排一次也不重送', (await inbox(L)).length, 1);
+});
+test('6.9 賣掉之後：排著的盤中提醒作廢', async (L, st) => {
+  await L.A('notify', note(st, 'exit:h1:x', 'h1'));
+  await L.B('do', sell(st, 'h1')); await L.A('sweep', { now: T0 + MIN }); is('作廢、沒送', [(await out(L, 'exit:h1:x')).status, (await inbox(L)).length], ['void', 0]);
+});
+
+test('6.10 文字寫好、還沒取得資格的空檔被改（暫停點固定重現）', async (L, st) => {
+  await L.A('do', broke(st)); const s = await L.A('state'), slow = L.A('sweep', { now: T0 }, '', { gate: 'claim' }); await L.hold('claim'); await L.B('do', edit(s, 'h1', 500)); await L.go('claim');
+  is('這一輪不送', [(await slow).log[0][1], (await inbox(L)).length], ['skip', 0]); await L.A('sweep', { now: T0 }); is('下一輪照新內容，沒有叫賣', [(await inbox(L)).length, act(await inbox(L))], [1, 0]);
+});
+const K = 'close:' + D, due = Date.parse(D + 'T15:15:00+08:00'), G = (L, x = {}) => L.A('grade', { id: K, due, ...x }).then(g => [g.then, g.now]);
+test('6.11 遲到的成功（真的放回來）：核對還沒補，改成已送；核對已經補了，只補記歷史', async (L, st) => {
+  // 甲：領到、平台收下，回應卡住。乙過了 4 分鐘判成不知道，正要去搶核對那一則時，甲的回應回來
+  await L.A('do', broke(st)); const a = L.A('sweep', { now: T0 }, '', { gate: 'accepted' }); await L.hold('accepted');
+  is('領到、平台收下、還沒回', [(await out(L, K)).status, (await inbox(L)).length], ['sending', 1]);
+  const b = L.B('sweep', { now: T0 + 4 * MIN }, '', { gate: 'claim' }); await L.hold('claim'); is('被判成不知道', (await out(L, K)).status, 'unknown');
+  await L.go('accepted'); is('甲記成功', (await a).log[0][1], 'sent'); is('改成已送，時間是平台回答的時間', [(await out(L, K)).status, (await out(L, K)).okAt - T0 < MIN], ['sent', true]);
+  await L.go('claim'); is('乙搶不到，不補核對', [(await b).log[0][1], (await inbox(L)).length], ['skip', 1]);
+  // 另一天的同一種情況，但乙先把核對送出去了
+  const s = await L.A('state'), k2 = 'exit:h2:late'; await L.A('notify', note(s, k2, 'h2')); const c = L.A('sweep', { now: T0 }, '', { gate: 'accepted#2' }); await L.hold('accepted#2');
+  await L.B('sweep', { now: T0 + 4 * MIN }); const was = await out(L, k2); is('核對用掉', [was.status, was.extra], ['checked', 1]);
+  await L.go('accepted#2'); await c; const now = await out(L, k2), t = await tries(L, k2);
+  is('不改成已送、不換回舊的發送編號', [now.status, now.owner === was.owner, now.okAt === was.okAt], ['checked', true, true]); is('歷史補記：第一次其實有送到', t.map(x => [x.extra, x.result]), [[0, 'sent'], [1, 'sent']]);
+  is('買賣字只有一次', (await inbox(L)).filter(x => x.id === k2 && /賣/.test(x.text)).length, 1);
+});
+test('6.21 遲到的成功到的時候，別人剛拿到核對的資格：不搶走，也不改別人的紀錄', async (L, st) => {
+  await L.A('do', broke(st)); const a = L.A('sweep', { now: T0 }, '', { gate: 'accepted' }); await L.hold('accepted'); const b = L.B('sweep', { now: T0 + 4 * MIN }, '', { gate: 'claimed' }); await L.hold('claimed'); const was = await out(L, K); await L.go('accepted'); await a; const now = await out(L, K);
+  is('別人正要送核對，紀錄還是別人的', [was.status, now.status, now.owner === was.owner, now.okAt], ['sending', 'sending', true, null]); await L.go('claimed'); await b; is('核對照送，買賣只有一次', [(await out(L, K)).status, (await inbox(L)).length, act(await inbox(L))], ['checked', 2, 1]); is('當初準時，現在不合格', await G(L), [true, false]);
+});
+test('6.12 正在送的時候，別人不能再搶一次', async (L, st) => {
+  await L.A('do', broke(st)); const slow = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); is('送出中', (await out(L, K)).status, 'sending');
+  is('資料庫也擋', await raw(L, `UPDATE outbox SET status = 'sending', owner = 'x'`), 'D1P:busy'); await L.go('claimed'); await slow; is('一則', (await inbox(L)).length, 1);
+});
+test('6.13 準時：真的走完送出流程，用平台回答的時間', async (L, st) => {
+  const late = Date.parse(D + 'T15:14:59.900+08:00');
+  await L.A('do', { ...broke(st), now: late - MIN }); await L.A('sweep', { now: late }, '', { skip: 400 });
+  is('15:14:59.9 開始、15:15:00.3 才收下：不準時', [(await out(L, K)).okAt > due, ...(await G(L))], [true, false, false]); is('期限放寬 1 分鐘就算（同一筆）', await G(L, { due: due + MIN }), [true, true]);
+});
+test('6.15 準時的正例和各種反例', async (L, st) => {
+  await L.A('do', scan(st)); is('還沒送', await G(L), [false, false]); await L.A('sweep', { now: T0 }); is('準時、現在也合格', await G(L), [true, true]);
+  await L.A('do', edit(await L.A('state'), 'h1', 500)); is('送出後改持倉：當初準時，現在不合格', await G(L), [true, false]);
+});
+test('6.16 缺資料那一版準時送到：不算準時合格；不知道、補核對也不算', async (L, st) => {
+  await L.A('do', scan(st, [row(P(1)), row(P(2))])); await L.A('sweep', { now: T0 }); is('缺一檔', [(await out(L, K)).status, ...(await G(L))], ['sent', false, false]);
+  const s = await L.A('state'), k = 'exit:h2:q'; await L.A('notify', note(s, k, 'h2')); await L.A('sweep', { now: T0 }, 'send-lost'); is('不知道', await G(L, { id: k }), [false, false]);
+  await L.A('sweep', { now: T0 + 4 * MIN }); is('補了核對', await G(L, { id: k }), [false, false]);
+});
+test('6.17 前一則送太久，排在後面的已經過期：不送', async (L, st) => {
+  await L.A('notify', note(st, 'exit:h1:a', 'h1')); await L.A('notify', { ...note(st, 'exit:h2:b', 'h2', { until: T0 + 2 * MIN }), now: T0 + 1000 });
+  await L.A('sweep', { now: T0 + 1500 }, '', { skip: 3 * MIN }); is('只有第一則', (await inbox(L)).map(x => x.id), ['exit:h1:a']); is('後面那則沒有領', (await out(L, 'exit:h2:b')).tries, 0);
+});
+test('6.18 領到資格之後才過期：不送，作廢', async (L, st) => {
+  await L.A('notify', note(st, 'exit:h1:a', 'h1', { until: T0 + 200 })); const a = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); await wait(250); await L.go('claimed');
+  is('過期', (await a).log[0][1], 'expired'); is('沒送、作廢、有紀錄', [(await inbox(L)).length, (await out(L, 'exit:h1:a')).status, (await tries(L, 'exit:h1:a'))[0].result], [0, 'void', 'expired']);
+});
+test('6.19 領到後停用再恢復，舊的回應才到：作廢的不復活，歷史照實補記', async (L, st) => {
+  await L.A('do', broke(st)); const a = L.A('sweep', { now: T0 }, '', { gate: 'accepted' }); await L.hold('accepted'); await adm(L, 'freeze'); is('恢復', (await adm(L, 'open')).s, 200); is('已作廢', (await out(L, K)).status, 'void');
+  await L.go('accepted'); await a; const r = await out(L, K); is('還是作廢，疑問還在', [r.status, r.unsure > 0, r.okAt], ['void', true, null]); is('歷史有補記', (await tries(L, K))[0].result, 'sent');
+  is('當初準時，現在不合格', await G(L), [true, false]); is('資料庫也不准復活', await raw(L, `UPDATE outbox SET status = 'sent'`), 'D1P:void');
+  const s = await L.A('state'); await L.A('do', { ...broke(s), now: T0 + 5 * MIN }); await L.A('sweep', { now: T0 + 6 * MIN }); is('新一輪同一件事：只補一則核對，不再叫賣', [(await inbox(L)).length, act(await inbox(L))], [2, 1]);
+});
+test('6.20 外面的送出紀錄讀不到或寫不進去：不送，之後補送', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'ledger-get'); is('讀不到：沒領', [(await out(L, K)).status, (await inbox(L)).length], ['wait', 0]);
+  await L.A('sweep', { now: T0 }, 'ledger-put'); is('寫不進去：明確沒送', [(await out(L, K)).status, (await inbox(L)).length], ['failed', 0]); await L.A('sweep', { now: T0 + MIN }); is('好了就送', [(await out(L, K)).status, (await inbox(L)).length], ['sent', 1]);
+});
+test('6.14 可能送到過的疑問擦不掉', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'send-lost'); is('不知道', (await out(L, 'close:' + D)).unsure > 0);
+  is('擦掉疑問', await raw(L, `UPDATE outbox SET unsure = NULL, status = 'wait'`), 'D1P:doubt');
+});
+
+// ── 7 停用、恢復 ──
+test('7.1 停用那一刻起，正在路上的寫入和發送全部擋下', async (L, st) => {
+  await L.A('do', broke(st)); const s = await L.A('state');
+  const w = L.B('do', edit(s, 'h2', 10), '', { gate: 'write' }), n = L.B('sweep', { now: T0 }, '', { gate: 'claim' }); await L.hold('write'); await L.hold('claim'); is('停用了', [(await adm(L, 'freeze')).s, (await L.A('state')).mode], [200, 'frozen']); await L.go('write'); await L.go('claim');
+  is('路上的寫入', (await w).code, 'run'); is('路上的發送', [(await n).log[0][1], (await inbox(L)).length], ['skip', 0]);
+  is('之後不能寫', (await L.A('do', sell(await L.A('state'), 'h1'))).code, 'frozen'); await L.A('sweep', { now: T0 + 9 * MIN }); is('之後不發', (await inbox(L)).length, 0); is('規則都成立', await sound(L), []);
+});
+test('7.2 恢復：核對過的內容不一樣就不恢復；停用前排的作廢；恢復後新的照送', async (L, st) => {
+  await L.A('do', broke(st)); await adm(L, 'freeze', { now: T0 + MIN });
+  is('核對碼不對', (await adm(L, 'open', { sum: 'x' })).code, 'data'); is('沒帶版本', (await adm(L, 'open', { head: undefined })).code, 'run'); is('恢復', (await adm(L, 'open', { now: T0 + 2 * MIN })).s, 200);
+  await L.A('sweep', { now: T0 + 3 * MIN }); is('舊的不送', [(await inbox(L)).length, (await out(L, K)).status], [0, 'void']);
+  await L.A('do', { ...scan(await L.A('state'), null, { made: T0 + 4 * MIN }), now: T0 + 5 * MIN }); await L.A('sweep', { now: T0 + 6 * MIN }); is('恢復後重新算的照送', (await inbox(L)).length, 1);
+});
+test('7.3 停用時正在送的：恢復後最多一則核對', async (L, st) => {
+  await L.A('do', broke(st)); await L.A('sweep', { now: T0 }, 'send-crash'); await adm(L, 'freeze'); await adm(L, 'open', { now: T0 + 10 * MIN });
+  await L.A('do', { ...broke(await L.A('state')), now: T0 + 12 * MIN }); for (let k = 13; k < 60; k++) await L.A('sweep', { now: T0 + k * MIN });
+  is('買賣只有當初那一次', [(await inbox(L)).length, act(await inbox(L))], [2, 1]);
+});
+test('7.4 停用中不能排通知', async (L, st) => { await adm(L, 'freeze'); const s = await L.A('state'); is('擋', (await L.A('notify', note(s, 'exit:h1:x', 'h1'))).code, 'run'); is('沒有排', await out(L, 'exit:h1:x'), null); });
+test('7.5 60a-1：兩次停用之後，第一次的恢復、掃描、通知、復原才到：全部作廢', async (L, st) => {
+  const b = clean(await L.A('backup')); await L.A('do', edit(st, 'h1', 111)); const s = await L.A('state'), oldScan = scan(s, [{ ...row(s.data.swing.positions[0], { last: 80, stop: 91 }) }, row(P(2)), row(P(3))]), oldNote = note(s, 'exit:h1:x', 'h1');
+  await adm(L, 'freeze'); const f = await L.A('state'), oldOpen = { op: id('open'), head: f.head, sum: f.sum, now: T0 }, oldRestore = { op: id('restore'), head: f.head, backup: b, now: T0 };
+  await adm(L, 'open'); await adm(L, 'freeze'); const z = await L.A('state'); is('內容沒變，檢查碼一樣', z.sum, f.sum);
+  is('舊的恢復、舊的復原', [(await L.A('open', oldOpen)).code, (await L.A('restore', oldRestore)).code, (await L.A('state')).head], ['run', 'run', z.head]);
+  is('正確的恢復', (await adm(L, 'open')).s, 200); const o = await L.A('state');
+  is('舊的掃描、舊的通知', [(await L.A('do', oldScan)).code, (await L.A('notify', oldNote)).code, (await L.A('state')).head], ['run', 'run', o.head]); await L.A('sweep', { now: T0 + MIN }); is('沒有任何通知', (await inbox(L)).length, 0);
+  is('同一輪算的照收', (await L.A('do', scan(o))).s, 200);
+});
+test('7.6 同一輪：掃描送出前有別的修改，重讀後照收，只有改過的那筆待核', async (L, st) => {
+  const x = scan(st); await L.A('do', edit(st, 'h3', 5)); const r = await L.A('do', x), s = await L.A('state'); is('照收', [r.s, r.good, s.data.swing.positions.map(p => p.chk || '')], [200, false, ['', '', 'stale']]);
+});
+test('7.7 很多人同時在寫，停用還是一定成功', async (L, st) => {
+  let on = true; const w = Array.from({ length: 6 }, async (_, k) => { while (on) { const s = await L.A('state'); await L.B('do', edit(s, 'h1', 10 + k)); } }); await wait(80); const r = await L.A('freeze', { op: id('freeze'), now: T0 }); on = false; await Promise.all(w); is('停用', [r.s, (await L.A('state')).mode], [200, 'frozen']);
+});
+test('7.8 測試用的控制介面，沒有假資料設定就完全不開', async L => { is('404', [(await L.C('state')).s, (await L.C('install', {})).s, (await L.C('sweep', { now: T0 })).s], [404, 404, 404]); });
+
+// ── 8 備份、復原 ──
+test('8.1 備份是同一個時間點，邊寫邊備份也對得起來', async L => {
+  const w = (async () => { for (let k = 0; k < 15; k++) { const s = await L.A('state'); await L.A('do', edit(s, 'h1', 100 + k)); } })(), B = [];
+  for (let k = 0; k < 8; k++) B.push(await L.B('backup')); await w;
+  for (const b of B) is('備份通過檢查', [b.s, (await checkBackup(clean(b), shape).catch(e => e.message)).head], [200, b.head]); is('備份的過程有寫入', new Set(B.map(b => b.head)).size > 1);
+});
+const clean = ({ s, ...b }) => b, seal = async ({ sum, ...y }) => ({ ...y, sum: await sha(canon(y)) });
+const seen = async L => { const s = await L.A('state'); return [s.head, (await L.db.prepare('SELECT COUNT(*) n FROM ops').first()).n]; };
+test('8.2 復原：先看會捨棄什麼，再帶著看過的版本執行；版本往前走；通知封鎖', async (L, st) => {
+  const b = clean(await L.A('backup')), a = sell(st, 'h1'); await L.A('do', a);
+  is('沒停用不能復原', (await adm(L, 'restore', { backup: b })).code, 'mode'); const s = await L.A('state'); await adm(L, 'freeze'); const plan = await L.A('plan', { backup: b });
+  is('先列出會捨棄的', [plan.from, plan.lose.map(x => x.kind)], [2, ['sell']]); const h = await seen(L);
+  is('版本不對、沒帶版本：不做，資料和紀錄都沒動', [(await L.A('restore', { backup: b, op: id('restore'), head: s.head })).code, (await L.A('restore', { backup: b, op: id('restore') })).code, await seen(L)], ['run', 'run', h]);
+  const q = { backup: b, op: id('restore'), head: plan.head, now: T0 }, r = await L.A('restore', q), z = await L.A('state');
+  is('內容回到備份，停用、封鎖', [r.s, z.data, z.mode, z.quiet, z.bar], [200, st.data, 'frozen', 1, D]); is('版本往前', z.rev > s.rev); is('重複按復原不重做', [(await L.A('restore', q)).again, (await L.A('state')).head], [true, z.head]);
+  await adm(L, 'open'); is('備份之前的網頁', (await L.A('do', sell(st, 'h2'))).code, 'run'); is('規則都成立', await sound(L), []);
+  const g = await L.A('do', a); is('當初的賣出重試：不重做，並說清楚現在已經沒有這次修改', [g.s, g.again, g.still, /現在的內容沒有這次修改/.test(g.note), ids(await L.A('state')).length], [200, true, 'gone', true, 3]);
+});
+test('8.3 60a-2：別的資料庫、還沒匯入、少欄位、壞掉的備份都不能用，資料和紀錄都不動', async (L, st) => {
+  const M = await lab({ patch }), N = await lab({ patch });
+  try {
+    await fill(M, SWING(1)); await N.A('install', {}); is('還沒匯入的不給備份', (await N.A('backup')).code, 'backup');
+    const other = clean(await M.A('backup')), empty = await (async () => { const o = await snap(N), b = { v: 2, at: T0, state: o.state[0], ops: [], outbox: [], tries: [] }; return seal({ ...b, head: `${b.state.db}/0/0/init` }); })();
+    await L.A('do', edit(st, 'h1', 500)); const b = clean(await L.A('backup')); await adm(L, 'freeze'); const h = await seen(L), t = async x => { const r = await adm(L, 'restore', { backup: x }); return [r.s, (r.error || '照收').replace('這份備份不能用：', '')]; };
+    is('別庫、動作編號碰巧相同', [other.ops.map(o => o.op), await t(other)], [b.ops.slice(0, 2).map(o => o.op), [400, '這份備份不是這個資料庫的歷史，不能直接復原']]);
+    is('別庫、空白', await t(empty), [400, '還沒有匯入過資料']);
+    const bend = async f => { const d = JSON.parse(b.state.data); f(d); const data = JSON.stringify(d), sum = await sha(data); return seal({ ...b, state: { ...b.state, data, sum }, ops: b.ops.map((o, i) => (i === b.ops.length - 1 ? { ...o, sum } : o)) }); };
+    is('少掛單表', await t(await bend(d => delete d.orders)), [400, '持倉或掛單表的結構不完整']); is('少已賣紀錄', await t(await bend(d => delete d.swing.closed)), [400, '持倉或掛單表的結構不完整']);
+    is('改股數、檢查碼全部重算過', await t(await bend(d => { d.swing.positions[0].shares = 9; })), [400, '這份備份不是這個資料庫的歷史，不能直接復原']);
+    is('只改內容', await t({ ...b, state: { ...b.state, data: b.state.data.replace('500', '900') } }), [400, '內容跟檢查碼對不起來']); is('少最後一個動作、檢查碼重算過', await t(await seal({ ...b, ops: b.ops.slice(0, -1) })), [400, '動作紀錄不連續']);
+    is('通知被改', await t({ ...b, outbox: [{ id: 'x' }] }), [400, '內容跟檢查碼對不起來']); is('少一張表', await t({ ...b, outbox: undefined }), [400, '不完整']); is('都沒動到', await seen(L), h);
+    is('正確的可以', (await adm(L, 'restore', { backup: b })).s, 200);
+  } finally { await M.end(); await N.end(); }
+});
+test('8.4 合法的 0 筆持倉：可以備份、可以復原', async L => {
+  await fill(L, SWING(0)); const b = clean(await L.A('backup')); await L.A('do', { kind: 'buy', op: id('web'), head: (await L.A('state')).head, now: T0, req: { code: '9001', price: 10, shares: 1, date: D } }); await adm(L, 'freeze');
+  is('復原成 0 筆', [(await adm(L, 'restore', { backup: b })).s, ids(await L.A('state')), (await L.A('state')).data.swing.closed], [200, [], []]);
+}, { empty: true });
+// 60a-3：舊庫送出的情況 × 備份早於或晚於送出，在新庫重建之後再送同一份掃描
+const sameDay = async (L, st, how, early) => {
+  const M = await lab({ patch });
+  try {
+    let b = early ? clean(await L.A('backup')) : null; const sc = broke(st); await L.A('do', sc); await L.A('sweep', { now: T0 }, how); if (!early) b = clean(await L.A('backup')); const n = act(await inbox(L)), when = [how || '成功', early ? '備份在送出前' : '備份在送出後'].join('、');
+    await M.A('install', { empty: true }); is(when + '：沒有明確指定備份，不重建', (await M.A('rebuild', { backup: b, op: 'rebuild-0001', now: T0 })).code, 'bad');
+    const r = await M.A('rebuild', { backup: b, op: 'rebuild-0001', confirm: b.sum, now: T0 }), z = await M.A('state'); is(when + '：停用、封鎖、換了身分、內容相同', [r.s, r.mode, r.quiet, z.run.split('/')[0] !== st.run.split('/')[0], z.data], [200, 'frozen', 1, true, JSON.parse(b.state.data)]);
+    is(when + '：舊網頁、舊掃描', [(await M.A('do', sell(st, 'h2'))).code, early ? (await M.A('do', sc)).code : 'run'], ['run', 'run']); await adm(M, 'open', { now: T0 + MIN }); is(when + '：一般恢復不會解除封鎖', [(await M.A('state')).mode, (await M.A('state')).quiet], ['live', 1]);
+    is(when + '：當天不能解除', (await adm(M, 'settle', { now: T0 + 2 * MIN })).code, 'quiet');
+    const again = await M.A('do', { ...broke(await M.A('state')), now: T0 + 3 * MIN }); is(when + '：重新算的掃描可以存', again.s, 200); for (let k = 4; k < 30; k += 4) await M.A('sweep', { now: T0 + k * MIN }); is(when + '：新庫當天一則都不送', [(await inbox(M)).length, act(await inbox(L))], [0, n]);
+    // 隔天：對過帳、解除封鎖。同一檔的舊跌破只能寫請核對，不叫賣；界線之前的事件不能再排
+    is(when + '：隔天對過帳才解除', [(await adm(M, 'settle', { now: T1 })).s, (await M.A('state')).quiet], [200, 0]); const s2 = await M.A('state'); is(when + '：舊事件再排也不送', (await M.A('notify', { ...note(s2, K, 'h1', { kind: 'close', need: { date: D } }), now: T1 })).blocked, 1);
+    await M.A('do', { ...scan(s2, [row(P(1), { last: 79, stop: 90 }), row(P(2)), row(P(3), { last: 100, stop: 91 })], { date: day2, made: T1 }), now: T1 }); await M.A('sweep', { now: T1 + MIN }); const I = await inbox(M);
+    is(when + '：隔天的收盤整理照送，舊跌破只寫請核對', [I.length, I[0] && I[0].id, act(I), /請先核對：假股1/.test(I[0] && I[0].text)], [1, 'close:' + day2, 0, true]);
+    const s3 = await M.A('state'); await M.A('do', { ...scan(s3, [row(P(1), { last: 79, stop: 90 }), row(P(2), { last: 80, stop: 90 }), row(P(3))], { date: '2026-12-24', made: T1 + 1440 * MIN }), now: T1 + 1440 * MIN }); await M.A('sweep', { now: T1 + 1441 * MIN }); const J = (await inbox(M)).at(-1).text;
+    is(when + '：之後才發生的新跌破正常叫賣，舊的還是只核對', [/要賣：假股2/.test(J), /要賣：假股1/.test(J)], [true, false]); is(when + '：規則都成立', await sound(M), []);
+  } finally { await M.end(); }
+};
+for (const [i, how] of ['', 'send-lost', 'send-no'].entries()) for (const early of [true, false]) test(`8.${5 + i * 2 + (early ? 0 : 1)} 60a-3：重建，${how || '首次成功'}，${early ? '備份在送出前' : '備份在送出後'}`, (L, st) => sameDay(L, st, how, early));
+test('8.11 資料庫被倒回舊時間點（時間回復）：外面的紀錄認得送過，不重送；封鎖後照重建的規則走', async (L, st) => {
+  await L.A('do', broke(st)); const o = await snap(L); await L.A('sweep', { now: T0 }); is('先送過一則', act(await inbox(L)), 1); await rewind(L, o, SCHEMA); is('資料庫忘了', [(await out(L, K)).status, (await L.A('state')).rev], ['wait', st.rev + 1]);
+  const r = await L.A('sweep', { now: T0 + MIN }); is('不重送', [r.log[0][1], act(await inbox(L)), /不記得/.test((await out(L, K)).why)], ['void', 1, true]);
+  const old = await L.A('state'); is('封鎖', (await L.A('hush', { op: id('hush'), now: T0 + 2 * MIN })).s, 200); const z = await L.A('state'); is('換身分、停用、封鎖', [z.mode, z.quiet, z.bar, z.run.split('/')[0] !== old.run.split('/')[0]], ['frozen', 1, D, true]); is('舊網頁', (await L.A('do', sell(old, 'h1'))).code, 'run'); is('規則都成立', await sound(L), []);
+});
+test('8.12 重建只能在空的資料庫；退回 KV 期間的備份不能拿來重建', async (L, st) => {
+  const b = clean(await L.A('backup')); is('有內容的', (await L.A('rebuild', { backup: b, op: 'rebuild-0001', confirm: b.sum })).s !== 200); is('沒有變', (await L.A('state')).head, st.head);
+  await adm(L, 'freeze'); await adm(L, 'back', { op: 'back-000001' }); const c = clean(await L.A('backup')), M = await lab({ patch }); try { await M.A('install', { empty: true }); is('已退役的', (await M.A('rebuild', { backup: c, op: 'rebuild-0001', confirm: c.sum })).code, 'backup'); } finally { await M.end(); }
+});
+test('8.13 60a-6：做過的動作重試，規則不完整或讀不到時不說「好了」', async (L, st) => {
+  const a = scan(st); await L.A('do', a); await L.db.prepare('DROP TRIGGER state_nodel').run(); const r = await L.A('do', a); is('說無法核實', [r.s, r.code, r.did, r.good, r.why], [503, 'unsure', true, undefined, 'schema']); is('畫面也讀不到', (await L.A('state')).code, 'schema');
+  await L.db.prepare(SCHEMA.find(x => x.includes('state_nodel'))).run(); is('修好：還在', (await L.A('do', a)).still, 'yes'); await L.A('do', edit(await L.A('state'), 'h1', 5)); is('之後有別的修改', [(await L.A('do', a)).still, (await L.A('state')).data.swing.positions[0].shares], ['later', 5]);
+});
+test('8.14 解除封鎖要對過帳：內容不對、版本不對都不行', async (L, st) => {
+  await L.A('hush', { op: id('hush'), now: T0 }); is('停用中不能解除', (await adm(L, 'settle', { now: T1 })).code, 'frozen'); await adm(L, 'open'); const s = await L.A('state');
+  is('核對碼不對', (await adm(L, 'settle', { now: T1, sum: 'x' })).code, 'data'); await L.A('do', edit(s, 'h1', 7)); is('對帳之後又改過', (await L.A('settle', { op: id('settle'), head: s.head, sum: s.sum, now: T1 })).code, 'stale'); is('資料庫也擋當天', await op(L, { kind: 'settle', at: T0 + 60000 }), 'D1P:quiet');
+  is('資料庫也擋封鎖中的通知', await raw(L, `INSERT INTO outbox (id, kind, need, day, run, rev, made, until, status) SELECT 'x', 'exit', '{}', '2026-12-30', run, rev, 1, 2, 'wait' FROM state`), 'D1P:quiet');
+});
+
+// ── 9 KV 搬進來、退回去 ──
+const setup = async (L, n = 3) => { await L.A('install', {}); await L.kv.put('orders', ORD); await L.kv.put('swing', JSON.stringify(SWING(n))); return adm(L, 'in'); };
+test('9.1 KV 讀不到、壞掉：不搬，也不當成 0 筆', async L => {
+  await L.A('install', {}); is('沒有 swing', (await adm(L, 'in')).code, 'kv'); await L.kv.put('orders', ORD); await L.kv.put('swing', '{"positions":[{"id":"x"}],"closed":[]}');
+  is('有一筆壞', (await adm(L, 'in')).code, 'kv'); is('還是停用、版本 0', [(await L.A('state')).mode, (await L.A('state')).rev], ['frozen', 0]);
+}, { empty: true });
+test('9.2 匯入之後 KV 又被舊程式改：不切換，重新匯入才行', async L => {
+  is('匯入', (await setup(L)).s, 200); is('匯入後還是停用', (await L.A('do', sell(await L.A('state'), 'h1'))).code, 'frozen'); await L.kv.put('swing', JSON.stringify(SWING(2))); is('不切換', (await adm(L, 'golive')).code, 'kv');
+  await adm(L, 'in'); is('重新匯入後切換', (await adm(L, 'golive')).s, 200); is('2 筆', ids(await L.A('state')).length, 2);
+}, { empty: true });
+test('9.3 切換後舊程式還在寫 KV：找得出來，D1 不受影響', async (L, st) => { is('沒動', (await L.A('touched')).list, []); await L.kv.put('swing', '{}'); is('找出來', (await L.A('touched')).list, ['swing']); is('D1 不變', (await L.A('state')).head, st.head); });
+test('9.4 退回 KV：帶著 D1 期間的修改，逐項相同才退役', async (L, st) => {
+  const k0 = await L.kv.get('swing'); await L.A('do', sell(st, 'h1')); is('沒停用不能退，KV 也還沒動', [(await adm(L, 'back')).code, (await L.kv.get('swing')) === k0], ['mode', true]); await L.A('do', edit(await L.A('state'), 'h2', 500)); await adm(L, 'freeze');
+  const s = await L.A('state'), q = { op: 'back-000001', head: s.head, now: T0 }, r = await L.A('back', q), k = await L.kv.get('swing', 'json');
+  is('列出新增的動作', [r.s, r.added.map(x => x.kind)], [200, ['sell', 'edit']]); is('KV 有賣出和修改', [k.positions, k.closed.length, (await L.A('ready')).ready], [s.data.swing.positions, 1, true]);
+  const z = await L.A('state'); is('D1 退役，不能再寫、不能恢復', [z.mode, (await L.A('do', sell(z, 'h2'))).code, (await adm(L, 'open')).code], ['retired', 'frozen', 'frozen']); is('同一個動作再送：說做過了', (await L.A('back', q)).again, true);
+});
+test('9.5 退回時 KV 已被別人改過：停下來，不蓋掉', async L => { await adm(L, 'freeze'); await L.kv.put('orders', '{"at":9,"rows":[]}'); is('停', (await adm(L, 'back')).code, 'kv'); is('KV 沒被蓋、D1 還沒退役', [(await L.kv.get('orders', 'json')).at, (await L.A('state')).mode], [9, 'frozen']); });
+test('9.6 掛單表讀不到：說讀不到，不搬', async L => { await L.A('install', {}); await L.kv.put('swing', JSON.stringify(SWING(3))); const r = await adm(L, 'in'); is('擋', [r.code, /讀不到 orders/.test(r.error)], ['kv', true]); }, { empty: true });
+test('9.7 KV 改了又內容相同、只差格式：一樣要重新匯入', async L => { await setup(L); await L.kv.put('swing', JSON.stringify(SWING(3), null, 1)); is('不切換', /又被改過/.test((await adm(L, 'golive')).error), true); }, { empty: true });
+test('9.8 匯入的內容跟 KV 不一樣：逐項比對擋下來，並指出是哪一筆', async L => {
+  await setup(L); const d = (await L.A('state')).data; d.swing.positions[1].shares = 7; const data = JSON.stringify(d), sum = await sha(data);
+  await L.db.prepare('DROP TRIGGER state_guard').run(); await L.db.prepare('UPDATE state SET data = ?, sum = ?').bind(data, sum).run(); await L.db.prepare(SCHEMA.find(x => x.includes('state_guard'))).run(); is('不切換', (await adm(L, 'golive')).error, '比對不一樣，沒有切換：positions:h2');
+}, { empty: true });
+test('9.9 啟用後有修改，再匯入舊的 KV：擋下來', async (L, st) => {
+  await L.A('do', sell(st, 'h1')); await adm(L, 'freeze'); const s = await L.A('state'); is('擋', (await adm(L, 'in')).code, 'kv'); is('賣出還在', [(await L.A('state')).head, ids(await L.A('state')).length], [s.head, 2]);
+  await adm(L, 'back'); is('退回 KV 之後可以重新匯入', (await adm(L, 'in')).s, 200); is('內容還是 2 筆', ids(await L.A('state')).length, 2);
+});
+test('9.10 退回停在每一步中斷：KV 不能拿來用，用同一個動作接著做完', async (L, st) => {
+  await L.A('do', sell(st, 'h1')); await adm(L, 'freeze'); const s = await L.A('state'), q = { op: 'back-000001', head: s.head, now: T0 };
+  // 每一步都停住、放著不管（等於那個 Worker 再也沒有回來），再由另一個 Worker 重做
+  for (const g of ['leave', 'put:swing', 'put:orders', 'retire']) { const dead = L.A('back', q, '', { gate: g }); await L.hold(g); const r = await L.A('ready'), z = await L.A('state'); is(g + '：D1 獨占退回中；一開始寫 KV 就標成不能用', [z.mode, r.ready], ['leaving', g === 'leave']); L.dead = [...(L.dead || []), dead]; }
+  is('接著做完', [(await L.B('back', q)).s, (await L.A('state')).mode, (await L.A('ready')).ready, (await L.kv.get('swing', 'json')).positions.length], [200, 'retired', true, 2]);
+  for (const g of ['leave', 'put:swing', 'put:orders', 'retire']) await L.go(g); await Promise.all(L.dead); is('遲來的那幾個也沒有弄壞', [(await L.A('state')).mode, (await L.A('ready')).ready, (await L.kv.get('swing', 'json')).positions.length, await sound(L)], ['retired', true, 2, []]);
+});
+test('9.11 60a-4：退回寫到一半，插入恢復、改股數、復原、匯入、另一次退回：全部擋下', async (L, st) => {
+  const b = clean(await L.A('backup')); await L.A('do', edit(st, 'h1', 444)); const e = await L.A('state'); await adm(L, 'freeze'); const s = await L.A('state');
+  for (const [i, g] of ['leave', 'put:swing', 'put:orders', 'retire'].entries()) {
+    const slow = L.A('back', { op: 'back-000001', head: s.head, now: T0 }, '', { gate: g + '#' + i }); await L.hold(g + '#' + i); const h = await seen(L);
+    is(g + '：看過舊版本的恢復', (await L.B('open', { op: id('open'), head: s.head, sum: s.sum })).code, 'run'); is(g + '：看過新版本的恢復、復原、匯入、封鎖、另一次退回', [(await adm(L, 'open')).code, (await adm(L, 'restore', { backup: b })).code, (await adm(L, 'in')).s !== 200, (await adm(L, 'hush')).code, (await adm(L, 'back')).code], ['leaving', 'leaving', true, 'leaving', 'leaving']);
+    is(g + '：改股數', [(await L.B('do', edit(e, 'h1', 555))).code, (await L.B('do', edit(await L.A('state'), 'h1', 555))).code], ['run', 'leaving']); is(g + '：D1 沒有動', await seen(L), h); L.slow = [...(L.slow || []), slow]; if (i === 3) for (const [j, x] of ['leave', 'put:swing', 'put:orders', 'retire'].entries()) await L.go(x + '#' + j);
+  }
+  await Promise.all(L.slow); const z = await L.A('state'), k = await L.kv.get('swing', 'json'); is('最後 KV 和 D1 都是 444，已退役', [z.mode, z.data.swing.positions[0].shares, k.positions[0].shares, (await L.A('ready')).ready], ['retired', 444, 444, true]);
+});
+test('9.12 放棄之後：恢復、修改、再退回一次', async (L, st) => {
+  await L.A('do', edit(st, 'h1', 444)); await adm(L, 'freeze'); const s = await L.A('state'), slow = L.A('back', { op: 'back-000001', head: s.head, now: T0 }, '', { gate: 'put:orders' }); await L.hold('put:orders'); is('KV 已寫一半', (await L.kv.get('swing', 'json')).positions[0].shares, 444);
+  is('放棄', [(await adm(L, 'drop')).s, (await L.A('state')).mode, (await L.A('ready')).ready], [200, 'frozen', false]); await L.go('put:orders'); is('原本那次做不完', (await slow).s !== 200); is('D1 沒有退役，KV 還是不能用', [(await L.A('state')).mode, (await L.A('ready')).ready], ['frozen', false]);
+  is('恢復、改成 555', [(await adm(L, 'open')).s, (await L.A('do', edit(await L.A('state'), 'h1', 555))).s], [200, 200]); await adm(L, 'freeze'); is('不能拿一半的 KV 匯入', /可能只有一半/.test((await adm(L, 'in')).error), true); is('再退回一次', [(await adm(L, 'back')).s, (await L.kv.get('swing', 'json')).positions[0].shares, (await L.A('ready')).ready], [200, 555, true]);
+});
+test('9.13 退回寫到一半，舊程式改了 KV：停下來，不蓋掉，D1 不退役', async (L, st) => {
+  await L.A('do', edit(st, 'h1', 444)); await adm(L, 'freeze'); const s = await L.A('state'), slow = L.A('back', { op: 'back-000001', head: s.head, now: T0 }, '', { gate: 'put:orders' }); await L.hold('put:orders'); await L.kv.put('orders', '{"at":9,"rows":[]}'); await L.go('put:orders');
+  is('停', [(await slow).code, (await L.kv.get('orders', 'json')).at, (await L.A('state')).mode, (await L.A('ready')).ready], ['kv', 9, 'leaving', false]);
+});
+test('9.14 舊的「切換」晚到：不會把後來的停用打開', async (L, st) => {
+  await L.A('install', {}); await L.kv.put('orders', ORD); await L.kv.put('swing', JSON.stringify(SWING(1))); await adm(L, 'in'); const s = await L.A('state'), q = { op: id('golive'), head: s.head, now: T0 }; await adm(L, 'golive'); await adm(L, 'freeze'); is('擋', [(await L.A('golive', q)).code, (await L.A('state')).mode], ['run', 'frozen']);
+}, { empty: true });
+
+test('9.15 第一次退回卡住、被放棄，後來又退回了新內容：卡住的那個醒來不能把舊內容寫回去', async (L, st) => {
+  await L.A('do', edit(st, 'h1', 444)); await adm(L, 'freeze'); const s = await L.A('state'), q = { op: 'back-000001', head: s.head, now: T0 }, slow = L.A('back', q, '', { gate: 'put:swing' }); await L.hold('put:swing');
+  await adm(L, 'drop'); is('放棄過的編號不能再用', [(await L.B('back', q)).code, (await L.A('state')).mode], ['run', 'frozen']); await adm(L, 'open'); await L.A('do', edit(await L.A('state'), 'h1', 555)); await adm(L, 'freeze'); is('新的退回做完', (await adm(L, 'back', { op: 'back-000002' })).s, 200);
+  await L.go('put:swing'); is('舊的停下來，KV 還是 555', [(await slow).code, (await L.kv.get('swing', 'json')).positions[0].shares, (await L.A('ready')).ready], ['run', 555, true]);
+});
+test('8.16 復原後第一次計算在隔天，算到跌破：分不出新舊，只寫請核對', async (L, st) => {
+  const b = clean(await L.A('backup')); await adm(L, 'freeze'); await adm(L, 'restore', { backup: b }); await adm(L, 'open', { now: T1 }); await adm(L, 'settle', { now: T1 }); const s = await L.A('state');
+  await L.A('do', { ...scan(s, [row(P(1), { last: 80, stop: 91 }), row(P(2)), row(P(3))], { date: day2, made: T1 }), now: T1 }); await L.A('sweep', { now: T1 + MIN }); const I = await inbox(L); is('復原後第一次算就已經跌破', [I.length, act(I), /請先核對：假股1/.test(I[0] && I[0].text)], [1, 0, true]);
+});
+test('8.15 復原兩次：第二次又回到有那次修改的備份，重試要說還在', async (L, st) => {
+  const b1 = clean(await L.A('backup')), a = edit(st, 'h1', 777); await L.A('do', a); const b2 = clean(await L.A('backup')); await adm(L, 'freeze'); await adm(L, 'restore', { backup: b1 }); is('第一次復原：不在了', (await L.A('do', a)).still, 'gone');
+  await adm(L, 'restore', { backup: b2 }); is('第二次復原：又在了', [(await L.A('do', a)).still, (await L.A('state')).data.swing.positions[0].shares], ['later', 777]);
+});
+
+const Q = T.filter(([n]) => !want || want.split(',').includes(n.split(' ')[0]));
+await Promise.all(Array.from({ length: +process.env.JOBS || 3 }, async () => {
+  for (let x; (x = Q.shift());) await who.run(x[0], async () => {
+    const [n, f, o] = x, L = await lab({ patch });
+    try { await f(L, o.empty ? null : await fill(L)); is('沒有任何對外連線', L.net.n, 0); } catch (e) { bad.push(`${n}｜測具例外：${e.message}`); } finally { await L.end(); }
+  });
+}));
+console.log(`通過 ${ok}，失敗 ${bad.length}`); for (const b of bad) console.log('✗ ' + b.slice(0, 500));
+process.exit(bad.length ? 1 : 0);

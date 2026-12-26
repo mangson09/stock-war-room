@@ -66,6 +66,9 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   ok('下一次讀過還原後的持倉才解除', !E.kv.swing.positions[0].chk && E.kv.swing.positions[0].stop > 77, E.kv.swing.positions);
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
   ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
+  // 版本對不上（一邊還沒更新、Worker 退回舊版）：掃描不算也不送；Worker 說的格式跟掃描不同就停
+  { const f0 = W.default.fetch, as = v => async (q, e, c) => { const x = await f0(q, e, c); if (!new URL(q.url).pathname.endsWith('/state')) return x; const j = await x.json(); if (v === undefined) delete j.scanFmt; else j.scanFmt = v; return new Response(JSON.stringify(j)); }, no = [];
+    for (const v of [undefined, 1, 3, '2']) { E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.full = true; const b = JSON.stringify(E.kv.swing); W.default.fetch = as(v); r = await scan(E); W.default.fetch = f0; if (r.code !== 1 || !/版本對不上/.test(r.log) || JSON.stringify(E.kv.swing) !== b || E.sent.length) no.push([v, r]); } ok('新掃描遇到舊 Worker（沒寫格式、格式不同，4 種）：不掃描、不送、工作顯示失敗', !no.length, no); }
   // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
   const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);

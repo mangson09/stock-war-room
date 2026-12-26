@@ -350,6 +350,7 @@ function inSession(t, close) { return t >= close - 270 * 60000 && t < close + 24
 const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
+const SCAN_FMT = 2;      // 收盤掃描送給 Worker 的格式編號。欄位或規則一改就加 1；兩邊編號不一樣就不收、也不送，不靠「同一天換好」
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
 //   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 數字看不懂, err }；day = 這次掃描的收盤日
@@ -574,7 +575,7 @@ async function fetchLive(now0, stocks, seen = new Set(), blank = new Set()) {
 //   'open' = 今天看過行情，或第二個來源（Yahoo 加權指數）有今天的資料。確認開市之後，不會被後來較舊的結果蓋掉
 //   'wait' = 還沒到 13:20，或 13:20～13:24 還不能確定，先不吵，下一分鐘再問
 //   'unknown' = 13:25 還是不能確定。查不到、對方回錯誤、兩邊都只有以前的資料，都算不知道，不能當成休市，也不能當成沒有成交
-//   'shut' = 確認休市。現在只有週六、週日算（沒有接交易日曆，所以平日的國定假日會收到一次待核）
+//   'shut' = 確認休市：週六、週日，或平日你人工確認過、而且兩個來源都沒有今天的資料
 //   第二個來源：回傳 'today' 有今天的資料、'old' 正常回覆但只有以前的、null 查不到或回覆不正常
 async function yahooOpen(now) {
   try {
@@ -590,8 +591,9 @@ async function sourceState(env, now, fresh) {
   const T = twParts(now);
   if (T.dow < 1 || T.dow > 5) return 'shut';
   if (await seenOpen(env, now)) return 'open';
-  if (!fresh && await manShut(env, now)) return 'shut';      // 你人工確認過今天休市、也沒有看到今天的行情：安靜。看到今天的行情就照開盤處理
-  if (!fresh && (T.min < 800 || (await yahooOpen(now)) !== 'today')) return T.min < 805 ? 'wait' : 'unknown';
+  // 人工確認過今天休市，也要先問過第二個來源：主要來源空白、但第二個來源有今天的資料 = 有開盤，以證據為準（可能是按錯）
+  //   兩個來源都沒有今天的資料，才照人工確認的安靜。人工確認讀不到的，算不知道，不算休市
+  if (!fresh && (T.min < 800 || (await yahooOpen(now)) !== 'today')) return await manShut(env, now) ? 'shut' : T.min < 805 ? 'wait' : 'unknown';
   await putKV(env, 'mkt', JSON.stringify({ day: todayYmd(now), open: true })).catch(e => console.log('開盤紀錄寫不進去', errKind(e)));
   return 'open';
 }
@@ -1297,7 +1299,7 @@ const oddData = why => { const e = new Error('備份檔不能用：' + why); e.o
 function cleanData(D) {
   const bad = oddData, day = /^\d{4}-\d\d-\d\d$/, code = /^\d{4,6}[A-Z]?$/;
   if (!Array.isArray(D.positions) || !Array.isArray(D.closed) || D.positions.length > 50 || D.closed.length > 300) bad('筆數不對');
-  const NUM = ['price', 'shares', 'A', 'adj', 'sf', 'hiClose', 'stop', 'initStop', 'last', 'days', 'skip', 'unk', 'pnlPct', 'sellPrice', 'retPct', 'R', 'pnl'];
+  const NUM = ['price', 'shares', 'A', 'adj', 'sf', 'hiClose', 'stop', 'initStop', 'last', 'lp', 'days', 'skip', 'unk', 'pnlPct', 'sellPrice', 'retPct', 'R', 'pnl'];
   const ids = new Set();
   const row = (x, sold) => {
     if (!x || !/^[a-z0-9]{1,20}$/.test(x.id || '') || !code.test(x.code || '') || !day.test(x.date || '') || !(x.price > 0) || !(x.shares > 0)) bad('有一筆資料缺代號、日期、價格或股數');
@@ -1305,7 +1307,7 @@ function cleanData(D) {
     ids.add(x.id);
     const o = { id: x.id, code: x.code, name: String(x.name || x.code).slice(0, 20), mkt: x.mkt === 'otc' ? 'otc' : 'tse', date: x.date };
     for (const k of NUM) if (x[k] === null || (typeof x[k] === 'number' && isFinite(x[k]))) o[k] = x[k]; else if (x[k] !== undefined) bad('數字欄位格式不對');
-    for (const k of ['lastDate', 'brokeOn']) if (day.test(x[k] || '')) o[k] = x[k];
+    for (const k of ['lastDate', 'brokeOn', 'lt']) if (day.test(x[k] || '')) o[k] = x[k];
     if (Array.isArray(x.halts)) o.halts = x.halts.filter(d => day.test(d)).slice(-60);
     for (const k of ['trailOn', 'broke', 'expire', 'expireTomorrow', 'zero']) if (typeof x[k] === 'boolean') o[k] = x[k];
     if (x.split && x.split.s > 0 && day.test(x.split.d || '')) o.split = { d: x.split.d, s: Number(x.split.s) };
@@ -1331,7 +1333,7 @@ const LABEL = { id: '系統編號（重新登記過會不同）', code: '代號'
   b1: '第一批', b2: '第二批', keep: '保留線', stopBy: '停損看法' };
 // 每天收盤掃描重算的欄位：一樣會比、會列，但註明是自動算的
 const AUTO = { A: 'ATR', adj: '除權息換算', sf: '分割換算', hiClose: '買進後最高收盤', initStop: '初始停損', last: '最近收盤', lastDate: '最近收盤日', days: '持有天數', skip: '沒成交天數', unk: '天數待核', halts: '官方停牌日', pnlPct: '目前損益 %',
-  trailOn: '停損已上移', broke: '已跌破停損', brokeOn: '跌破那天', zero: '當天零成交', expire: '已滿期', expireTomorrow: '明天滿期', split: '減資或分割', retPct: '報酬 %', R: 'R 倍數', pnl: '損益' };
+  trailOn: '停損已上移', broke: '已跌破停損', brokeOn: '跌破那天', lt: '最後成交日', lp: '最後成交收盤', zero: '當天零成交', expire: '已滿期', expireTomorrow: '明天滿期', split: '減資或分割', retPct: '報酬 %', R: 'R 倍數', pnl: '損益' };
 const showVal = (k, v) => (v == null || v === false ? null : v === true ? '是' : k === 'mkt' ? (v === 'otc' ? '上櫃' : '上市') : k === 'stopBy' ? (v === 'close' ? '看收盤' : '看 1 小時 K') : k === 'split' ? `${v.d} 1 股變 ${v.s} 股` : k === 'halts' ? v.join('、') || null : v);
 // 兩邊都要先經過 cleanBackup。pair = 編號對不上時，改用哪個欄位找同一筆（持倉一檔只有一筆，重新登記後編號會不同）
 function diffRows(a, b, key, pair) {
@@ -1492,7 +1494,7 @@ async function swingRoute(request, url, env, cors) {
   const allow = buyAllowed(env), stopWhy = ice ? frozenMsg(ice) : lost ? lost.note + '現在不能修改持倉' : '';
   // 不開新倉期間，買進名單只剩「觀察」用的欄位：沒有限價、停損和可以買的標記，瀏覽器裡的舊網頁也叫不出買單
   const seen = sc => (!sc || (allow && !scanGaps(sc).length) ? sc : { ...sc, buyOk: false, cands: (sc.cands || []).map(c => ({ code: c.code, name: c.name, mkt: c.mkt, close: c.close, rsi2: c.rsi2, rs60: c.rs60, ttLower: c.ttLower, limit: null, stop: null, A: null, riskPct: 0 })) });
-  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: stopWhy } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: stopWhy, beatAt: ((await readBeat(env, Date.now())) || {}).at || null, beat: await jobsOf(env), posN: s.positions.length, runs: await runsView(env), okNow: okNow(s), okCopy: await okCopy(env, s), mktOpen: await seenOpen(env, Date.now()).catch(() => null), canAsk: !!env.GH_TOKEN, editLost: ((await env.KV.get('editLost', 'json').catch(() => null)) || {}).L || [], asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, prevDay: (await refRead(env, Date.now(), false)).prev, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
+  const out = async () => res({ ...s, positions: s.positions.map(p => ({ ...p, pv: posVer(p), ...(locked ? { chk: 'locked', err: stopWhy } : {}) })), scan: seen(s.scan), locked, maint: !!(ice && ice.maint), gap: !!(ice && ice.gap), why: stopWhy, beatAt: ((await readBeat(env, Date.now())) || {}).at || null, beat: await jobsOf(env), posN: s.positions.length, scanFmt: SCAN_FMT, runs: await runsView(env), okNow: okNow(s), okCopy: await okCopy(env, s), mktOpen: await seenOpen(env, Date.now()).catch(() => null), canAsk: !!env.GH_TOKEN, editLost: ((await env.KV.get('editLost', 'json').catch(() => null)) || {}).L || [], asked: await askedToday(env, s.positions), now: Date.now(), lost: await undelivered(env), watch: watchList(env), ver: VERSION, prevDay: (await refRead(env, Date.now(), false)).prev, cfg: { risk: swingRisk(env), capitalSet: parseFloat(env.CAPITAL) > 0, rule: SW, newBuys: allow } });
   // 整份讀不到：不能回 0 筆。有一筆不合格的，資料照樣給你看，但不能改
   if (request.method === 'GET' && lost && lost.why !== 'row') return res({ error: lost.note, unknown: { swing: lost.why }, ...(lost.why === 'none' ? { watch: watchList(env) } : {}), ver: VERSION, now: Date.now() }, lost.code);
   if (request.method === 'GET' && (route === 'state' || route === '')) return out();
@@ -1507,10 +1509,16 @@ async function swingRoute(request, url, env, cors) {
     if (badMade(scan.made)) return res({ ok: false, error: BAD_MADE }, 400);
     // 比現有的還舊的掃描（例如 Yahoo 半夜少了最後一天）不收，免得把新名單蓋掉、又推播舊結果
     if (s.scan && scan.date && s.scan.date && scan.date < s.scan.date) return res({ ok: false, stale: true, error: '掃描日期比現有的舊，沒有存' }, 409);
+    // 掃描程式和 Worker 是分開更新的。格式編號不一樣：整份不收，原本的持倉和結果都不動
+    if (b.fmt !== SCAN_FMT) {
+      const o = await env.KV.get('fmtBad', 'json'), day = todayYmd(Date.now());
+      if (!o || o.day !== day) await putKV(env, 'fmtBad', JSON.stringify({ day })).catch(() => {});
+      return res({ ok: false, old: true, error: '掃描程式和 Worker 的版本對不上，沒有存。兩邊要更新到同一版' }, 409);
+    }
     const again = s.scan && s.scan.date === scan.date;
     if (again && madeAt(scan.made) < madeAt(s.scan.made)) return res({ ok: false, stale: true, error: '這份比現有的更早算好，沒有存' }, 409);
     // 合格的結果另外存一份在自己的 key（ok:日期），只有合格的才會寫那裡，所以不管誰先誰後，都不會被缺資料的蓋掉。主要的那份萬一被蓋掉，healScan 會補回來
-    const held = await env.KV.get('ok:' + scan.date, 'json'), had = (again && okNow(s) && s.scan.okAt) || (held && sameVer(s, held.pvs) && held.okAt) || 0;      // 持倉已經改過的舊版本不算，不能拿來擋新的結果
+    const held = await env.KV.get('ok:' + scan.date, 'json'), had = (again && okNow(s) && s.scan.okAt) || (await goodCopy(held, scan.date) && sameSet(s, held.pvs) && held.okAt) || 0;      // 持倉已經改過的舊版本不算，不能拿來擋新的結果
     const exr = ((await env.KV.get('swingFired', 'json')) || {}).exr;
     // 先照規則把持倉寫進記憶體，再看是不是每一檔都真的寫進去了。合格的條件跟實際存進去的結果是同一件事
     const seenP = s.positions.map(p => p.id), done = applyScan(s, scan, upd, posRead, exr, await haltList(env, scan.date)), miss = scanMiss(scan, upd, posRead, posN, seenP, done);
@@ -1522,9 +1530,12 @@ async function swingRoute(request, url, env, cors) {
     // 先存、再推播：推播失敗時名單已經在了，reportRetry 會用存好的資料補送。同一天再收到，期限照第一次算
     if (!again || !s.scanAt) s.scanAt = new Date(Date.now()).toISOString();
     await swingSave(env, s, base);
+    // 今天的收盤結果本身就是開盤證據：記下來，之後的提醒不會再被「確認休市」蓋掉
+    if (scan.date === todayYmd(Date.now()) && posNum((scan.market || {}).close) && scan.market.date === scan.date && !(await seenOpen(env, Date.now()))) await putKV(env, 'mkt', JSON.stringify({ day: scan.date, open: true })).catch(() => {});
     // 主要的那份真的存好了，才另外留合格的這一份。失敗會再試兩次；還是不行，網頁的系統狀態會寫「保護副本沒有存到」（資料本身是對的，只是少一層保護）
-    for (let k = 0; scan.okAt && k < 3; k++) {
-      try { await env.KV.put('ok:' + scan.date, JSON.stringify({ okAt: scan.okAt, rid: scan.rid, pvs: scan.pvs, body: b }), { expirationTtl: 3 * 86400 }); break; }
+    const copy = scan.okAt ? await makeCopy(scan, b) : null;
+    for (let k = 0; copy && k < 3; k++) {
+      try { await env.KV.put('ok:' + scan.date, JSON.stringify(copy), { expirationTtl: 3 * 86400 }); break; }
       catch (e) { console.log('合格結果的保護副本寫不進去', errKind(e)); await new Promise(f => setTimeout(f, 1100)); }
     }
     const force = url.searchParams.get('force') === '1';
@@ -1560,7 +1571,7 @@ async function swingRoute(request, url, env, cors) {
     if (!p) return res({ error: '找不到這筆持倉' }, 400);
     if (parseFloat(b.price) > 0) p.price = parseFloat(b.price);
     if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
-    if (/^\d{4}-\d\d-\d\d$/.test(b.date || '')) p.date = b.date;
+    if (/^\d{4}-\d\d-\d\d$/.test(b.date || '') && b.date !== p.date) { p.date = b.date; delete p.expire; delete p.expireTomorrow; }      // 買進日改了，滿不滿 60 天等下一次掃描重算
     if (parseFloat(b.A) > 0) p.A = parseFloat(b.A);
     // 手動補登減資／分割：下一次收盤掃描會用它換算停損線，算出來才解除「先核對」
     const sp = parseFloat(b.splitS);
@@ -1580,6 +1591,7 @@ async function swingRoute(request, url, env, cors) {
     const d = b.date, now = Date.now(), L = await runsView(env) || [], m = (await env.KV.get('mkt', 'json')) || {};
     if (!realDay(d) || new Date(Date.parse(d)).getUTCDay() % 6 === 0 || d > todayYmd(now) || now - Date.parse(d) > 45 * 86400000) return res({ error: '日期不對，只能確認最近 45 天內的平日' }, 400);
     if (b.off !== false && ((s.scan && s.scan.date === d) || (m.day === d && m.open) || L.some(x => x.d === d && x.day === 'open'))) return res({ error: '這一天有開盤的資料，不能標成休市' }, 409);
+    if (b.off !== false && d === todayYmd(now) && (await openToday(env, now)) === 'open') { await markOpen(env, now); return res({ error: '剛剛查到今天有開盤的資料，不能標成休市' }, 409); }
     const o = (await env.KV.get('runsOff', 'json')) || {};
     if (b.off === false) delete o[d]; else o[d] = now;
     await putKV(env, 'runsOff', JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => now - Date.parse(k) < 60 * 86400000))));
@@ -1591,7 +1603,7 @@ async function swingRoute(request, url, env, cors) {
 // 今天合格的結果有沒有保護副本：true 有、false 沒有、null 今天還沒有合格的結果或讀不到
 async function okCopy(env, s) {
   if (!okNow(s) || s.scan.date !== todayYmd(Date.now())) return null;
-  try { const k = await env.KV.get('ok:' + s.scan.date, 'json'); return !!k && k.rid === s.scan.rid; } catch (e) { return null; }
+  try { const k = await env.KV.get('ok:' + s.scan.date, 'json'); return !!k && k.rid === s.scan.rid && await goodCopy(k, s.scan.date); } catch (e) { return null; }
 }
 async function runsView(env) {
   try {
@@ -1633,7 +1645,7 @@ function scanGaps(sc) { return sc && Array.isArray(sc.partial) ? sc.partial.map(
 //   ids = 存之前的持倉、done = applyScan 真的寫進去的。GitHub 說完整不算數，兩個市場的檔數和日期在這裡用同一套規則再算一次
 function scanMiss(scan, upd, posRead, posN, ids, done) {
   const L = [], mt = madeAt(scan.made), dow = new Date(Date.parse(scan.date)).getUTCDay(), m = scan.market || {};
-  if (!realDay(scan.date) || dow % 6 === 0 || !(m.close > 0) || m.date !== scan.date) L.push('大盤的日期或收盤價不對');
+  if (!realDay(scan.date) || dow % 6 === 0 || !posNum(m.close) || m.date !== scan.date) L.push('大盤的日期或收盤價不對');
   if (!(mt >= Date.parse(scan.date + 'T14:00:00+08:00'))) L.push('收盤後不到半小時就算的，收盤價可能還沒定');
   const mk = (scan.universe || {}).mk;
   if (!mk) L.push('沒有完整度紀錄');
@@ -1647,22 +1659,40 @@ function scanMiss(scan, upd, posRead, posN, ids, done) {
   }
   return L;
 }
-// 主要的那份被同時送來的缺資料結果蓋掉時，用合格的那一份補回來。持倉照版本比對：這段時間改過的那幾檔標成先核對，不會蓋掉你的修改
+// 保護副本：哪一天、合格時間、結果編號、持倉版本、整份內容，全部算進同一個檢查碼。有任何一項對不起來就整份不用
+const copySum = async k => [...await sha256(JSON.stringify([k.day, k.okAt, k.at, k.rid, k.pvs, k.body]))].map(x => x.toString(16).padStart(2, '0')).join('');
+async function makeCopy(scan, body) {
+  const k = JSON.parse(JSON.stringify({ v: 2, day: scan.date, okAt: scan.okAt, at: Date.now(), rid: scan.rid, pvs: scan.pvs, body }));
+  return { ...k, sum: await copySum(k) };
+}
+async function goodCopy(k, day) {
+  const b = k && k.body, rows = b && b.positions, V = k && k.pvs;
+  if (!b || k.v !== 2 || k.day !== day || !realDay(day) || b.fmt !== SCAN_FMT || b.date !== day || (b.market || {}).date !== day) return false;
+  const made = madeAt(b.made), on = t => Number.isInteger(t) && todayYmd(t) === day;
+  if (!on(k.okAt) || !on(k.at) || k.okAt > k.at || !on(made) || made > k.at + 60000 || !/^[0-9a-f]{8}$/.test(k.rid || '')) return false;
+  if (!Array.isArray(rows) || !V || typeof V !== 'object' || Array.isArray(V) || Object.keys(V).length !== rows.length || b.posN !== rows.length) return false;
+  if (new Set(rows.map(u => u && u.id)).size !== rows.length || !rows.every(u => u && typeof V[u.id] === 'string' && u.pv === V[u.id])) return false;
+  return k.sum === await copySum(k);
+}
+// 現在的持倉跟那一組版本完全一樣（不多、不少、沒有改過）
+const sameSet = (s, V) => !!V && Object.keys(V).length === s.positions.length && sameVer(s, V);
+// 主要的那份被同時送來的缺資料結果蓋掉時，用合格的那一份補回來。副本對不起來、或持倉後來改過：什麼都不寫，等重新掃描
 async function healScan(env, now) {
   const day = todayYmd(now), k = await env.KV.get('ok:' + day, 'json');
-  if (!k || !k.body || !(now - k.okAt > 2 * 60000)) return false;
+  if (!k || !(now - k.okAt > 2 * 60000) || !(k.at <= now) || !await goodCopy(k, day)) return false;
   const { s, base, lost } = await swingLoad(env);
   if (lost || (s.scan && (s.scan.date > day || (s.scan.date === day && okNow(s))))) return false;
+  if (!sameSet(s, k.pvs)) return false;
   const { positions: upd, posRead, posN, ...scan } = JSON.parse(JSON.stringify(k.body)), again = s.scan && s.scan.date === day;
   // 補之前照現在的持倉重新審一次，條件跟第一次收到時完全一樣。以前合格不代表現在還合格
   const ids = s.positions.map(p => p.id), done = applyScan(s, scan, upd, posRead, ((await env.KV.get('swingFired', 'json')) || {}).exr, await haltList(env, day)), miss = scanMiss(scan, upd, posRead, posN, ids, done);
-  if (miss.length && again) return false;      // 現在那份也是缺資料：不動它，等重新掃描
+  if (miss.length) return false;      // 以前合格、現在審不過：不動原本的資料，等重新掃描
   for (const x of ['okAt', 'miss', 'rid', 'pvs']) delete scan[x];
-  Object.assign(scan, miss.length ? { rid: crypto.randomUUID().slice(0, 8), miss } : { rid: k.rid, okAt: k.okAt, miss: [], pvs: pvsOf(s) });
+  Object.assign(scan, { rid: k.rid, okAt: k.okAt, miss: [], pvs: pvsOf(s) });
   s.scan = scan;
   if (!again || !s.scanAt) s.scanAt = new Date(now).toISOString();
   await swingSave(env, s, base);
-  return !miss.length;
+  return true;
 }
 // 收盤整理第一行：今天的結果是合格、延遲，還是缺資料。時間是送出這一則的時間
 function runLine(sc, good) {
@@ -1675,13 +1705,20 @@ function runLine(sc, good) {
 //   停牌要有證交所當天的公告日期、減資分割要有事件紀錄的日期，才算「這一檔已經確定今天不用算」。其他錯誤都不算
 //   u = 掃描送來的一列、p = 現在存的那筆持倉、H = Worker 自己早上抓的證交所停牌名單（沒有就是 null）
 const dayGap = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+const posNum = v => typeof v === 'number' && v > 0 && v < Infinity;
+// 現在知道的最後一次成交是哪一天（空的 = 不知道）
+const lastTrade = p => p.lt || (p.adj && p.zero !== true && p.lastDate) || '';
 function legalChk(u, p, day, H) {
-  if (u.day !== day || u.code !== p.code || !realDay(p.date) || p.date > day) return false;
-  if (u.chk === 'halt') return (p.mkt || 'tse') === 'tse' && okHalts(u, p, day) && u.halts.includes(day) && !(H && !H.has(p.code));      // 只有上市有官方公告；Worker 自己的名單說沒有停牌 = 兩邊矛盾
-  // 減資、分割：事件要在買進之後、最後一次成交之後、這次收盤以前，而且就是最近這次停牌（31 天內），還要有換算比例
-  return u.chk === 'split' && realDay(u.ev) && realDay(u.evl) && p.date <= u.evl && u.evl < u.ev && u.ev <= day && dayGap(u.ev, day) <= 31 && Number.isFinite(u.evs) && u.evs > 0 && u.evs !== 1;
+  if (u.day !== day || u.code !== p.code || !realDay(p.date) || p.date > day || (u.halts !== undefined && !trueHalts(u, p, day, H))) return false;
+  if (u.chk === 'halt') return trueHalts(u, p, day, H) && u.halts.includes(day);
+  // 減資、分割：說的最後成交日不能比已經知道的還早（持倉後來有成交 = 互相矛盾）；事件要在買進之後、最後一次成交之後、這次收盤以前，而且就是最近這次停牌（31 天內），還要有換算比例
+  return u.chk === 'split' && realDay(u.ev) && realDay(u.evl) && p.date <= u.evl && u.evl >= lastTrade(p) && u.evl < u.ev && u.ev <= day && dayGap(u.ev, day) <= 31 && Number.isFinite(u.evs) && u.evs > 0 && u.evs !== 1;
 }
 const okHalts = (u, p, day) => Array.isArray(u.halts) && u.halts.length > 0 && u.halts.length <= 60 && new Set(u.halts).size === u.halts.length && u.halts.every(d => realDay(d) && d >= p.date && d <= day && new Date(Date.parse(d)).getUTCDay() % 6 !== 0);
+// 停牌日期有沒有證據：只有上市有官方公告。以前驗過存下來的，或今天的、而且 Worker 自己抓的證交所名單也有。名單沒抓到（null）= 沒有證據
+//   那天已經有成交的，不能說整天停牌
+const trueHalts = (u, p, day, H) => okHalts(u, p, day) && u.halts.every(d => (p.halts || []).includes(d) || (d === day && (p.mkt || 'tse') === 'tse' && !!H && H.has(p.code)))
+  && !(u.halts.includes(day) && ((!u.err && u.zero !== true) || lastTrade(p) === day));
 // 這一列能不能寫進持倉？回傳原因（空的 = 可以）。先全部檢查完才寫，任何一項不對，原本的持倉資料一個字都不動
 function badRow(u, p, day) {
   const pos = k => Number.isFinite(u[k]) && u[k] > 0, int = (k, a) => Number.isInteger(u[k]) && u[k] >= a, yes = k => typeof u[k] === 'boolean';
@@ -1693,8 +1730,30 @@ function badRow(u, p, day) {
   if (u.stop < u.initStop || (!u.zero && u.last > u.hiClose + 0.011)) return '停損線或最高收盤價對不起來';
   if (!u.zero && u.broke !== (u.last < u.stop)) return '收盤價跟「跌破停損」對不起來';
   if (u.broke ? !(realDay(u.brokeOn) && u.brokeOn >= p.date && u.brokeOn <= day) : u.brokeOn != null) return '跌破的日期對不起來';
-  if (u.halts !== undefined && !okHalts(u, p, day)) return '停牌日期對不起來';
+  if (u.trailOn !== undefined && !yes('trailOn')) return '天數或狀態不完整';
   return '';
+}
+// 跟原本的持倉、停牌名單對不對得起來（u 已經換算好、badRow 也過了）。停損線只升不降、舊的跌破不能無故消失、沒有成交就沒有新的跌破
+function badPast(u, p, day, H) {
+  if (u.halts !== undefined && !trueHalts(u, p, day, H)) return '停牌日期沒有證據，或跟成交對不起來';
+  if (!u.zero && (p.mkt || 'tse') === 'tse' && H && H.has(p.code)) return '證交所公告今天停牌，資料卻說有成交';
+  const k = u.adj / (p.adj || 1), was = (p.stop || 0) * k, kept = p.broke === true ? p.brokeOn || p.lastDate : '', known = lastTrade(p);
+  if (u.stop < was - (Math.abs(k - 1) < 1e-9 ? 1e-9 : was * 1e-5)) return `停損線比原本的 ${px(was)} 低`;
+  if (p.expire === true && !u.expire) return `原本已經滿 ${SW.maxDays} 天，這次的天數卻不到`;
+  if (!u.zero) {
+    if ((u.lt !== undefined && u.lt !== day) || (u.lp !== undefined && u.lp !== u.last)) return '最後成交日跟今天的成交對不起來';
+    return u.broke && u.brokeOn !== (kept || day) ? '跌破的日期跟原本的紀錄不一樣' : '';
+  }
+  // 整天零成交：沒有新的收盤價，不會有「今天跌破」
+  if (known === day) return '今天已經有成交的紀錄，這次卻說零成交';
+  const told = u.lt !== undefined || u.lp !== undefined;
+  if (told && !(realDay(u.lt) && u.lt < day && posNum(u.lp) && u.lt >= known)) return '最後一次成交的日期或價格對不起來';
+  if (told && u.lt > known && u.lt >= p.date) {      // 晚報的歷史成交（例如那天掃描沒有跑）：要有那天的日期和收盤價，跌破也算那一天的
+    if (u.broke !== (u.lp < u.stop)) return '最後一次成交的收盤價跟「跌破停損」對不起來';
+    return u.broke && u.brokeOn !== (kept || u.lt) ? '跌破的日期跟最後一次成交對不起來' : '';
+  }
+  if (u.broke !== !!kept || (kept && u.brokeOn !== kept)) return kept ? '今天沒有成交，原本的跌破提醒不能取消或改日期' : '今天沒有成交，不會有新的跌破';
+  return p.last > 0 && p.adj && Math.abs(k - 1) < 1e-9 && Math.abs(u.last - p.last) > 0.011 ? '今天沒有成交，收盤價卻變了' : '';
 }
 function applyScan(s, scan, upd, posRead, exr, H) {
   const done = [], ids = (upd || []).map(u => u && u.id);
@@ -1704,23 +1763,33 @@ function applyScan(s, scan, upd, posRead, exr, H) {
   for (const p of s.positions) {      // 這次掃描沒有回報的持倉：標出來，不要讓舊的停損線看起來像今天的
     if (!(upd || []).some(u => u.id === p.id) && (posRead === false || (p.lastDate && p.lastDate < scan.date))) hold(p, 'stale', posRead === false ? `${scan.date} 的收盤掃描讀不到持倉，停損線沒有更新` : `${scan.date} 的收盤掃描沒有更新到這檔`);
   }
-  for (const u of upd || []) {
+  for (const row of upd || []) {
+    let u = row;
     const p = u && s.positions.find(x => x.id === u.id);
     if (!p) continue;
     const odd = why => { if (!swingChk(p)) hold(p, 'data', `這次算出來的資料不能用（${why}），停損線沒有更新`); };      // 原本就有的警告留著，不換成別的
     if (ids.filter(x => x === u.id).length > 1) { odd('同一筆送來兩次'); continue; }
     if (posRead === false) { hold(p, 'stale', `${scan.date} 的收盤掃描讀不到持倉，停損線沒有更新`); continue; }
-    const mine = u.pv === posVer(p), halts = okHalts(u, p, scan.date) ? u.halts.slice().sort() : null;      // 官方確認過停牌的日子，之後重算天數要用。日期不對的一筆都不收
+    const mine = u.pv === posVer(p), halts = mine && trueHalts(u, p, scan.date, H) ? [...new Set([...(p.halts || []), ...u.halts])].filter(d => d >= p.date).sort().slice(-60) : null;      // 驗過的官方停牌日，之後重算天數要用。沒有證據的一筆都不收
     if (u.err) {
       const legal = p.chk !== 'restored' && mine && legalChk(u, p, scan.date, H);
       hold(p, ['split', 'jump', 'halt', 'data', 'stale'].includes(u.chk) ? u.chk : 'data', String(u.err).slice(0, 200));
-      if (halts && mine) p.halts = halts;
+      if (halts && (u.chk !== 'halt' || legal)) p.halts = halts;
       if (legal) done.push(u.id);
       continue;
     }   // 舊的跌破、到期紀錄留著，畫面和推播以「先核對」優先
-    if (u.pv ? u.pv !== posVer(p) : p.chk === 'restored') { hold(p, 'stale', '掃描途中這檔的紀錄改過，停損線等下一次掃描重算'); continue; }
+    if (!mine) { hold(p, 'stale', u.pv ? '掃描途中這檔的紀錄改過，停損線等下一次掃描重算' : '這次算出來的資料沒有寫是照哪一版持倉算的，停損線沒有更新'); continue; }
     if (u.lastDate !== scan.date) { hold(p, 'stale', u.lastDate ? `日線日期是 ${u.lastDate}，跟掃描日 ${scan.date} 不一樣，停損線沒有更新` : '日線沒有日期，停損線沒有更新'); continue; }
-    const wrong = badRow(u, p, scan.date);
+    // 先在副本上換算、檢查完（格式、日期、版本、原本的停損線、跌破紀錄），全部通過才一次寫進去。沒過的只標待核，原本的數字和提醒都不動
+    const w0 = badRow(u, p, scan.date);
+    if (w0) { odd(w0); continue; }
+    // 盤中證交所已看到今天除權息，但 Yahoo 的還原價還沒更新（比例跟上次一樣）→ 這裡先換算，免得誤判跌破停損
+    const x = exr && exr.day === scan.date && exr.ids[u.id];
+    if (posNum(x) && x !== 1 && p.adj && Math.abs(u.adj / p.adj - 1) < 0.001 && p.lastDate < u.lastDate) {
+      u = { ...u, adj: u.adj * x, stop: ceilTick(u.stop * x), initStop: ceilTick(u.initStop * x), hiClose: Math.max(Math.round(u.hiClose * x * 100) / 100, u.zero ? 0 : u.last), ...(u.zero && u.lp !== undefined ? { lp: Math.round(u.lp * x * 100) / 100 } : {}) };
+      if (!u.zero) { u.broke = u.last < u.stop; delete u.brokeOn; if (u.broke) u.brokeOn = p.broke === true ? p.brokeOn || p.lastDate : scan.date; }
+    }
+    const wrong = badRow(u, p, scan.date) || badPast(u, p, scan.date, H);
     if (wrong) { odd(wrong); continue; }
     // 已經在待核的，資料一定要是「最近一個已收完的交易日」才解除。整批停在前一天、休市或盤中算的都不算
     if (p.chk && scan.date !== okDay) { hold(p, p.chk, `這次掃描的資料只到 ${scan.date}，不能確認是最新的收盤，繼續待核（連假期間會多等幾天）`); continue; }
@@ -1731,17 +1800,13 @@ function applyScan(s, scan, upd, posRead, exr, H) {
       && [['last'], ['stop'], ['hiClose'], ['days'], ['adj', 1], ['sf', 1], ['skip', 0], ['unk', 0], ['expire', false], ['expireTomorrow', false], ['trailOn', false]].some(([k, d]) => (p[k] ?? d) !== (u[k] ?? d))) { hold(p, 'stale', `${scan.date} 的資料重算之後跟原本不一樣，也不是最近一次收盤，停損線等下一次掃描重算`); continue; }
     delete p.err; delete p.chk; delete p.rs;
     if (halts) p.halts = halts;
-    // 盤中證交所已看到今天除權息，但 Yahoo 的還原價還沒更新（比例跟上次一樣）→ 這裡先換算，免得誤判跌破停損
-    const x = exr && exr.day === scan.date && exr.ids[u.id];
-    if (x && u.adj && p.adj && Math.abs(u.adj / p.adj - 1) < 0.001 && p.lastDate < u.lastDate)
-      Object.assign(u, { adj: u.adj * x, stop: ceilTick(u.stop * x), initStop: ceilTick(u.initStop * x), hiClose: Math.round(u.hiClose * x * 100) / 100 });
-    // 停損線「只升不降」由掃描程式負責（除權息時會跟著換算變低，所以這裡不能再跟舊的比大小）
-    const stop = u.adj ? u.stop : Math.max(p.stop || 0, u.stop);
-    Object.assign(p, { A: p.A || u.A, adj: u.adj || 1, hiClose: u.hiClose, stop, initStop: u.initStop, trailOn: u.trailOn,
-      last: u.last, lastDate: u.lastDate, days: u.days, skip: u.skip || 0, unk: u.unk || 0, sf: u.sf || 1, ...(u.zero === true ? { zero: true, broke: u.broke === true } : { zero: false, broke: u.last < stop }), expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct });
+    // 最後一次成交是哪一天、收多少：今天有成交就是今天；沒有就用這次報來的，再沒有就留原本知道的
+    const T = !u.zero ? { lt: scan.date, lp: u.last } : u.lt ? { lt: u.lt, lp: u.lp } : p.lt ? { lt: p.lt, lp: p.lp } : lastTrade(p) ? { lt: p.lastDate, lp: p.last } : {};
+    Object.assign(p, { A: p.A || u.A, adj: u.adj, hiClose: u.hiClose, stop: u.stop, initStop: u.initStop, trailOn: u.trailOn, last: u.last, lastDate: u.lastDate, days: u.days, skip: u.skip, unk: u.unk, sf: u.sf,
+      zero: u.zero, broke: u.broke, expire: u.expire, expireTomorrow: u.expireTomorrow, pnlPct: u.pnlPct, ...T });
     // 跌破是哪一天的收盤：還沒處理完的，一直寫原來那一天，不會變成今天新的跌破
-    if (p.broke) p.brokeOn = realDay(u.brokeOn) && u.brokeOn <= u.lastDate ? u.brokeOn : u.lastDate; else delete p.brokeOn;
-    if (mine) done.push(u.id);      // 真的寫進持倉、而且是照現在這個版本算的，才算「有算出來」
+    if (p.broke) p.brokeOn = u.brokeOn; else delete p.brokeOn;
+    done.push(u.id);      // 真的寫進持倉、而且是照現在這個版本算的，才算「有算出來」
   }
   return done;
 }
@@ -1752,7 +1817,7 @@ function daysText(p) {
   return `第 ${p.days} 天${no ? `，另有 ${no} 天停牌或沒成交，不算` : ''}${unk ? `，${unk} 天待核` : ''}${cal > 0 ? `，日曆 ${cal} 天` : ''}`;
 }
 // 收盤跌破的寫法。不是最近這一天才跌破的，寫出原本是哪一天
-function brokeTxt(p) { const on = p.brokeOn && p.brokeOn !== p.lastDate; return `收盤跌破停損線 ${px(p.stop)}${on ? `（${p.brokeOn.slice(5).replace('-', '/')} 就跌破了，還沒處理${p.zero ? `；${p.lastDate.slice(5).replace('-', '/')} 整天沒有成交` : ''}）` : ''}`; }
+function brokeTxt(p) { const on = p.brokeOn && p.brokeOn !== p.lastDate; return `收盤跌破停損線 ${px(p.stop)}${on ? `（${p.brokeOn.slice(5).replace('-', '/')} 就跌破了，還沒處理${p.zero ? `；${p.lastDate.slice(5).replace('-', '/')} 整天沒有成交${p.lt && p.lp ? `，最後成交 ${p.lt.slice(5).replace('-', '/')} 收 ${px(p.lp)}` : ''}` : ''}）` : ''}`; }
 function swingChk(p) { return p.chk || (/減資|分割/.test(p.err || '') ? 'split' : null); }
 function swingChkLines(P) {
   const C = P.filter(swingChk);
@@ -1962,12 +2027,17 @@ async function closeRun(env, now, J = NOJ) {
   try { await healScan(env, now); } catch (e) { J.fail(); console.log('合格的結果補不回去，下次再試', errKind(e)); }
   const { s, lost } = await swingLoad(env), sc = s.scan && s.scan.date === today ? s.scan : null, man = ((await env.KV.get('runsOff', 'json')) || {})[today];
   if (r.day !== 'open' && (sc || await seenOpen(env, now))) r.day = 'open';
+  // 人工確認過休市、但還沒有開盤證據：要跳過任何一次掃描或警告之前，先查兩個來源。查到有開盤就以證據為準，並留下更正紀錄
+  const asks = Object.values(ASK_AT).some(([a, z]) => T.min >= a && T.min < z) || (T.min >= 910 && T.min < 920);
+  if (man && r.day !== 'open' && asks && (await openToday(env, now)) === 'open') { r.day = 'open'; await markOpen(env, now); }
+  if (man && r.day === 'open' && !r.over) r.over = { at: now, man };
   // 以前不能確認的日子，後來看到那天的收盤結果或日線 → 改成有開盤，並留下是什麼時候、憑什麼改的。當時有沒有警告、幾點送到，都不動
   const doubt = L.filter(x => x.day !== 'open' && now - Date.parse(x.d) < 8 * 86400000);
   if (doubt.length) {
     const Y = T.min === 880 ? await yahooDays(now) : [];
     for (const x of doubt) { const by = s.scan && s.scan.date === x.d ? 'scan' : Y.includes(x.d) ? 'daily' : ''; if (by) Object.assign(x, { day: 'open', fixed: { at: now, by } }); }
   }
+  if (T.min >= 910 && !sc && ((await env.KV.get('fmtBad', 'json')) || {}).day === today) r.old = 1; else delete r.old;
   if (sc) { if (okNow(s)) r.calc = sc.okAt; if (sc.miss && sc.miss.length) r.miss = sc.miss.length; else delete r.miss; }
   const push = await env.KV.get('swingPush', 'json'), fix = await env.KV.get('fixPush', 'json');
   const got = p => p && String(p.id).slice(0, 10) === today && p.status === 'sent' && p.okAt > 0 && !p.late;
@@ -2009,6 +2079,7 @@ async function yahooDays(now) {
     return (x.timestamp || []).filter((t, i) => c[i] > 0 && okTime(t * 1000, now)).map(t => todayYmd(t * 1000));
   } catch (e) { return []; }
 }
+const markOpen = async (env, now) => { if (!(await seenOpen(env, now))) await putKV(env, 'mkt', JSON.stringify({ day: todayYmd(now), open: true })).catch(e => console.log('開盤紀錄寫不進去', errKind(e))); };
 // 今天有沒有開盤：'open' 有、'old' 兩個來源都正常回覆但只有以前的、'?' 不能確認
 async function openToday(env, now) {
   if (await seenOpen(env, now)) return 'open';
@@ -2025,7 +2096,7 @@ async function openToday(env, now) {
 function runText(env, now, r, s, lost, sc, push) {
   const n = Object.values(r.ask).filter(x => x[1]).length, hm = new Date(now + 8 * 3600000).toISOString().slice(11, 16), md = r.d.slice(5).replace('-', '/');
   const p = push && push.id === r.d ? push : null, unsure = p && (p.unsure || p.status === 'unknown' || p.status === 'sending');
-  const why = lost ? lost.note : sc ? `結果已經存好${sc.miss && sc.miss.length ? `（缺資料：${sc.miss.join('、')}）` : ''}，但${p && p.status === 'void' ? '那是停用之前算的，收盤報告已經作廢，不會補送' : unsure ? '不確定收盤報告有沒有送到，可能已經收到，也可能沒有' : '收盤報告沒有送成功'}。請直接看波段帳頁。` : !env.GH_TOKEN ? 'Worker 沒有設定 GH_TOKEN，不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程。' : r.why ? `請 GitHub 掃描沒有成功（${r.why}）。` : n ? `已經請 GitHub 掃描 ${n} 次，還沒有送回結果。` : '今天還沒有叫過 GitHub 掃描。';
+  const why = lost ? lost.note : r.old && !sc ? '掃描程式和 Worker 的版本對不上，送來的結果沒有收。兩邊要更新到同一版。' : sc ? `結果已經存好${sc.miss && sc.miss.length ? `（缺資料：${sc.miss.join('、')}）` : ''}，但${p && p.status === 'void' ? '那是停用之前算的，收盤報告已經作廢，不會補送' : unsure ? '不確定收盤報告有沒有送到，可能已經收到，也可能沒有' : '收盤報告沒有送成功'}。請直接看波段帳頁。` : !env.GH_TOKEN ? 'Worker 沒有設定 GH_TOKEN，不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程。' : r.why ? `請 GitHub 掃描沒有成功（${r.why}）。` : n ? `已經請 GitHub 掃描 ${n} 次，還沒有送回結果。` : '今天還沒有叫過 GitHub 掃描。';
   return [`⚠️【波段帳・收盤結果：延遲】到 ${hm} ${sc ? `還沒有確認送到今天（${md}）的收盤報告。` : `還沒有今天（${md}）的收盤掃描結果。`}`, '・' + why, ...(r.day !== 'open' ? ['・' + MAYBE_HOLIDAY, '・如果今天真的休市，可以到首頁的系統狀態按「確認休市」。'] : []),
     '', `沒有收到結果，不代表沒有要賣的。${s.positions.length && !sc ? '持倉的停損線還是上一次算的，請到券商 App 對照收盤價。' : ''}`, sc ? (p && (p.status === 'void' || p.status === 'stop') ? '' : '收盤報告會自動再試，試到上限為止。') : '結果到了會自動送出收盤報告。要自己跑：https://github.com/' + SWING_WORKFLOW + ' → Run workflow。', DISCLAIMER].join('\n');
 }

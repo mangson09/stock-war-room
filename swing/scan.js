@@ -20,7 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const TT = require('../tt.js');
-const { dayState, tradedOf, dayCount, gapsOf, beatJudge } = require('../states.js');      // 共用狀態表：一天算不算、心跳正不正常，都用同一份
+const { dayState, tradedOf, dayCount, SCAN_FMT, gapsOf, beatJudge } = require('../states.js');      // 共用狀態表：一天算不算、心跳正不正常，都用同一份
 
 const WORKER = (process.env.WORKER_URL || 'https://stock-proxy.mangshin.workers.dev').replace(/\/+$/, '');
 const KEY = process.env.WAR_KEY || '';
@@ -50,7 +50,7 @@ async function getJson(url, opt = {}, tries = 3) {
   let last;
   for (let k = 0; k < tries; k++) {
     try {
-      const r = await fetch(url, { ...opt, headers: { ...UA, ...(opt.headers || {}) } });
+      const r = await fetch(url, { signal: AbortSignal.timeout(90000), ...opt, headers: { ...UA, ...(opt.headers || {}) } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return await r.json();
     } catch (e) { last = e; if (/HTTP 40[134]/.test(String(e))) break; await sleep(1200 * (k + 1)); }
@@ -300,10 +300,10 @@ function updatePos(p, bars, mDays, halt, exTrd) {
   //   最後一次有成交的那天還沒被掃描過（例如那天掃描沒跑），才用那天的收盤判斷，日期也是那一天
   const lt1 = [...bars].reverse().find(b => !b.idle && !b.noVol), on1 = lt1 ? ymd(lt1.t) : '', kept = p.broke === true ? p.brokeOn || p.lastDate : '';
   const seen1 = !!p.adj && p.lastDate >= on1, broke = last.idle ? (seen1 ? !!kept : !!lt1 && lt1.c * g < stop) : last.raw < stop;
-  const brokeOn = !broke ? null : last.idle && !seen1 ? on1 : kept || ymd(last.t);
+  const brokeOn = !broke ? null : kept || (last.idle ? on1 : ymd(last.t));
   return {
     id: p.id, code: p.code, A, adj: Math.round(adj * 1e6) / 1e6, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
-    last: r2(last.raw), lastDate: ymd(last.t), days, skip: Math.max(0, skip), unk, ...H, sf: splitAfter(bars[k0].t), broke, ...(broke ? { brokeOn } : {}), zero: !!last.idle, expire: dayCount({ days }, RULE.maxDays) === 'due', expireTomorrow: days === RULE.maxDays - 1,
+    last: r2(last.raw), lastDate: ymd(last.t), days, skip: Math.max(0, skip), unk, ...H, sf: splitAfter(bars[k0].t), broke, ...(broke ? { brokeOn } : {}), zero: !!last.idle, ...(lt1 ? { lt: on1, lp: r2(lt1 === last ? last.raw : lt1.c * g) } : {}), expire: dayCount({ days }, RULE.maxDays) === 'due', expireTomorrow: days === RULE.maxDays - 1,
     pnlPct: r2((last.raw * splitAfter(bars[k0].t) / p.price - 1) * 100),
   };
 }
@@ -330,6 +330,8 @@ async function main() {
       if ('beat' in j) { beat = beatJudge(j.beat, Date.now(), { ver: j.ver, maint: !!j.maint }); console.log('Worker 心跳：' + beat.text); if (beat.level === 'bad') process.exitCode = 1; }
       if (j.watch) { HOLD = j.watch.list.map(s => [s.code, s.name, s.mkt]); holdErr = !HOLD.length ? '監控名單還沒設定' : j.watch.bad.length ? '監控名單有看不懂的' : ''; }
       if (j.locked) { console.log('Worker 現在停用中或剛恢復，這次不掃描'); process.exitCode = 1; return; }
+      // 格式編號跟 Worker 不一樣（一邊還沒更新、或 Worker 退回舊版）：不算也不送，免得把看不懂的東西寫進持倉
+      if (j.scanFmt !== SCAN_FMT) { console.log('掃描程式和 Worker 的版本對不上，這次不掃描。兩邊要更新到同一版'); process.exitCode = 1; return; }
       // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
       // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
       if (process.env.SCHEDULED === '1' && (j.scan && j.scan.miss && lastScan === today ? j.scan.okAt : j.pushed === today || (j.ver && lastScan === today))) {
@@ -436,7 +438,7 @@ async function main() {
   const partial = gapsOf(mk, mDate, cov);
   if (partial.length) console.log('⚠ 這次的名單不完整：' + partial.join('；'));
   const out = {
-    v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
+    v: 1, fmt: SCAN_FMT, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
     universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size, want: all.length, tse: mk.tse.n, otc: mk.otc.n, mk: Object.fromEntries(['tse', 'otc'].map(k => [k, { ...mk[k], date: mk[k].date || '', ...(mk[k].err ? { err: 1 } : {}), ...cov[k] }])) }, ...(partial.length ? { partial } : {}),
     cands, nearMiss, positions: posUpd, posRead, ...(posN === null ? {} : { posN }), hold, ...(holdErr ? { holdErr } : {}), secs: Math.round((Date.now() - t0) / 1000),
   };
@@ -452,7 +454,7 @@ async function main() {
   if (KEY) {
     const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
     const a = await r.json().catch(() => ({}));
-    console.log('送到 Worker：HTTP', r.status, a.kept ? '已經有合格的結果，這份缺資料，沒有存' : a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
+    console.log('送到 Worker：HTTP', r.status, a.kept ? '已經有合格的結果，這份缺資料，沒有存' : a.old ? '版本對不上，沒有存' : a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }

@@ -108,6 +108,10 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   t = await now6('15:30', { okCopy: false }); ok('保護副本沒存到：寫出來，不是綠燈', /合格結果的保護副本：沒有存到/.test(t) && !/🟢 系統正常/.test(t), t);
   t = await now6('11:00', { scan: scan(), mktOpen: false, runs: day3 }, 'maybe-off'); ok('今天 11:00 還沒看到開盤：可以先確認休市', /還沒有看到今天開盤的行情/.test(t) && /確認休市/.test(t), t);
   t = await now6('11:00', { scan: scan(), mktOpen: true, runs: day3 }); ok('已經看到開盤：不出現休市按鈕', !/確認休市/.test(t), t);
+  const r58 = o => ({ runs: [...day3, { d: '2026-12-22', day: 'open', ask: {}, ...o }], scan: scan() });
+  t = await now6('14:50', r58({ man: T('10:02'), over: { at: T('14:40'), man: T('10:02') } }), 'over'); ok('誤按休市、後來看到開盤：寫出已改回開盤，不寫「你確認過今天休市」', /你在 10:02 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤/.test(t) && !/你確認過今天休市/.test(t), t);
+  t = await now6('15:16', r58({ old: 1, warn: 1, told: T('15:10') }), 'fmt'); ok('掃描和 Worker 版本對不上：紅燈、寫出原因', /系統異常/.test(t) && /版本對不上，今天送來的結果沒有收/.test(t), t);
+  t = await one('swing.html', { st: st({ scan: scan({ date: '2026-12-22' }), positions: [pos({ last: 85, lastDate: '2026-12-22', zero: true, broke: true, brokeOn: '2026-12-21', lt: '2026-12-21', lp: 85, stop: 90 })] }) }, 'body'); ok('零成交、舊跌破還在：波段帳頁寫原本那天', /12\/21 起/.test(t) && !/跌破停損（12\/22/.test(t), t.slice(0, 400));
   t = await now6('11:00', { scan: scan(), mktOpen: null, runs: day3 }); ok('開盤紀錄讀不到：不猜', !/還沒有看到今天開盤/.test(t), t);
   x = await open('index.html', { now: T('15:30'), st: st({ now: T('15:30'), beat: beat(T('15:30')), canAsk: false, editLost: [{ at: T('14:47'), do: 'sell', code: '9999', name: '範例甲' }], runs: [...day3, { d: '2026-12-22', day: 'unk', ask: {}, warn: 1, told: T('15:10') }] }) }, 'dayoff'); t = await x.text('#health'); let off = null; x.p.on('request', q => { if (q.method() === 'POST' && /closed/.test(q.url())) off = JSON.parse(q.postData()); });
   await x.p.click('.day-off'); await x.p.waitForTimeout(200); ok('不能確認的那天列出來，按「確認休市」送出那一天的日期', /12\/22：行情來源沒有這一天的資料/.test(t) && /不能確認是不是休市 1 天/.test(t) && off && off.date === '2026-12-22' && !x.errs.length, [t, off, x.errs]);

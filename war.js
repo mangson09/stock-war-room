@@ -169,6 +169,8 @@
         if (s.okCopy === false) add('unknown', '合格結果的保護副本', '沒有存到。結果本身是對的，但萬一被別的寫入蓋掉，就沒有備份可以補回來');
         if (wd && s.mktOpen === false && (s.positions || []).length && now >= due - 315 * 60000 && now < due && !(r && (r.man || r.day === 'open')) && !s.runs.some(x => x.d === day && x.man)) L.push({ level: 'info', name: md(day), text: '還沒有看到今天開盤的行情。確定今天休市的話可以先按，今天就不會再推播行情待核；之後看到今天的成交，會自動改回開盤', off: day });
         add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個平日（確認有開盤 ${q.open} 天${q.unk ? `、不能確認是不是休市 ${q.unk} 天` : ''}${q.gap ? `、沒有紀錄 ${q.gap} 天` : ''}）：15:15 前有明確通知 ${q.told} 天（包含延遲和缺資料的警告），15:15 前送到合格結果 ${q.ok} 天` : ''}`);
+        if (r && r.over) add('info', md(day), `你在 ${t(r.over.man)} 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤，提醒和掃描照常`);
+        if (r && r.old) add('bad', '收盤掃描的版本', '掃描程式和 Worker 的版本對不上，今天送來的結果沒有收。兩邊要更新到同一版');
         for (const x of q.days.filter(x => x.st !== 'open')) L.push({ level: 'unknown', name: md(x.d), text: x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市', off: x.d });
       }
       if ('canAsk' in s && !s.canAsk) add('bad', '主動觸發', 'Cloudflare 沒有設定 GH_TOKEN，Worker 不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程（可能晚好幾個小時）');
@@ -206,7 +208,7 @@
   // 確定有成交的天數還沒滿 60，加上待核的天數才滿：只能請人核對
   function dueMaybe(p, lv) { return root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
   // 收盤跌破的寫法，跟 worker.js 的 brokeTxt 同一個意思
-  function brokeTxt(p) { return `收盤跌破停損線 ${px(p.stop)}${p.brokeOn && p.brokeOn !== p.lastDate ? `（${md(p.brokeOn)} 就跌破了，還沒處理${p.zero ? `；${md(p.lastDate)} 整天沒有成交` : ''}）` : ''}`; }
+  function brokeTxt(p) { return `收盤跌破停損線 ${px(p.stop)}${p.brokeOn && p.brokeOn !== p.lastDate ? `（${md(p.brokeOn)} 就跌破了，還沒處理${p.zero ? `；${md(p.lastDate)} 整天沒有成交${p.lt && p.lp ? `，最後成交 ${md(p.lt)} 收 ${px(p.lp)}` : ''}` : ''}）` : ''}`; }
 
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {

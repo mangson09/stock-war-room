@@ -57,15 +57,15 @@ async function go(E, now, fn) {
 // 收盤掃描每一列一定會送的欄位。測試裡省略沒寫的，照正式掃描（scan.js 的 updatePos）的算法補上；有寫的（包括故意寫錯的）一個字都不改。要測「真的少欄位」就加 raw: true
 function fullScan(b, positions = []) {
   if (!b || !Array.isArray(b.positions) || b.raw) { if (b) delete b.raw; return b; }
-  return { ...b, positions: b.positions.map(u => {
+  return { ...('fmt' in b ? {} : { fmt: 2 }), ...b, positions: b.positions.map(u => {
     const p = u && positions.find(x => x.id === u.id);
     if (!p) return u;
-    const r = { code: p.code, day: b.date, pv: undefined, ...u };
+    const r = { code: p.code, day: b.date, pv: [p.date, p.price, p.shares, p.A ?? '', p.split ? p.split.d + ':' + p.split.s : '', p.rs || ''].join('|'), ...u };
     if (u.err || u.chk) return r;
     const d = { A: 4, adj: 1, sf: 1, hiClose: Math.max(105, u.last || 0), initStop: u.stop, skip: 0, unk: 0, zero: false, ...r }, x = k => { if (d[k] === undefined) delete d[k]; };
     ['pv'].forEach(x);
     if (d.broke === undefined) d.broke = d.last < d.stop;
-    if (d.broke === true && !('brokeOn' in d)) d.brokeOn = d.lastDate;
+    if (d.broke === true && !('brokeOn' in d)) d.brokeOn = p.broke === true ? p.brokeOn || p.lastDate : d.lastDate;
     if (d.expire === undefined) d.expire = d.days >= 60;
     if (d.expireTomorrow === undefined) d.expireTomorrow = d.days === 59;
     if (d.pnlPct === undefined) d.pnlPct = Math.round((d.last * d.sf / p.price - 1) * 10000) / 100;

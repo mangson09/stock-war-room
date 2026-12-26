@@ -117,7 +117,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   ok('掃描漏了這檔：標成先核對', env.kv.swing.positions[0].chk === 'stale' && /沒有更新到這檔/.test(cap[2]), cap[2]);
   env = env0({ closed: [], positions: [P({ last: 100, stop: 90 })] });
   const old = up({ days: 12 }); delete old.sf; delete old.skip;
-  await post(env, 'ingest', { ...scan([old]), raw: true });
+  await post(env, 'ingest', { ...scan([{ ...old, pv: ['2026-10-01', 100, 777, 4, '', ''].join('|') }]), fmt: 2, raw: true });
   ok('少欄位的舊版掃描：不寫進持倉，標成先核對，原本的數字不動', env.kv.swing.positions[0].days === 10 && env.kv.swing.positions[0].chk === 'data', env.kv.swing);
   env = env0({ scan: scan([], PREV), closed: [], positions: [P({ last: 89, stop: 90, broke: true, chk: 'jump', err: '股價突然少了三成' })] });
   cap.length = 0; console.log = () => {};

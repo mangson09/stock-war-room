@@ -53,6 +53,7 @@ function inSession(t, close) { return t >= close - 270 * 60000 && t < close + 24
 const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
+const SCAN_FMT = 2;      // 收盤掃描送給 Worker 的格式編號。欄位或規則一改就加 1；兩邊編號不一樣就不收、也不送，不靠「同一天換好」
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
 //   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 數字看不懂, err }；day = 這次掃描的收盤日
@@ -125,6 +126,6 @@ function gapsOf(mk, day, cov) {
     return { n: days.length, open: n(x => x.st === 'open'), unk: n(x => x.st === 'unk'), gap: n(x => x.st === 'gap'), told: n(x => x.told), ok: n(x => x.ok), days };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, realPos, noVal, tradeAt, closeOk, inSession, SESSION_END, dayCount, gapsOf, JOBS, beatJudge, runScore };
+  const api = { DAY_STATES, dayState, tradedOf, realPos, noVal, tradeAt, closeOk, inSession, SESSION_END, dayCount, SCAN_FMT, gapsOf, JOBS, beatJudge, runScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

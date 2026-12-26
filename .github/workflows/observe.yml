@@ -1,0 +1,33 @@
+# 公開行情唯讀觀測（58-B3-6，Manson 2026-12-26 核准 3～5 個交易日）。只在這個測試分支上跑，沒有合併到 main。
+# 不用任何 Secrets，不連正式 Worker，不讀持倉、不寫 KV、不發通知。改 observe/request.json 就會啟動一次，沒有自動排程。
+name: 公開行情唯讀觀測
+on:
+  push:
+    branches: ['claude/project-thread-l4dc45']
+    paths: ['observe/request.json']
+permissions:
+  contents: write
+concurrency: observe-${{ github.ref }}
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 036b9562d40a238271f847141c16c61ced2c9e94      # 第三批候選固定版，只用它的掃描程式
+          path: cand
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node observe/test.js
+      - name: 觀測
+        env:
+          CAND_SHA: 036b9562d40a238271f847141c16c61ced2c9e94
+          RUN_CREATED: ${{ github.event.head_commit.timestamp }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          node observe/run.js

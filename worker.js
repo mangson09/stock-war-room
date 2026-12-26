@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-26-c4';
+const VERSION = '2026-12-26-c5';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {

@@ -178,7 +178,7 @@ const M = [
   ['ZF2 列名的不合格收據默默略過', 'reconcile.js', '&& good.length === tries.length', ''],
   ['ZF2 沒列名的早先異常也擋', 'reconcile.js', 'good.length === tries.length', 'every.every(fine)'],
   ['ZFP 五秒門檻放寬', 'guard.js', 'hardMs: 5000', 'hardMs: 8000'],
-  ['ZFP 指紋的暫存區沒清乾淨', 'contract.js', 'W0.fill(0, 0, n * 16)', 'W0'],
+  ['ZFS 指紋的暫存區沒清乾淨', 'contract.js', 'W0.fill(0, 0, n * 16)', 'W0'],
   // ── 30zh 驗收工具自己 ──
   ['ZH1 不看兩個時鐘差多少', 'check/soak.js', 'if (Math.abs(dw - dm) > SKEW)', 'if (false)'],
   ['ZH1 不看累計相差', 'check/soak.js', "off > Math.max(SKEW, (b - m0) * DRIFT) ?", 'false ?'],

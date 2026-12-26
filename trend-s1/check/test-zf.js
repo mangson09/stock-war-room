@@ -12,8 +12,13 @@ const slots = (d, tf) => K.slotsOf(d, tf), H = i => slots(T, 'h1')[i], bar = (r,
 const show = (r, t) => F.diagnose(r, sel, t, OPT), asm = (r, t) => F.assemble(r, sel, { ...OPT, now: t }), dig = (r, t) => EV.digest(show(r, t)), swap = (r, b, z) => r.map(x => (x === b ? z : x)), drop = (r, f) => r.filter(x => !f(x)), byTime = r => r.slice().sort((a, b) => a.known - b.known);
 const make = (d, h, o) => { o = o || {}; return F.fromInput((o.raw ? x => x : SQ)({ d1: feed('d1', d, at('13:30', o.dd || Y)), h1: feed('h1', h, o.uh || at('11:00')), ...(o.m ? { m15: feed('m15', o.m, at('13:30')) } : {}) })); }, clone = v => JSON.parse(JSON.stringify(v));
 
+// 指紋算錯的話，後面連資料都準備不起來，所以最先單獨驗
+ok('ZFS', '指紋算法：跟系統內建的逐字相同，含各種長度的邊界和中文', () => { for (let i = 0; i < 700; i++) { const s = (i % 3 ? 'a' : '警') .repeat(i % 260) + i; if (Q.sha256(s) !== sha(s)) return i; } return Q.sha256('') === sha('') && Q.sha256('警'.repeat(200000)) === sha('警'.repeat(200000)); });
+// 一節準備不起來，記成中斷，其他節照跑、最後照樣有摘要
+const part = (id, f) => { try { f(); } catch (e) { crash++; console.log(`！ 測具中斷　${id}　這一節準備不起來　→ ${e.message}`); } };
+
 // ── 30zf-6 畫面實際拿來畫的資料 ──
-{
+part('ZF6', () => {
   const fd = { seq: 1, at: 5, data: 1 };
   // 多做一個真的有參考段的情境（中間一根確認永久缺、之後 24 根），只在測試裡，不放進示範頁
   const long = make(D0.concat(mk(Array.from({ length: 25 }, (_, i) => 103 + (i % 3)), 0.5)), D0.concat(mk([102, 103], 0.5)), { raw: true }), seq = [...new Set(long.filter(x => x.type === 'bars' && x.tf === 'd1').map(x => x.day))].sort(), hole = seq[seq.length - 25], aft = seq.slice(-24), hs = slots(hole, 'd1')[0];
@@ -40,10 +45,10 @@ const make = (d, h, o) => { o = o || {}; return F.fromInput((o.raw ? x => x : SQ
   ok('ZF6', '先收正常包、再收同一版換過圖的：不採用，手上那份圖一點都沒變', () => { const g = page(); g.take(pack('ok')); const a = Q.stable([...g.prints.values()][0].view); return all({ 每一種: all(Object.fromEntries(Object.entries(cut).map(([w, f]) => { const o = pack('ok'); f(o.plot); return [w, g.take(o) === false]; }))), 沒變: Q.stable([...g.prints.values()][0].view) === a }); });
   ok('ZF6', '畫面拿到的是另外複製、凍結的一份：採用以後再改原來那包，圖不會跟著變', () => { const g = page(), o = pack('read'); g.take(o); const v = [...g.prints.values()][0].view, a = Q.stable(v); o.plot.main[5].v = 1; o.plot.ref.push({ v: 1, t: 1 }); o.card.headline = '轉好'; o.alerts.rows.pop(); let threw = false; try { v.plot.main[5].v = 1; } catch (e) { threw = true; } return all({ 沒變: Q.stable(v) === a && Q.stable(v.plot) === Q.stable(full.read.plot), 不能改: threw && Object.isFrozen(v.plot.main[0]) && Object.isFrozen(v.alerts.rows) }); });
   ok('ZF6', '畫面程式不再讀原始計算結果，也沒有直接拿背景原包來畫', () => !/\braw\b/.test(src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\/.*$/gm, '')) && !/\.\.\.r\.out/.test(src));
-}
+});
 
 // ── 30zf-5B 無成交換了一筆證明，舊對帳就不算 ──
-{
+part('ZF5B', () => {
   const HV = D0.concat(mk([102, 103, 104, 103, 103.5], 0.5)), dz = D0.concat([{ c: 103.5, h: 104.5, l: 101.5 }]), MV = D0.concat(mk([102, 103, 104, 103].flatMap(v => [v, v, v, v]).concat([103.5, 103.5]), 0.5)), base = m => F.fromInput(SQ({ d1: feed('d1', dz, at('13:30')), h1: feed('h1', HV, at('13:30')), ...(m ? { m15: feed('m15', MV, at('13:30')) } : {}) }));
   const nt = (tf, i, id, t, z) => { const s = slots(T, tf)[i]; return F.sign({ type: 'noTrade', id, market: 'TWSE', symbol: F.SYM, tf, day: T, start: s.start, known: at(t), dataset: tf === 'd1' ? 'fake-day' : 'fake-min', endpoint: tf === 'd1' ? 'close' : 'candles', proof: F.proof(tf, T, at(t)), ...z }); }, st = (l, t) => { const a = asm(l, at(t)); return a.violations.length ? `停:${a.violations[0].why}` : a.recons.get(T) || 'await'; }, code = (l, t) => { const c = show(l, at(t)); return c.stopped ? 'stop' : c.raw.h.sn.pending || 'ok'; }, rec = (l, t) => F.reconcile(l, sel, T, at(t));
   const r0 = base(), old = nt('h1', 1, 'NT-old', '13:41'), r = drop(r0, x => x === bar(r0, 'h1', T, 1)).concat(old), a = rec(r, '15:10'), A = r.concat(a), out = t => F.withdraw(old, at(t)), fresh = (t, z) => nt('h1', 1, 'NT-new', t, { rev: 1, ...z });
@@ -73,10 +78,10 @@ const make = (d, h, o) => { o = o || {}; return F.fromInput((o.raw ? x => x : SQ
     ts.forEach((t, k) => { while (i < recs.length && recs[i].known <= t) l.append(recs[i++]); const p = l.publish({ sel, now: t, code: 'c', opt: OPT, base: k }); if (!p.ok) throw new Error(p.why); say.push((p.card || show(l.recs || recs.slice(0, i), t)).recon); });
     const o = EV.reopen(sha, F, l.dump(), 'c', l.anchor); return all({ 三輪: say.join() === 'match,await,match' || say.join(), 重開: o.status === 'verified' && EV.stable(o.ledger.cur.reg) === EV.stable(l.cur.reg) && EV.stable(o.ledger.anchor) === EV.stable(l.anchor) || o.why });
   });
-}
+});
 
 // ── 30zf-2 確認單列名的收據，每一張都要合格 ──
-{
+part('ZF2', () => {
   const ds = ['2026-12-10', '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'], L = make(D0.concat(mk(new Array(12).fill(103), 0.5)), D0.concat(mk([102, 103], 0.5)), { raw: true }), sl = slots(ds[0], 'd1')[0], rest = drop(L, x => x === bar(L, 'd1', ds[0], 0)), g = (i, z, dt) => F.receipt('d1', ds[0], sl.start, sl.end, at('18:00', ds[i]) + (dt || 0), z), three = [1, 2, 3].map(i => g(i)), early = z => g(2, { id: 'BAD', ...z }, -10000);
   const say2 = (l, z) => F.sign({ type: 'lost', id: 'LOST', market: 'TWSE', symbol: F.SYM, tf: 'd1', day: ds[0], start: sl.start, known: at('19:00', ds[5]), by: 'Manson', tries: l.map(x => x.id), ...z }), lost = (l, t) => asm(rest.concat(l), t || at('11:06')).inp.d1.lost[sl.start] != null, named = x => lost(three.concat(x, say2(three.concat(x)))), apart = x => lost(three.concat(x, say2(three)));
   ok('ZF2', '正例：三張、四張、五張都合格，成立', () => all({ 三張: lost(three.concat(say2(three))), 四張: named(g(4)), 五張: lost(three.concat(g(4), g(5), say2(three.concat(g(4), g(5))))) }));
@@ -86,13 +91,12 @@ const make = (d, h, o) => { o = o || {}; return F.fromInput((o.raw ? x => x : SQ
   ok('ZF2', '沒列名的反證照樣要查：抓到過資料、最後一次異常，都不成立', () => all({ 抓到資料: !apart(early({ kind: 'data', hit: true })), 最後異常: !apart(g(4, { id: 'BAD', healthy: false })) }));
   ok('ZF2', '先前確認單列錯、後來補一張只列合格收據的：從新的那張起成立', () => { const b = early({ healthy: false }), l = three.concat(b, say2(three.concat(b)), say2(three, { id: 'LOST2', known: at('10:30') })); return all({ 之前: !lost(l, at('10:29')), 之後: lost(l, at('10:31')) }); });
   ok('ZF2', '直接問規則：列四張一張異常不行；只列三張、第四張放在全部收據裡可以', () => { const row = (i, z) => ({ kind: 'empty', healthy: true, from: sl.start, to: sl.end, at: at('18:00', ds[i]), ...z }), b = row(2, { healthy: false, at: at('17:00', ds[2]) }), l = [row(1), row(2), row(3)]; return all({ 列名: !R.lostReady(sl, l.concat(b), ds, at('19:00', ds[5])).ok, 不列名: R.lostReady(sl, l, ds, at('19:00', ds[5]), null, l.concat(b)).ok }); });
-}
+});
 
 // ── 效能調整不能改變答案 ──
-{
+part('ZFP', () => {
   const old = need('fake.js'), scenes = D.SCENES.map(s => ({ id: s.id, ...s.make() }));
   ok('ZFP', '合併成一次組裝：卡片和警戒輸入，跟分開兩次算的逐字相同（十二個情境）', () => all(Object.fromEntries(scenes.map(m => { const o = { ...m.opt, now: m.now }, x = old.examine(m.recs, sel, m.now, o), deep = v => JSON.stringify(v, (k, q) => (q instanceof Map ? [...q] : typeof q === 'function' ? undefined : q)); return [m.id, deep(x.card) === deep(old.diagnose(m.recs, sel, m.now, o)) && deep(x.inp) === deep(old.assemble(m.recs, sel, o).inp)]; }))));
-  ok('ZFP', '指紋算法：跟系統內建的逐字相同，含各種長度的邊界和中文', () => { for (let i = 0; i < 700; i++) { const s = (i % 3 ? 'a' : '警') .repeat(i % 260) + i; if (Q.sha256(s) !== sha(s)) return i; } return Q.sha256('') === sha('') && Q.sha256('警'.repeat(200000)) === sha('警'.repeat(200000)); });
   ok('ZFP', '中止門檻沒有放寬：仍是 5 秒', () => need('guard.js').LIMIT.hardMs === 5000);
-}
+});
 console.log(`\nZF 補充（30zf）：${n} 項，錯誤 ${bad} 項，測具中斷 ${crash} 項`); process.exitCode = bad || crash ? 1 : 0;

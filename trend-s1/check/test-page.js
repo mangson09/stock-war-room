@@ -43,7 +43,7 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   // 版本都對、內容被換掉：第一次收到就要擋，不能等第二次才比
   const LV = 'fresh: { state: "正常", live: true }', NO = 'alerts: { rows: [], line: "" }';
   for (const [k, name, t] of [['reopen', '沒核對過的存檔自稱是現況', LV], ['reopen', '警戒 1 輪換成 0 輪又自稱是現況', `${LV}, ${NO}`], ['read', '警戒清單換成空的', NO], ['read', '已看過的註記被改掉', 'alerts: { ...r.alerts, rows: r.alerts.rows.map(v => ({ ...v, read: false })) }'], ['read', '截止時間不同', 'now: r.now + 1000'], ['read', '卡片換成別的情境', 'card: self.S1D.build(self.S1D.SCENES.find(s => s.id === "ok")).card']]) {
-    tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${t}, ${O} }`; await pick(k); const e = await ends(k); v = await st(); ok(`30zd-6 第一次就收到換過的結果（${name}）：不採用，不顯示方向`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t), v.t.slice(0, 40)); tamper = ''; await pick(k); await done(k, 'ok');
+    tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${t}, ${O} }`; await pick(k); const e = await ends(k); v = await st(); ok(`30zd-6 第一次就收到換過的結果（${name}）：不採用，不顯示方向`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t), v.t.slice(0, 40)); tamper = ''; await pick(k); await ends(k); // 等到有結果就好，對不對由下一行判
     ok(`30zd-6 之後收到正常結果就恢復（${name}）`, (await st()).s === 'ok');
   }
   // 30zf-6：警戒、文字、版本都對，只有真正拿來畫的圖被換掉
@@ -51,7 +51,7 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   for (const [name, f] of [['一點的價格', 'p.main[p.main.length - 2].v += 30'], ['一點的時間', 'p.main[p.main.length - 2].t -= 864e5'], ['換成有參考段', 'p.ref = p.main.splice(-5)'], ['換算標記', 'p.stale = !p.stale'], ['尾端標記', 'p.tail = !p.tail']]) {
     tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); const e = await ends('read'); v = await st(); let g = await line();
     ok(`30zf-6 第一次收到只改圖的包（${name}）：不畫圖、不顯示方向，標待核`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t) && !g.svg, JSON.stringify([e, g.svg, v.t.slice(0, 30)]));
-    tamper = ''; await pick('read'); await done('read', 'ok'); const g0 = await line(); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); await ends('read'); v = await st(); g = await line();
+    tamper = ''; await pick('read'); await ends('read'); const g0 = await line(); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); await ends('read'); v = await st(); g = await line();
     ok(`30zf-6 先看過正常的、同一版後續包只改圖（${name}）：留著原來那張並標上次，三輪舊警戒照列`, g0.svg && g0.live === 'yes' && v.s === 'fail' && v.aged && v.old && /警戒 3 輪仍在/.test(v.t) && g.svg && g.d === g0.d && g.live === 'no' && /上次的資料/.test(g.t), JSON.stringify([v.s, g.live, g.d === g0.d, g.t.slice(0, 40)]));
   }
   tamper = `{ token, key, ...r, ${V}, card: full.card, ${O} }`; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); ok('30zf-6 包裡多帶原始計算結果、內容都對：照常顯示，畫面不讀那一份', (await line()).svg); tamper = '';

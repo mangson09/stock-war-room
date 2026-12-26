@@ -47,17 +47,9 @@ function decide(ev, lv, prev) {
   const ttLong = tt.trend === 1;
   const red = ev.lights.filter(x => x.v < 0 && x.w).sort((a, b) => b.w - a.w), green = ev.lights.filter(x => x.v > 0 && x.w).sort((a, b) => b.w - a.w);
   const A = {};
-  // 波段帳：大盤日線多才買（回測定案的規則），雷達決定壓多少
-  if (!ttLong) {
-    A.swing = ev.bottom
-      ? `不買新股（大盤日線還是空）。但出現止跌訊號，先把波段帳名單準備好；加權收盤站上 ${fmt(tt.upper)}（日線翻多價）就照名單買，第一週用一半風險。`
-      : `不買新股（大盤日線空）。加權收盤站上 ${fmt(tt.upper)}（日線翻多價）才恢復。`;
-    A.swingMult = 0;
-  } else {
-    // 2026-12-20 個股回測（backtest-hwr/output/summary8-radar.md）：日線多時照規則正常風險買，比用雷達打折好（+94% vs +76%），所以不打折
-    A.swingMult = 1;
-    A.swing = s.mult >= 0.5 ? '照名單買，每筆正常風險。' : '照名單買，每筆正常風險（雷達偏空，但回測顯示日線多時照規則買比打折好；停損照收盤）。';
-  }
+  // 波段帳：不開新倉、不加碼（Manson 2026-12-23 裁示），這裡只寫市場狀態。要不要解除由 Worker 的設定決定，不在這裡寫買進指示
+  A.swing = `目前不開新倉、不加碼。大盤日線${ttLong ? '多' : '空'}，只當觀察。`;
+  A.swingMult = 0;
   A.swingHeld = s.lvl === 'red' || s.lvl === 'orange'
     ? '已買的照停損線，只看收盤；不要因為燈號變差就盤中先砍（回測過，提前砍反而賣在低點）。'
     : '已買的照停損線，只看收盤。';
@@ -67,9 +59,7 @@ function decide(ev, lv, prev) {
   else if (ev.bottom) A.hold = '大方向偏空但出現止跌訊號：不要殺低，等反彈到處理帳減碼價再賣 1/3。';
   else A.hold = '偏空：每次反彈到處理帳減碼價都賣 1/3，不要等；但不在大跌當天追殺（看收盤）。';
   // 一句話結論
-  const head = !ttLong
-    ? (ev.bottom ? '觀望，準備進場' : (s.lvl === 'red' || s.lvl === 'orange') ? '防守，反彈減碼' : '觀望')
-    : (s.mult >= 0.5 ? '進場' : '照規則進場，提高警覺');
+  const head = s.lvl === 'red' || s.lvl === 'orange' ? '防守，反彈減碼' : ttLong ? '大盤偏多，只觀察' : '觀望';
   const change = prev && prev.state && prev.state.lvl !== s.lvl ? `${prev.state.icon}${prev.state.label} → ${s.icon}${s.label}` : null;
   // 觸發價：盤中加權指數或台幣碰到就重新判斷（Worker 每 5 分鐘檢查）
   const trig = [];
@@ -77,8 +67,8 @@ function decide(ev, lv, prev) {
     if (lv.up[0]) trig.push({ sym: 'TAIEX', op: '>', p: lv.up[0].p, why: `站上 ${fmt(lv.up[0].p)}（${lv.up[0].why}）`, dir: 1 });
     if (lv.down[0]) trig.push({ sym: 'TAIEX', op: '<', p: lv.down[0].p, why: `跌破 ${fmt(lv.down[0].p)}（${lv.down[0].why}）`, dir: -1 });
   }
-  if (tt.upper && !ttLong) trig.push({ sym: 'TAIEX', op: '>', p: Math.round(tt.upper), why: `站上日線翻多價 ${fmt(tt.upper)}（收盤確認後波段帳恢復買進）`, dir: 1, key: true });
-  if (tt.lower && ttLong) trig.push({ sym: 'TAIEX', op: '<', p: Math.round(tt.lower), why: `跌破日線翻空價 ${fmt(tt.lower)}（收盤確認後波段帳暫停買進）`, dir: -1, key: true });
+  if (tt.upper && !ttLong) trig.push({ sym: 'TAIEX', op: '>', p: Math.round(tt.upper), why: `站上日線翻多價 ${fmt(tt.upper)}`, dir: 1, key: true });
+  if (tt.lower && ttLong) trig.push({ sym: 'TAIEX', op: '<', p: Math.round(tt.lower), why: `跌破日線翻空價 ${fmt(tt.lower)}`, dir: -1, key: true });
   return { head, change, A, red: red.slice(0, 4).map(x => x.name), green: green.slice(0, 4).map(x => x.name), triggers: trig };
 }
 
@@ -152,6 +142,13 @@ async function backtest(days, P) {
   console.log(out.join('\n'));
 }
 
+// 公開的檔案和執行紀錄只准放這幾個欄位（之後新增的欄位不會自動跟著公開）
+function publicOut(o) {
+  const pick = (x, K) => (x ? Object.fromEntries(K.filter(k => k in x).map(k => [k, x[k]])) : x);
+  return { ...pick(o, ['v', 'mode', 'date', 'made', 'score', 'bottom']), state: pick(o.state, ['icon', 'label', 'lvl']), tt: pick(o.tt, ['trend']),
+    lights: (o.lights || []).map(x => pick(x, ['id', 'key', 'name', 'group', 'v', 'w'])), tw: pick(o.tw, ['close', 'value']), hist: (o.hist || []).map(x => pick(x, ['d', 's', 'l'])) };
+}
+
 async function main() {
   const mode = process.argv[2] || 'eve';
   // 每日模式：資料快取不見時只補最近約 9 個月（燈號最多用到 60 天）；回測從 2024-10 開始
@@ -188,13 +185,17 @@ async function main() {
     tw: { close: D[i].twii, value: D[i].value, foreign: D[i].foreign, maint: D[i].maint, fOI: D[i].fOI, red: D[i].red, black: D[i].black, above20: D[i].above20 },
     hist: D.slice(-20).map((x, k) => { const e = R.evaluate(D, D.length - 20 + k, P, 'morn'); return { d: x.date, s: e.score, l: e.state.lvl }; }),
   };
-  console.log(JSON.stringify(out, null, 1));
-  if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(out, null, 1)); }
+  // 公開的紀錄和檔案只放市場狀態，不放操作建議（進場、照名單買、加減碼）
+  const pub = publicOut(out);
+  console.log(JSON.stringify(pub, null, 1));
+  if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1)); }
   if (KEY) {
     const r = await fetch(WORKER + '/radar/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out), signal: AbortSignal.timeout(60000) });
-    console.log('送到 Worker：HTTP', r.status, (await r.text()).slice(0, 200));
+    const a = await r.json().catch(() => ({}));
+    console.log('送到 Worker：HTTP', r.status, a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.ok ? `已存好${a.sent ? '，已推播' : '，沒有推播'}` : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }
 
-main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+module.exports = { publicOut };

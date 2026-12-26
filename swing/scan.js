@@ -37,15 +37,14 @@ const RULE = { rsiMax: 25, initAtr: 2.5, trailAtr: 3, maxDays: 60, slots: 8, cap
 // 回測用的 73 檔核心名單（大型、流動性好）
 const CORE = ['2449', '2330', '2317', '2454', '2303', '2308', '2382', '2412', '2881', '2882', '2891', '2344', '2408', '3037', '2327', '2379', '3034', '2357', '2376', '3231', '2603', '1301', '2002', '2337', '6239', '3008', '2474', '2472', '2301', '2356', '3711', '2324', '1101',
   '6257', '2360', '3017', '2368', '2383', '3044', '2345', '2395', '4938', '2352', '2353', '2409', '3481', '2615', '2609', '2207', '1216', '1303', '1326', '2105', '2886', '2884', '2892', '2801', '9910', '2049', '2404', '3533', '2059', '3661', '2313', '2367', '3706', '2385', '2347', '2451', '3005', '2439', '8046', '6176'];
-// 處理帳（舊持股，不加碼，只看出場）
-const HOLD = [['2344', '華邦電', 'tse'], ['2351', '順德', 'tse'], ['2449', '京元電子', 'tse'], ['2472', '立隆電', 'tse'], ['6451', '訊芯-KY', 'tse'],
-  ['3363', '上詮', 'otc'], ['4991', '環宇-KY', 'otc'], ['2330', '台積電', 'tse']];
-
 // 台股升降單位
 const tick = TT.tick;
 const floorTick = p => { const t = tick(p); return r2(Math.floor(p / t + 1e-9) * t); };
 const ceilTick = p => { const t = tick(p); return r2(Math.ceil(p / t - 1e-9) * t); };
 
+// 執行紀錄是公開的：只印錯誤種類。原本的訊息在回覆壞掉時，會帶到內容的片段
+const ERR_KIND = ['Error', 'TypeError', 'SyntaxError', 'RangeError', 'ReferenceError', 'TimeoutError', 'AbortError'];      // 只印固定的種類和狀態碼
+const errKind = e => [ERR_KIND.includes(e && e.name) ? e.name : '未知錯誤', (String((e && e.message) || '').match(/^HTTP [1-5]\d\d\b/) || [])[0]].filter(Boolean).join(' ');
 async function getJson(url, opt = {}, tries = 3) {
   let last;
   for (let k = 0; k < tries; k++) {
@@ -58,7 +57,7 @@ async function getJson(url, opt = {}, tries = 3) {
   throw last;
 }
 async function viaProxy(url) {
-  try { return await getJson(url); } catch (e) { return await getJson(WORKER + '/?url=' + encodeURIComponent(url)); }
+  try { return await getJson(url); } catch (e) { return await getJson(WORKER + '/?url=' + encodeURIComponent(url), KEY ? { headers: { 'X-Key': KEY } } : {}); }
 }
 
 // 今天成交量 ≥ 300 張、股價 ≥ 10 元的上市櫃普通股
@@ -67,11 +66,11 @@ async function universe() {
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
     for (const r of twse) if (/^[1-9]\d{3}$/.test(r.Code) && num(r.TradeVolume) >= 300e3 && num(r.ClosingPrice) >= 10) list.set(r.Code, { code: r.Code, name: r.Name.trim(), mkt: 'tse' });
-  } catch (e) { console.log('證交所清單失敗', e.message); }
+  } catch (e) { console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
     for (const r of tpex) if (/^[1-9]\d{3}$/.test(r.SecuritiesCompanyCode) && (num(r.TradingShares) || 0) >= 300e3 && num(r.Close) >= 10) list.set(r.SecuritiesCompanyCode, { code: r.SecuritiesCompanyCode, name: r.CompanyName.trim(), mkt: 'otc' });
-  } catch (e) { console.log('櫃買清單失敗', e.message); }
+  } catch (e) { console.log('櫃買清單失敗', errKind(e)); }
   return list;
 }
 
@@ -205,7 +204,7 @@ async function pool(items, n, fn) {
 function updatePos(p, bars, mDays) {
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
-  if (k0 < 0) return { id: p.id, code: p.code, err: '還沒有買進日之後的日線' };
+  if (k0 < 0) return { id: p.id, code: p.code, chk: 'data', err: '還沒有買進日之後的日線' };
   // 減資／分割還在停牌（還沒有復牌後的成交）：Yahoo 換算到一半，這時不算，復牌那天再算
   const splits = bars.splits || [], traded = bars.filter(b => !b.idle), lt = traded.length ? traded[traded.length - 1].t : 0;
   if (splits.some(x => x.t > lt)) return { id: p.id, code: p.code, chk: 'split', err: '減資或分割停牌中，復牌後再重算停損線' };
@@ -243,19 +242,31 @@ function updatePos(p, bars, mDays) {
   };
 }
 
+// 公開的檔案（GitHub 任何人都看得到）只放這幾個欄位：不放名單、買進標記、限價、股數、是否持有、處理帳
+function publicOut(o) {
+  return { v: o.v, date: o.date, made: o.made, market: { date: o.market.date, close: o.market.close, trend: o.market.trend }, universe: o.universe, count: { cands: o.cands.length, nearMiss: o.nearMiss.length }, secs: o.secs };
+}
+
 async function main() {
   const t0 = Date.now();
   const today = ymd(Date.now());
   // 1) 目前的波段持倉（要有密碼；沒有就只算名單）
-  let positions = [], lastScan = null;
+  let positions = [], lastScan = null, posRead = false;
+  let HOLD = [], holdErr = '沒有讀到監控名單';      // 處理帳（舊持股，只看出場）：名單是私人資料，跟 Worker 拿，不寫在這裡，也不印在公開的執行紀錄
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
       positions = (j.positions || []).filter(p => p && p.code);
-      lastScan = j.scan && j.scan.date;
-      // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑
-      if (process.env.SCHEDULED === '1' && j.pushed === today) { console.log('今天的名單已經送過了，這次排程不重跑'); return; }
-    } catch (e) { console.log('拿不到持倉：', e.message); }
+      lastScan = j.scan && j.scan.date; posRead = true;
+      if (j.watch) { HOLD = j.watch.list.map(s => [s.code, s.name, s.mkt]); holdErr = !HOLD.length ? '監控名單還沒設定' : j.watch.bad.length ? '監控名單有看不懂的' : ''; }
+      if (j.locked) { console.log('Worker 現在停用中或剛恢復，這次不掃描'); process.exitCode = 1; return; }
+      // 備援排程：今天的名單已經送過（前一次排程或 Worker 補跑），就不再重跑。
+      // 新版 Worker（有 ver）收到名單後會自己補送推播，所以只要名單在就不用重算
+      if (process.env.SCHEDULED === '1' && (j.pushed === today || (j.ver && lastScan === today))) {
+        const st = j.pushed === today ? '推播平台已接受' : j.push && j.push.id === today ? { failed: '推播失敗，Worker 會補送到上限', unknown: '不確定推播有沒有送到', sending: '推播送出中或紀錄沒寫完' }[j.push.status] || j.push.status : '還沒有推播紀錄';
+        console.log(`今天的名單已經存在 Worker（${st}），這次排程不重新計算`); return;
+      }
+    } catch (e) { console.log('拿不到持倉：', errKind(e)); }
   } else console.log('沒有 WAR_KEY：只算買進名單，不更新持倉、不推播');
 
   // 2) 大盤
@@ -337,7 +348,8 @@ async function main() {
   const mDays = M.map(b => b.t);
   const posUpd = positions.map(p => {
     const d = by.get(p.code);
-    return d ? updatePos(p, d.bars, mDays) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' };
+    // pv = Worker 給的持倉版本，原樣送回：算的途中持倉改過或還原過，Worker 就不會用這次的結果
+    return { ...(d ? updatePos(p, d.bars, mDays) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' }), ...(p.pv ? { pv: p.pv } : {}) };
   });
 
   // 7) 處理帳：日線 Target Trend 狀態（停損、減碼價由面板和 Worker 的 1 小時判斷另外處理）
@@ -351,22 +363,24 @@ async function main() {
   const out = {
     v: 1, date: mDate, made: new Date().toISOString(), rule: RULE, market, buyOk: market.trend === 1,
     universe: { listed: uni.size, fetched: by.size, fresh: fresh.length, top: top.size },
-    cands, nearMiss, positions: posUpd, hold, secs: Math.round((Date.now() - t0) / 1000),
+    cands, nearMiss, positions: posUpd, posRead, hold, ...(holdErr ? { holdErr } : {}), secs: Math.round((Date.now() - t0) / 1000),
   };
-  console.log(`完成：符合 ${cands.length} 檔（大盤${out.buyOk ? '多，可買' : '空，今天不買'}），持倉 ${posUpd.length} 檔，${out.secs} 秒`);
-  for (const c of cands.slice(0, 12)) console.log(`  ${c.code} ${c.name} 收 ${c.close} RSI2 ${c.rsi2} 60日 ${c.rs60}% 上限 ${c.limit} 停損 ${c.stop}`);
+  if (KEY && holdErr) console.log(`處理帳：${holdErr}`);
+  console.log(`完成：符合 ${cands.length} 檔（大盤日線${out.buyOk ? '多' : '空'}），${out.secs} 秒`);
+  // 執行紀錄是公開的：不印持倉檔數、限價和停損
 
   if (process.env.OUT) {
-    const pub = { ...out, positions: [] };    // 存成檔案時不放持倉（GitHub 是公開的）
+    const pub = publicOut(out);
     fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true });
     fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1));
   }
   if (KEY) {
     const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
-    console.log('送到 Worker：HTTP', r.status, (await r.text()).slice(0, 200));
+    const a = await r.json().catch(() => ({}));
+    console.log('送到 Worker：HTTP', r.status, a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }
 
-if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { parseDaily, updatePos, ymd, yahooDaily, viaProxy, pool, num };
+if (require.main === module) main().catch(e => { console.error('掃描失敗', errKind(e)); process.exit(1); });
+module.exports = { main, publicOut, parseDaily, updatePos, ymd, yahooDaily, viaProxy, pool, num };

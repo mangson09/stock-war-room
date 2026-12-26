@@ -9,11 +9,6 @@ const TFS = [
   { key:'d1',  label:'日線',  interval:'1d',  range:'5y',  min:0  },
 ];
 
-const PUBLIC_PROXIES = [
-  u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
-  u => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
-];
-
 // ══════════════════════════════════════════════
 // 時間工具（台北時間 = UTC+8，沒有日光節約）
 // ══════════════════════════════════════════════
@@ -47,11 +42,10 @@ function barEnd(startMs, tfMin) {
 // ══════════════════════════════════════════════
 // 抓資料
 // ══════════════════════════════════════════════
-function getProxy() { return (localStorage.getItem('ttProxy') || '').trim().replace(/\/+$/, ''); }
-function proxiedUrls(u) {
-  const w = getProxy();
-  return w ? [w + '/?url=' + encodeURIComponent(u)] : PUBLIC_PROXIES.map(f => f(u));
-}
+// 一律走自己的 Worker（網址規則在 war.js）。以前沒設定時會走別人的公用代理，等於把看哪些股票告訴別人，已拿掉
+function getProxy() { return WAR.worker(); }
+function warHeaders() { const k = WAR.getKey(); return k ? { 'X-Key': k } : {}; }
+function proxiedUrls(u) { return [getProxy() + '/?url=' + encodeURIComponent(u)]; }
 async function fetchViaProxy(u, asText) {
   let lastErr;
   for (const p of proxiedUrls(u)) {
@@ -92,7 +86,8 @@ let fugleOff = false;   // Worker 回覆「還沒設定」時，這次開網頁�
 async function fetchFugleToday(code, tf) {
   const w = getProxy();
   if (!w || fugleOff || !/^\d{4,6}[A-Z]?$/.test(code)) return null;
-  const r = await fetch(`${w}/fugle?symbol=${code}&tf=${tf.min}`, { cache: 'no-store' });
+  const r = await fetch(`${w}/fugle?symbol=${code}&tf=${tf.min}`, { cache: 'no-store', headers: warHeaders() });
+  if (r.status === 401) throw new Error('要先輸入戰情室密碼（波段帳 → ⚙ 設定）');
   if (r.status === 501) { fugleOff = true; return null; }   // Worker 還沒設定 FUGLE_KEY 或是舊版
   if (r.status === 404 && w && !(await r.clone().text()).includes('{')) { fugleOff = true; return null; }   // 舊版 Worker 沒有 /fugle
   if (!r.ok) throw new Error('富果 HTTP ' + r.status);

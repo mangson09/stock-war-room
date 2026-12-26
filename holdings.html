@@ -137,7 +137,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
   <div class="notice" id="orders-box" style="font-size:13px;">
     <b>📌 掛單價推播</b>：把每天算好的掛單表貼在這裡按「存到 Worker」。盤中碰到第一批、第二批、停損價，Telegram 會通知你；13:32 收盤後再送一則對照總結。<br>
     一行一檔：<code>代號 名稱 第一批 第二批 保留線 停損</code>，已經賣掉的那批填 <code>-</code>；停損看「日收盤」的在最後加 <code>收</code>（沒寫就是看 1 小時收盤）。<br>
-    例：<code>2344 華邦 106.5 111.5 112.5 100</code>　<code>6451 訊芯 - 224.5 232.5 198.5</code>　<code>2303 聯電 90 - - 75 收</code>
+    例（假的代號和價格）：<code>9999 範例甲 106.5 111.5 112.5 100</code>　<code>9998 範例乙 90 - - 75 收</code>
     <textarea id="orders-text" rows="8" style="width:100%;margin-top:6px;font-family:monospace;font-size:13px;background:#0b1220;color:inherit;border:1px solid #334155;border-radius:6px;padding:6px;"></textarea>
     <button class="btn" onclick="saveOrders()">存到 Worker</button>
     <button class="btn" onclick="loadOrders()">重新讀取</button>
@@ -150,13 +150,13 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 
   <div class="notice settings" id="settings">
     <b>資料代理網址（Cloudflare Worker）</b><br>
-    瀏覽器不能直接讀取 Yahoo 和證交所的資料，所以要透過一個「代理網址」轉一手。照 <a href="https://github.com/mangson09/stock-war-room/blob/main/SETUP.md" target="_blank" style="color:var(--accent)">SETUP.md</a> 建好自己的免費 Worker 後，把網址貼在下面按「儲存」。沒有設定時，會先用公用代理（比較不穩定）。
+    瀏覽器不能直接讀取 Yahoo 和證交所的資料，所以要透過一個「代理網址」轉一手。照 <a href="https://github.com/mangson09/stock-war-room/blob/main/SETUP.md" target="_blank" style="color:var(--accent)">SETUP.md</a> 建好自己的免費 Worker 後，把網址貼在下面按「儲存」。沒有設定時，用預設的 Worker。只接受自己帳號底下的網址。
     <input id="proxy-input" placeholder="https://stock-proxy.你的帳號.workers.dev">
     <button class="btn" onclick="saveProxy()">儲存</button>
-    <button class="btn" onclick="clearProxy()">清除（改用公用代理）</button>
+    <button class="btn" onclick="clearProxy()">恢復預設</button>
     <span id="proxy-status" style="margin-left:8px;"></span>
     <div style="margin-top:12px;"><b>部位計算（只存在這台裝置，不會上傳）</b><br>
-      填了總資金，卡片上的「建議股數」會依每筆風險自動算張數；不填就只顯示價位。
+      目前不開新倉，這裡的數字只用來看風險，不會產生買進股數。
       <div class="risk-form">
         <label>總資金（元）<input id="risk-capital" inputmode="numeric" placeholder="例如 1000000"></label>
         <label>波段每筆風險 %<input id="risk-swing" inputmode="decimal"></label>
@@ -182,13 +182,13 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
     <b>怎麼看：</b>
     🟢 <b>多</b> = 目前是綠色三角形之後的多方趨勢；🟤 <b>空</b> = 棕色三角形之後的空方趨勢。<br>
     <b>翻空門檻 / 翻多門檻</b>：該週期 K 棒「收盤」跌破 / 站上這個價位，就會出現新的三角形。<br>
-    <b>使用分工（你的方法）</b>：日線定方向 → 1 小時找進場 → 15 分只用來微調買點，不單獨當進場理由。小週期跟大週期反方向時，當作雜訊。<br>
+    <b>使用分工</b>：日線看方向，1 小時和 15 分只用來挑減碼的時機。目前不開新倉、不加碼。小週期跟大週期反方向時，當作雜訊。<br>
     <b>停利目標</b>沿用 Target Trend 原版：訊號價 ± ATR 值 × 5 / 10 / 15；已達成的目標會被劃掉。<br>
     <b>多空只看收完的 K 棒</b>，不會一下轉多、一下又變空。<b>⚡ 盤中可能轉多／轉空</b>：還沒收完的這根 K 棒正在穿越門檻，收盤前可能消失，要等後面寫的時間收完才算數。
   </div>
 
   <div class="section-header">
-    <span class="section-title">// 最新 5 筆警報記錄（Google Sheets）</span>
+    <span class="section-title">// 最新 5 筆警報記錄</span>
     <button class="btn" onclick="loadAlerts()">重新整理</button>
   </div>
   <div id="table-container"><div class="loading">載入中...</div></div>
@@ -208,9 +208,6 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 // ══════════════════════════════════════════════
 // 設定
 // ══════════════════════════════════════════════
-const SHEET_ID   = '1YLdYoXehvpHA_PT5wT-qw2qnPFY1jPA4uape1HCVHEc';
-const SHEET_URL  = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=Sheet1`;
-const WEBHOOK    = 'https://hook.us2.make.com/7giwak8asrrvcpbwqfqpncf16cp8yhmz';
 
 // 監控名單：mkt = tse(上市) / otc(上櫃)；yf = Yahoo 代號；mis = 證交所即時報價代號；fm = FinMind 代號
 const INDICES = [
@@ -219,19 +216,35 @@ const INDICES = [
   { code:'TPEx',  name:'櫃買指數', mkt:'otc', isIndex:true, yf:'^TWOII', mis:'otc_o00.tw', fm:'TPEx',
     proxyYf:'006201.TWO', proxyMis:'otc_006201.tw', proxyName:'元大富櫃50（006201）' },
 ];
-const STOCKS = [
-  { code:'2344', name:'華邦電',   mkt:'tse' },
-  { code:'2351', name:'順德',     mkt:'tse' },
-  { code:'2449', name:'京元電子', mkt:'tse' },
-  { code:'2472', name:'立隆電',   mkt:'tse' },
-  { code:'6451', name:'訊芯-KY',  mkt:'tse' },
-  { code:'3363', name:'上詮',     mkt:'otc' },
-  { code:'4991', name:'環宇-KY',  mkt:'otc' },
-  { code:'2330', name:'台積電',   mkt:'tse' },
-].map(makeStock);
-// 從「優質候選」頁加入的自選股（重複的不再加）
-getExtraStocks().forEach(x => { if (!STOCKS.some(s => s.code === x.code)) STOCKS.push({ ...makeStock(x), extra: true }); });
-const ALL = [...INDICES, ...STOCKS];
+// 個股監控名單是私人資料：不寫在公開網頁，用戰情室密碼跟自己的 Worker 拿
+const STOCKS = [], ALL = [...INDICES];
+let watchNote = '⏳ 正在讀取監控名單', watchAt = 0;
+function setStocks(core) {
+  STOCKS.length = 0;
+  STOCKS.push(...core.map(makeStock));
+  // 從「優質候選」頁加入的自選股（重複的不再加）
+  getExtraStocks().forEach(x => { if (!STOCKS.some(s => s.code === x.code)) STOCKS.push({ ...makeStock(x), extra: true }); });
+  ALL.length = 0; ALL.push(...INDICES, ...STOCKS);
+}
+setStocks([]);
+// 回傳 true = 名單有變，要重抓 K 線。讀不到時沿用剛才的名單，並且講出來
+async function loadWatch() {
+  watchAt = Date.now();
+  let w;
+  try { w = await WAR.api('state').catch(e => { if (e.body && e.body.watch) return e.body; throw e; }).then(s => s.watch); }
+  catch (e) {
+    const key = e.code === 'nokey' || e.code === 'badkey';
+    if (key) setStocks([]);
+    watchNote = key ? `${e.code === 'nokey' ? '還沒輸入戰情室密碼' : '戰情室密碼不對'}，看不到監控名單。到「📈 波段帳」→ ⚙ 設定輸入一次` : '讀不到監控名單：' + e.message;
+    return false;
+  }
+  if (!w) { watchNote = 'Worker 還是舊版，沒有給監控名單，請先更新 Worker 程式'; return false; }
+  const old = STOCKS.map(s => s.code).join();
+  setStocks(w.list);
+  watchNote = !w.list.length ? '監控名單還沒設定，個股沒有在盯。請在 Cloudflare 加 WATCH_LIST 變數（做法見 SETUP.md）'
+    : w.bad.length ? `監控名單第 ${w.bad.join('、')} 筆看不懂或重複，這幾筆沒有在盯，請檢查 Cloudflare 的 WATCH_LIST` : '';
+  return STOCKS.map(s => s.code).join() !== old;
+}
 
 // ══════════════════════════════════════════════
 // 狀態
@@ -313,10 +326,9 @@ async function loadLive() {
       const sym = proxyOf ? { code: proxyOf.code + ':proxy' } : ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
       if (!sym) return;
       const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
-      let z = num(m.z);
-      if (z == null && m.b) z = num(String(m.b).split('_')[0]);   // 剛好沒成交時，用最佳買價
-      if (z == null) return;
-      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) || Date.now() };
+      const z = num(m.z);
+      if (z == null || !parseInt(m.tlong, 10)) return;   // 只用真的成交價和成交時間，買價不能補進 K 棒算翻多翻空
+      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) };
     });
     liveOk = Object.keys(live).length > 0;
   } catch (e) { liveOk = false; }
@@ -451,20 +463,12 @@ function buildPlan(sym) {
 
   // 大盤狀態（個股才看）
   let idxNote = '';
-  let idxWeak = false;
   if (!sym.isIndex) {
     const idx = INDICES.find(i => i.mkt === sym.mkt);
     const IR = results[idx.code] || {};
     const iD = IR.d1 && IR.d1.trend, iH = IR.h1 && IR.h1.trend;
-    if (iD === -1 || iH === -1) {
-      idxWeak = true;
-      idxNote = `${idx.name} ${iD === -1 ? '日線' : '1 小時'}偏空 → 部位降到一半以下` +
-        (sym.mkt === 'tse' ? '，可用小台指／微台指放空或 00632R（台灣 50 反 1）避險' : '，上櫃股優先減碼');
-    } else if (iD === 1 && iH === 1 && IR.h1) {
-      idxNote = `${idx.name}日線、1 小時都偏多。若${idx.name} 1 小時收盤跌破 <b>${px(idx, IR.h1.lower)}</b>，再啟動減碼／避險`;
-    } else if (iD === 1 && IR.d1) {
-      idxNote = `${idx.name}日線偏多。若${idx.name}日線收盤跌破 <b>${px(idx, IR.d1.lower)}</b>，再啟動減碼／避險`;
-    }
+    const w = v => (v === 1 ? '多' : v === -1 ? '空' : '未知');
+    idxNote = `${idx.name}日線${w(iD)}、1 小時${w(iH)}（只當背景，出場照這檔自己的價位）`;
   }
 
   if (D === 1 && H === 1) {
@@ -497,15 +501,7 @@ function buildPlan(sym) {
     size = '處理帳：不加碼';
   }
 
-  if (sym.isIndex) {
-    const hedgeTool = sym.mkt === 'tse' ? '小台指／微台指放空或 00632R' : '減碼上櫃持股（上詮、環宇-KY）';
-    rows.push(['避險', D === 1
-      ? (H === 1 ? `指數 1 小時收盤跌破 <b>${px(sym, h.lower)}</b> → 持股先減碼；` : '1 小時已轉空，持股先減碼；') +
-        `日線收盤跌破 <b>${px(sym, d.lower)}</b> → 啟動避險（${hedgeTool}）`
-      : `日線偏空，持股應已減碼／避險（${hedgeTool}）。日線收盤站回翻多門檻 <b>${px(sym, d.upper)}</b> 再解除避險`]);
-  } else {
-    rows.push(['避險', idxNote || '—']);
-  }
+  if (!sym.isIndex) rows.push(['大盤', idxNote]);
   rows.unshift(['建議動作', action]);
   rows.push(['建議倉位', size]);
   return { title, rows };
@@ -541,8 +537,8 @@ function detailTable(sym, R) {
     return `<div style="margin-top:4px;">${tf.label}最近三角形：` + r.history.slice(-3).reverse().map(x =>
       `<span style="color:${x.dir === 1 ? 'var(--long)' : 'var(--short)'}">${x.dir === 1 ? '▲' : '▼'}${tf.min ? fmtTime(x.t) : fmtDate(x.t)}(${px(sym, x.price)})</span>`).join('　') + '</div>';
   }).join('');
-  return `<details><summary>各週期最後一次訊號（Target Trend 原版的進場／停損／目標）</summary>
-    <table class="dt"><tr><th>週期</th><th>進場</th><th>停損</th><th>T1</th><th>T2</th><th>T3</th></tr>${rows}</table>${hist}</details>`;
+  return `<details><summary>各週期最後一次訊號（Target Trend 原版的訊號價／停損／目標）</summary>
+    <table class="dt"><tr><th>週期</th><th>訊號價</th><th>停損</th><th>T1</th><th>T2</th><th>T3</th></tr>${rows}</table>${hist}</details>`;
 }
 
 function card(sym) {
@@ -585,9 +581,9 @@ function render() {
   rg.className = 'notice regime ' + REG.color;
   rg.innerHTML = `<b>${REG.icon} 盤勢${REG.label}</b>：${REG.text}` +
     (REG.ma60 ? `（加權季線 ${Math.round(REG.ma60).toLocaleString('en-US')}）` : '') +
-    `　允許新倉風險：<b>${REG.mult * 100}%</b>`;
+    `　<b>${WAR.NO_BUY}</b>`;
   document.getElementById('index-grid').innerHTML = INDICES.map(card).join('');
-  document.getElementById('stock-grid').innerHTML = STOCKS.map(card).join('');
+  document.getElementById('stock-grid').innerHTML = (watchNote ? `<div class="notice warn" style="grid-column:1/-1">⚠️ ${WAR.esc(watchNote)}</div>` : '') + STOCKS.map(card).join('');
   const open = isMarketOpen();
   const badge = document.getElementById('market-badge');
   badge.textContent = open ? '交易中' : '休市中';
@@ -595,7 +591,7 @@ function render() {
   document.getElementById('update-time').textContent = '更新 ' + fmtTime(Date.now(), false);
   const anyBars = ALL.some(s => rawBars[s.code] && Object.keys(rawBars[s.code]).length);
   const st = document.getElementById('data-status');
-  const proxyTxt = getProxy() ? '自己的 Worker 代理' : '公用代理（建議改用自己的 Worker，見 ⚙ 資料設定）';
+  const proxyTxt = '自己的 Worker 代理';
   if (!anyBars) {
     st.className = 'notice warn';
     st.innerHTML = '⚠️ 抓不到 K 線資料。多半是代理網址連不上，請到右上角「⚙ 資料設定」貼上你的 Cloudflare Worker 網址（做法見 SETUP.md）。';
@@ -638,10 +634,10 @@ async function sendToClaude(code, btn) {
   };
   btn.disabled = true; btn.textContent = '發送中...';
   try {
-    await fetch(WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    await WAR.call('/analyze', payload);
     btn.textContent = '✅ 已送出，請看 Telegram';
   } catch (e) {
-    btn.textContent = '❌ 發送失敗'; btn.disabled = false;
+    btn.textContent = '❌ ' + e.message; btn.disabled = false;
   }
 }
 
@@ -651,7 +647,7 @@ async function sendToClaude(code, btn) {
 async function loadAlerts() {
   const box = document.getElementById('table-container');
   try {
-    const text = await (await fetch(SHEET_URL)).text();
+    const { text } = await WAR.call('/alerts');
     const json = JSON.parse(text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*?)\);/)[1]);
     const rows = (json.table.rows || []).map(r => ({
       time: r.c[0] && (r.c[0].f || r.c[0].v) || '', ticker: r.c[1] && r.c[1].v || '',
@@ -664,7 +660,7 @@ async function loadAlerts() {
       rows.map(d => `<tr><td class="td-mono">${esc(d.time)}</td><td class="td-mono">${esc(d.ticker)}</td><td class="td-mono">${esc(d.price)}</td><td>${esc(d.signal)}</td><td>${esc(String(d.analysis).slice(0, 200))}${String(d.analysis).length > 200 ? '...' : ''}</td></tr>`).join('') +
       `</table></div>`;
   } catch (e) {
-    box.innerHTML = '<div class="loading" style="color:var(--red)">載入失敗：確認 Google Sheets 已設為公開</div>';
+    box.innerHTML = '<div class="loading" style="color:var(--red)">載入失敗：' + WAR.esc(e.message) + '</div>';
   }
 }
 
@@ -693,11 +689,11 @@ function saveRisk() {
 async function saveProxy() {
   const v = document.getElementById('proxy-input').value.trim();
   const status = document.getElementById('proxy-status');
-  if (!/^https:\/\//.test(v)) { status.textContent = '❌ 網址要以 https:// 開頭'; return; }
   localStorage.setItem('ttProxy', v);
+  if (WAR.worker() !== v.replace(/\/+$/, '')) { localStorage.removeItem('ttProxy'); status.textContent = '❌ 只能填自己帳號底下的 Worker 網址'; return; }
   status.textContent = '測試中...';
   try {
-    await fetchViaProxy('https://query1.finance.yahoo.com/v8/finance/chart/2330.TW?interval=1d&range=5d');
+    await fetchViaProxy('https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=5d');
     status.textContent = '✅ 連線成功，重新載入資料中';
     loadAll(true);
   } catch (e) {
@@ -722,14 +718,16 @@ async function loadAll(force) {
   btn.disabled = true; btn.textContent = '載入中...';
   try {
     const now = Date.now(), open = isMarketOpen();
-    const fugleOn = getProxy() && !fugleOff;
+    // 監控名單：打開、按更新時讀，之後每 5 分鐘一次；上次沒讀到就 1 分鐘後再試
+    if (force || now - watchAt > (watchNote ? 60000 : 300000)) force = await loadWatch() || force;
+    const fugleOn = !fugleOff && !!WAR.getKey();
     // 有富果時，Yahoo 只用來補歷史，每 5 分鐘抓一次；沒有富果時每 30 秒抓一次
     const needBars = force || !lastBarsLoad || (open && now - lastBarsLoad > (fugleOn ? 300000 : 30000));
     const jobs = [loadLive()];
     if (needBars) { fugleErr = ''; jobs.push(...ALL.map(loadBarsFor)); }
     await Promise.all(jobs);
     if (needBars) lastBarsLoad = now;
-    if (getProxy() && !fugleOff) {
+    if (fugleOn) {
       const fj = [];
       if (force || now - fugleAt.m15 >= 14000) { fugleAt.m15 = now; fj.push(loadFugle(TFS[0])); }
       if (force || now - fugleAt.h1 >= 59000) { fugleAt.h1 = now; fj.push(loadFugle(TFS[1])); }
@@ -744,10 +742,9 @@ async function loadAll(force) {
   }
 }
 
-// 網址帶 ?proxy=... 時，自動存起來（方便手機設定）
+// 以前網址帶 ?proxy=... 會自動改掉 Worker 網址，別人給的連結也能改，所以拿掉了
 (function () {
-  const p = new URLSearchParams(location.search).get('proxy');
-  if (p && /^https:\/\//.test(p)) { localStorage.setItem('ttProxy', p); history.replaceState(null, '', location.pathname); }
+  if (new URLSearchParams(location.search).get('proxy')) history.replaceState(null, '', location.pathname);
 })();
 
 // ── 📌 掛單價推播（存在 Worker 的 KV 'orders'，要戰情室密碼）──
@@ -764,35 +761,42 @@ function ordersToText(o) {
   const f = v => v == null ? '-' : String(v);
   return (o.rows || []).map(r => [r.code, r.name, f(r.b1), f(r.b2), f(r.keep), f(r.stop)].join(' ') + (r.stopBy === 'close' ? ' 收' : '')).join('\n');
 }
+// 有一列不對就整份不送，只講第幾列、哪一欄，不把貼上的內容印回畫面。Worker 那邊會再檢查一次
 function parseOrders(text) {
-  const rows = [];
-  for (const line of text.split(/\n+/).map(x => x.trim()).filter(Boolean)) {
+  const rows = [], F = ['第一批', '第二批', '保留線', '停損'];
+  for (const [i, line] of text.split(/\n+/).map(x => x.trim()).filter(Boolean).entries()) {
+    const no = why => { throw new Error(`第 ${i + 1} 列${why}，整份都沒有存`); };
     const t = line.split(/[\s,，、/]+/).filter(Boolean);
-    const code = t.shift();
-    if (!/^\d{4,6}[A-Z]?$/.test(code)) throw new Error('看不懂這一行（第一個要是代號）：' + line);
+    const code = t.shift() || '';
+    if (!/^\d{4,6}[A-Z]?$/.test(code)) no('看不懂（第一個要是代號）');
+    const same = rows.findIndex(r => r.code === code);
+    if (same >= 0) no(`跟第 ${same + 1} 列是同一檔，一檔只能有一列`);
     const name = t.length && !/^[-\d.]+$/.test(t[0]) && t[0] !== '收' ? t.shift() : code;
     const byClose = t[t.length - 1] === '收';
     if (byClose) t.pop();
-    if (t.length !== 4) throw new Error('要有 4 個價（第一批 第二批 保留線 停損，沒有的填 -）：' + line);
-    const v = t.map(x => (x === '-' ? null : parseFloat(x)));
-    if (v.some(x => x !== null && !(x > 0))) throw new Error('價格格式錯誤：' + line);
+    if (t.length !== 4) no('要有 4 個價（第一批 第二批 保留線 停損，沒有的填 -）');
+    const v = t.map((x, k) => (x === '-' ? null : /^\d+(\.\d+)?$/.test(x) && Number(x) > 0 ? Number(x) : no(`的${F[k]}不是完整的價格`)));
     rows.push({ code, name, b1: v[0], b2: v[1], keep: v[2], stop: v[3], stopBy: byClose ? 'close' : '1h' });
   }
+  if (rows.length > 20) throw new Error(`一份掛單表最多 20 檔，這份有 ${rows.length} 列，整份都沒有存`);
   return rows;
 }
+let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
 async function loadOrders() {
   const st = document.getElementById('orders-status');
   try {
     const o = await ordersCall();
+    ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '還沒存過掛單表';
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
 }
 async function saveOrders() {
   const st = document.getElementById('orders-status');
   try {
     const rows = parseOrders(document.getElementById('orders-text').value);
-    const o = await ordersCall({ date: WAR.todayYmd(), rows });
+    const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN });
+    ORDERS_SEEN = o.set || '';
     document.getElementById('orders-text').value = ordersToText(o);
     st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;
   } catch (e) { st.textContent = '⚠ ' + e.message; }

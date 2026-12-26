@@ -1,0 +1,64 @@
+/*
+ * 收盤掃描整段跑一次：node swing/test-scan-run.js
+ * 假行情＋真的候選 Worker 程式（假 KV、假 Telegram），不連網路。確認掃描跟 Worker 之間的說明、讀不到持倉、算到一半資料被還原都處理對。
+ */
+'use strict';
+process.env.WAR_KEY = 'k'; process.env.WORKER_URL = 'https://w.example'; process.env.NO_WAIT = '1'; delete process.env.OUT;
+const { load, mk, P } = require('./fake.js');
+const { main, ymd } = require('./scan.js');
+// 時鐘固定在 2026-12-22（二）15:00，不受執行時間影響
+const RealDate = Date, FIX = RealDate.parse('2026-12-22T15:00:00+08:00');
+globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIX); } static now() { return FIX; } };
+const DAY = 86400e3, day = d => ymd(Date.now() - d * DAY), log = console.log;
+const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [], volume: [] };
+  for (let i = 500; i >= 0; i--) { const c = 100 + Math.sin(i) * 0.5; ts.push(Date.parse(day(i) + 'T09:00:00+08:00') / 1000); q.open.push(c); q.high.push(c + 1); q.low.push(c - 1); q.close.push(c); q.volume.push(5e6); }
+  return { chart: { result: [{ meta: {}, timestamp: ts, indicators: { quote: [q] } }] } }; };
+(async () => {
+  let n = 0, bad = 0;
+  const ok = (name, c, x) => { n++; if (!c) bad++; log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x).slice(0, 600)); };
+  const W = await load([]), C = chart(), pos = o => P({ date: day(10), lastDate: day(1), ...o });
+  // E.stateFail = 讀持倉失敗；E.mid = 掃描抓行情的途中做什麼；E.tg = ok／fail／reset
+  async function scan(E, sched) {
+    const lines = []; let mid = E.mid; E.calls = 0; process.exitCode = 0; process.env.SCHEDULED = sched ? '1' : '';
+    const T = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => T(f, Math.min(ms, 1), ...a);
+    globalThis.fetch = async (u, o = {}) => {
+      u = String(u);
+      if (u.startsWith('https://w.example')) { if (E.stateFail && u.endsWith('/swing/state')) return new Response('{}', { status: 500 }); return W.default.fetch(new Request(u, o), E.env, {}); }
+      if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
+      if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
+      return new Response('[]');
+    };
+    console.log = (...a) => lines.push(a.join(' '));
+    try { await main(); } finally { console.log = log; globalThis.setTimeout = T; }
+    const code = process.exitCode; process.exitCode = 0;
+    return { log: lines.join('\n'), code };
+  }
+  let E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos({ chk: 'stale', err: '舊' })], closed: [], rev: 'r' } }), r = await scan(E);
+  ok('正常：持倉更新、待核對解除、推播一次', !r.code && /推播平台已接受/.test(r.log) && E.kv.swing.positions[0].lastDate === day(0) && !E.kv.swing.positions[0].chk && E.sent.length === 1, [r, E.kv.swing.positions]);
+  ok('公開執行紀錄：沒有持倉代號、名稱、限價', !/9999|測試|限價|777/.test(r.log), r.log);
+  r = await scan(E, true);
+  ok('已送出：備援排程寫明平台已接受，不重跑', /推播平台已接受/.test(r.log) && E.calls === 0, r);
+  for (const [tg, word] of [['fail', /推播失敗/], ['reset', /不確定推播有沒有送到/]]) {
+    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
+    ok(`名單存好但${tg === 'fail' ? '推播失敗' : '結果不明'}：紀錄不會寫「已經送過」`, /已存好/.test(a.log) && !/平台已接受/.test(a.log) && word.test(b.log) && !/已經送過|平台已接受/.test(b.log), [a, b]);
+  }
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
+  ok('讀不到持倉：每筆標先核對，不會寫「都在停損線上」', E.kv.swing.positions[0].chk === 'stale' && /讀不到持倉/.test(E.kv.swing.positions[0].err) && !/都在停損線上面|正常/.test(E.sent[0]) && /先核對/.test(E.sent[0]), [r, E.kv.swing.positions, E.sent]);
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } });
+  E.mid = async () => { E.kv.swing.positions[0] = { ...E.kv.swing.positions[0], chk: 'restored', rs: 'L2', err: '還原', stop: 77 }; E.kv.swing.rev = 'r2'; };
+  r = await scan(E);
+  ok('抓行情的途中資料被還原：這次的結果不能解除「先核對」', E.kv.swing.positions[0].chk === 'restored' && E.kv.swing.positions[0].stop === 77, E.kv.swing.positions);
+  E.mid = null; r = await scan(E);
+  ok('下一次讀過還原後的持倉才解除', !E.kv.swing.positions[0].chk && E.kv.swing.positions[0].stop > 77, E.kv.swing.positions);
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' }, safeMode: { at: 1 } }); r = await scan(E);
+  ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
+  // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
+  const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);
+  ok('處理帳：名單跟 Worker 拿，8 檔都有算，執行紀錄沒有代號和名稱', hold().length === 8 && hold().every(h => h.close > 0 && /範例/.test(h.name)) && !E.kv.swing.scan.holdErr && !NAMES.test(r.log), [hold(), r.log]);
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '' }); r = await scan(E);
+  ok('處理帳：名單沒設定，掃描照存、寫明沒設定', !hold().length && /還沒設定/.test(E.kv.swing.scan.holdErr) && /還沒設定/.test(r.log), [E.kv.swing.scan, r.log]);
+  E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }, { WATCH_LIST: '9001 範例一 上市,亂寫 9002' }); r = await scan(E);
+  ok('處理帳：有一筆看不懂，其他照算並寫明', hold().length === 1 && /看不懂/.test(E.kv.swing.scan.holdErr) && !NAMES.test(r.log), [E.kv.swing.scan.holdErr, r.log]);
+  log(`${n} 項，${bad ? bad + ' 項不符' : '全部通過'}`); process.exit(bad ? 1 : 0);
+})();

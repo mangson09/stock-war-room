@@ -9,26 +9,29 @@
   // 正式核准的來源表。空的：S1 沒有任何來源可以證明終值。只能改程式、經 Manson 核准才會增加，資料裡自己帶來的契約一律不收
   const REGISTRY = Object.freeze([]);
   // 規則和程式的版本。畫面和背景各自載入一份，兩邊不同（例如其中一邊拿到舊的快取）就不採用結果
-  const RULES = 's1-v1.0-30zd';
+  const RULES = 's1-v1.0-30zf';
 
   // SHA-256（瀏覽器和 Node 共用，不靠外部套件）
   const RK = [], H0 = []; for (let n = 2; RK.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) { p = false; break; } if (p) { const f = x => ((x - Math.floor(x)) * 4294967296) | 0; if (H0.length < 8) H0.push(f(Math.sqrt(n))); RK.push(f(Math.cbrt(n))); } }
   const ENC = new TextEncoder();
+  // 展開、暫存區和短訊息的緩衝區重複使用，不必每次重新配置。同步執行、不會重入
+  const RKI = Int32Array.from(RK), X = new Int32Array(64), W0 = new Int32Array(16 * 64);
   function sha256(text) {
-    const b = ENC.encode(text), len = b.length, n = ((len + 8) >> 6) + 1, w = new Int32Array(n * 16), h = H0.slice(), x = new Int32Array(64), r = (v, k) => (v >>> k) | (v << (32 - k));
-    for (let i = 0; i < len; i++) w[i >> 2] |= b[i] << (24 - (i % 4) * 8);
-    w[len >> 2] |= 0x80 << (24 - (len % 4) * 8); w[n * 16 - 1] = len * 8; w[n * 16 - 2] = Math.floor(len / 536870912);
+    const b = ENC.encode(text), len = b.length, n = ((len + 8) >> 6) + 1, w = n <= 64 ? W0.fill(0, 0, n * 16) : new Int32Array(n * 16);
+    for (let i = 0; i < len; i++) w[i >> 2] |= b[i] << (24 - (i & 3) * 8);
+    w[len >> 2] |= 0x80 << (24 - (len & 3) * 8); w[n * 16 - 1] = len * 8; w[n * 16 - 2] = Math.floor(len / 536870912);
+    let h0 = H0[0], h1 = H0[1], h2 = H0[2], h3 = H0[3], h4 = H0[4], h5 = H0[5], h6 = H0[6], h7 = H0[7];
     for (let o = 0; o < n; o++) {
-      for (let i = 0; i < 16; i++) x[i] = w[o * 16 + i];
-      for (let i = 16; i < 64; i++) { const p = x[i - 15], q = x[i - 2]; x[i] = (x[i - 16] + (r(p, 7) ^ r(p, 18) ^ (p >>> 3)) + x[i - 7] + (r(q, 17) ^ r(q, 19) ^ (q >>> 10))) | 0; }
-      let a = h[0], c = h[1], d = h[2], e = h[3], f = h[4], g = h[5], k = h[6], l = h[7];
+      for (let i = 0; i < 16; i++) X[i] = w[o * 16 + i];
+      for (let i = 16; i < 64; i++) { const p = X[i - 15], q = X[i - 2]; X[i] = (X[i - 16] + (((p >>> 7) | (p << 25)) ^ ((p >>> 18) | (p << 14)) ^ (p >>> 3)) + X[i - 7] + (((q >>> 17) | (q << 15)) ^ ((q >>> 19) | (q << 13)) ^ (q >>> 10))) | 0; }
+      let a = h0, c = h1, d = h2, e = h3, f = h4, g = h5, k = h6, l = h7;
       for (let i = 0; i < 64; i++) {
-        const t1 = (l + (r(f, 6) ^ r(f, 11) ^ r(f, 25)) + ((f & g) ^ (~f & k)) + RK[i] + x[i]) | 0, t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & c) ^ (a & d) ^ (c & d))) | 0;
+        const t1 = (l + (((f >>> 6) | (f << 26)) ^ ((f >>> 11) | (f << 21)) ^ ((f >>> 25) | (f << 7))) + ((f & g) ^ (~f & k)) + RKI[i] + X[i]) | 0, t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & c) ^ (a & d) ^ (c & d))) | 0;
         l = k; k = g; g = f; f = (e + t1) | 0; e = d; d = c; c = a; a = (t1 + t2) | 0;
       }
-      h[0] = (h[0] + a) | 0; h[1] = (h[1] + c) | 0; h[2] = (h[2] + d) | 0; h[3] = (h[3] + e) | 0; h[4] = (h[4] + f) | 0; h[5] = (h[5] + g) | 0; h[6] = (h[6] + k) | 0; h[7] = (h[7] + l) | 0;
+      h0 = (h0 + a) | 0; h1 = (h1 + c) | 0; h2 = (h2 + d) | 0; h3 = (h3 + e) | 0; h4 = (h4 + f) | 0; h5 = (h5 + g) | 0; h6 = (h6 + k) | 0; h7 = (h7 + l) | 0;
     }
-    return h.map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
   }
   // 鍵的順序不影響結果
   function stable(v) {

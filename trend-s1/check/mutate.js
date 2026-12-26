@@ -123,7 +123,7 @@ const M = [
   ['ZB5B 沒有對帳紀錄就不比', 'adapter.js', 'if (!q.min && !l.length) return;', 'if (!l.length) return;'],
   ['ZB5B 更正後不用重新核對就解除', 'adapter.js', 'o.clear[tf] && same', 'o.clear[tf]'],
   ['ZB5B 資料變了仍寫相符', 'adapter.js', 'const same = !!r && r.basis === o.basis && r.known >= turned;', 'const same = !!r;'],
-  ['ZB6 組裝不給截止時間', 'scenes.js', 'F.assemble(r, F.sel, o).inp', 'F.assemble(r, F.sel, opt).inp'],
+  ['ZB6 組裝不給截止時間', 'adapter.js', 'assemble(recs, sel, { ...opt, now })', 'assemble(recs, sel, { ...opt })'],
   // ── 30zd ──
   ['ZD3 結案不做拿掉公告的對照', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', 'if (!ids.length) return null;'],
   ['ZD3 沒有公告也能以不成立結案', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', ''],
@@ -154,11 +154,35 @@ const M = [
   ['ZD6 不核對警戒清單', 'scenes.js', "return 'alerts';", ';'],
   ['ZD6 不核對能不能當現況', 'scenes.js', "return 'live';", ';'],
   ['ZD6 不核對整包指紋', 'scenes.js', "return 'print';", ';'],
-  ['ZD6 不核對卡片和警戒是同一次', 'scenes.js', "? 'rounds' :", '? null :'],
-  ['ZD6 不核對卡片內容', 'scenes.js', "? 'card' : null", '? null : null'],
+  ['ZD6 不核對卡片和警戒是同一次', 'scenes.js', "return 'rounds';", ';'],
+  ['ZD6 不核對卡片內容', 'scenes.js', "return 'card';", ';'],
+  // ── 30zf ──
+  ['ZF6 不核對畫圖資料', 'scenes.js', "return sign(o.plot) !== m.plot || (c.raw && sign(plot(c)) !== m.plot) ? 'plot' : null;", 'return null;'],
+  ['ZF6 包裡帶著的原始結果不核對', 'scenes.js', '|| (c.raw && sign(plot(c)) !== m.plot)', ''],
+  ['ZF6 有原始結果就不看畫圖資料', 'scenes.js', 'sign(o.plot) !== m.plot || (c.raw &&', '(c.raw || sign(o.plot) !== m.plot) && (!c.raw ||'],
+  ['ZF6 圖的指紋只含價格', 'scenes.js', 'plot: sign(draw)', 'plot: sign(draw.main.concat(draw.ref).map(x => x.v))', ['scenes.js', 'sign(o.plot) !== m.plot || (c.raw && sign(plot(c)) !== m.plot)', 'sign(o.plot.main.concat(o.plot.ref).map(x => x.v)) !== m.plot']],
+  ['ZF6 圖的指紋不含標記', 'scenes.js', 'plot: sign(draw)', 'plot: sign([draw.main, draw.ref])', ['scenes.js', 'sign(o.plot) !== m.plot || (c.raw && sign(plot(c)) !== m.plot)', 'sign([o.plot.main, o.plot.ref]) !== m.plot']],
+  ['ZF6 圖的截止時間不核對', 'scenes.js', '|| o.plot.now !== m.now', ''],
+  ['ZF6 發布端不檢查圖的規則', 'scenes.js', 'if (!sound(draw)) throw', 'if (false) throw'],
+  ['ZF6 圖的時間可以倒退', 'scenes.js', '&& (!i || x.t > l[i - 1].t)', ''],
+  ['ZF6 圖可以畫到截止點以後', 'scenes.js', '&& x.t <= p.now', ''],
+  ['ZF6 亮著的清單跟原始結果不同也收', 'scenes.js', '|| Q.stable(now) !== Q.stable(o.on)', ''],
+  ['ZF6 畫面那一份不凍結', 'scenes.js', 'Object.freeze(v); } return v; }; return f(JSON', '} return v; }; return f(JSON'],
+  ['ZF6 畫面直接用原包，不另外複製', 'scenes.js', 'return f(JSON.parse(Q.stable({ card: slim(o.card), plot: o.plot, alerts: o.alerts, fresh: o.fresh, now: o.now })));', 'return { card: slim(o.card), plot: o.plot, alerts: o.alerts, fresh: o.fresh, now: o.now };'],
+  ['ZF6 送出去仍帶原始計算結果', 'scenes.js', '({ card: slim(card), plot: draw, on, alerts, fresh, now, print })', '({ card, plot: draw, on, alerts, fresh, now, print })'],
+  ['ZF5B 對帳只記「沒成交」，不記是哪一筆證明', 'adapter.js', 'r.skip ? mute(tf, s) :', "r.skip ? 'skip' :"],
+  ['ZF5B 日線的無成交換證明不算', 'adapter.js', 'r.skip ? mute(tf, s) :', "r.skip ? (tf === 'd1' ? 'skip' : mute(tf, s)) :"],
+  ['ZF5B 15 分的無成交換證明不算', 'adapter.js', 'r.skip ? mute(tf, s) :', "r.skip ? (tf === 'm15' ? 'skip' : mute(tf, s)) :"],
+  ['ZF5B 撤回一筆還有另一筆就當沒變', 'adapter.js', 'filter(x => x.from <= t && !(x.till != null && x.till <= t))', 'filter(x => x.from <= t)'],
+  ['ZF5B 只記最後一筆證明', 'adapter.js', '.map(x => Q.stable(x.say)).sort()]', '.map(x => Q.stable(x.say)).slice(-1)]'],
+  ['ZF2 列名的不合格收據默默略過', 'reconcile.js', '&& good.length === tries.length', ''],
+  ['ZF2 沒列名的早先異常也擋', 'reconcile.js', 'good.length === tries.length', 'every.every(fine)'],
+  ['ZFP 五秒門檻放寬', 'guard.js', 'hardMs: 5000', 'hardMs: 8000'],
+  ['ZFP 指紋的暫存區沒清乾淨', 'contract.js', 'W0.fill(0, 0, n * 16)', 'W0'],
   // ── 頁面 ──
   ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
-  ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k) !== p', 'false']],
+  ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
+  ['頁面 圖直接拿背景原包，不核對圖', 'index.html', '...prints.get(`${r.key}#${src.feed.data}`).view', '...r.out', ['scenes.js', "return sign(o.plot) !== m.plot || (c.raw && sign(plot(c)) !== m.plot) ? 'plot' : null;", 'return null;'], ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
   ['頁面 恢復後不等新證據', 'index.html', 'src.feed = null; src.ver++; desk.drop(cur, src.on ? why', "src.feed = { seq: ++src.seq, at: Date.now(), data: src.data }; src.ver++; if (src.on) { desk.ask(cur); return; } desk.drop(cur, src.on ? why"],
   ['頁面 圖和說明不標上次', 'index.html', "const mark = () => (view.live ?", "const mark = () => (true ?"],
   ['頁面 方向不標上次', 'index.html', "fresh.live ? '' : '（上次）'", "''"],
@@ -173,8 +197,10 @@ const one = async ([name, ...first], page) => {
   for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'); if (!s.includes(a)) { fs.rmSync(home, { recursive: true }); return { name, miss: true }; } fs.writeFileSync(p, s.replace(a, () => b)); }
   // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到
   if (edits.length) { const b = await run('make-book.js', tmp, []); if (b.c === 0) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); }
-  const rs = []; for (const [f, ...a] of page ? [['test-page.js']] : [['test-zd.js'], ['test-zb.js'], ['test-z.js'], ['test-x.js'], ['test-s1.js', '--quick']]) rs.push(await run(f, tmp, a)); fs.rmSync(home, { recursive: true });
-  const ids = [...new Set(rs.flatMap(x => [...x.out.matchAll(/錯誤　(\S+)　/g)].map(m => m[1])))].filter(x => x !== '矩陣' && x !== 'V5-11'), crash = rs.some(x => !/項，錯誤 \d+ 項/.test(x.out) || /測具中斷　/.test(x.out));
+  // 先跑跟這一處同一輪的測試；斷言抓到、而且那支測試沒有中斷，就不必再跑其他的。沒抓到才全部跑完。未改的對照一定全部跑
+  const own = { ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], list = page ? [['test-page.js']] : [['test-zf.js'], ['test-zd.js'], ['test-zb.js'], ['test-z.js'], ['test-x.js'], ['test-s1.js', '--quick']].sort((a, b) => (b[0] === own) - (a[0] === own)), hits = o => [...o.matchAll(/錯誤　(\S+)　/g)].map(m => m[1]).filter(x => x !== '矩陣' && x !== 'V5-11'), broke = o => !/項，錯誤 \d+ 項/.test(o) || /測具中斷　/.test(o);
+  const rs = []; for (const [f, ...a] of list) { const x = await run(f, tmp, a); rs.push(x); if (edits.length && hits(x.out).length && !broke(x.out)) break; } fs.rmSync(home, { recursive: true });
+  const ids = [...new Set(rs.flatMap(x => hits(x.out)))], crash = rs.some(x => broke(x.out));
   return { name, ids, crash };
 };
 /*

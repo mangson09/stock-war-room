@@ -19,7 +19,7 @@
   const plain = l => l.map(({ type, ...c }) => ({ ...c, verify: verify(c.publisher) })).concat(ISSUERS), split = recs => [recs.filter(r => r.type === 'contract'), recs.filter(r => r.type !== 'contract')];
   // 測試專用入口：把假來源表抽出來交給 forTest，其餘是行情紀錄
   const call = name => (recs, ...rest) => { const [c, data] = split(recs); return S1A.forTest(plain(c))[name](data, ...rest); };
-  const T = { assemble: call('assemble'), diagnose: call('diagnose'), reconcile: (...a) => sign(call('reconcile')(...a)) };
+  const T = { assemble: call('assemble'), diagnose: call('diagnose'), examine: call('examine'), reconcile: (...a) => sign(call('reconcile')(...a)) };
   const at = (day, h) => Date.parse(`${day}T${h.length === 5 ? h + ':00' : h}+08:00`);
 
   // 終值證明。to 沒給就用收到的時間

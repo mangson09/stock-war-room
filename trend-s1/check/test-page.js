@@ -11,7 +11,7 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
     const u = new URL(r.request().url()); if (u.host !== 's1.invalid') { outside.push(u.href); return r.abort(); }
     const f = path.join(root, decodeURIComponent(u.pathname)); if (!f.startsWith(root) || !fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
     let body = fs.readFileSync(f); const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(f)];
-    if (f.endsWith('demo-job.js')) { jobs++; body = `{const t=Date.now();while(Date.now()-t<${slow});}\n${body}`; if (tamper) body = String(body).replace('{ token, key, ...r, versions: self.S1D.versions(key, feed, r.marks), origin: self.S1A.origin(r.card) }', tamper); }
+    if (f.endsWith('demo-job.js')) { jobs++; body = `{const t=Date.now();while(Date.now()-t<${slow});}\n${body}`; if (tamper) body = String(body).replace('{ token, key, ...r, versions: self.S1D.versions(key, feed, full.marks), origin: self.S1A.origin(full.card) }', tamper); }
     return r.fulfill({ status: 200, contentType: type, body });
   });
   const p = await ctx.newPage(); await p.addInitScript(() => { const r = Date.now; window.jump = 0; Date.now = () => r() + window.jump; }); p.on('pageerror', e => errs.push(e.message));
@@ -32,12 +32,12 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   // 逾時
   slow = 7000; await pick('read'); await done('read', 'fail', 9000); v = await st(); ok('超過 5 秒：真的中止，標逾時待核，舊警戒照列', /逾時/.test(v.t) && v.aged && v.old); const w2 = v.t; await nap(3000); ok('逾時的工作之後不會冒出結果', (await st()).t === w2); slow = 0;
   // 假結果
-  const V = 'versions: self.S1D.versions(key, feed, r.marks)', O = 'origin: "synthetic"';
+  const V = 'versions: self.S1D.versions(key, feed, full.marks)', O = 'origin: "synthetic"';
   await pick('fix'); await done('fix', 'ok');
   for (const [name, t] of [['正式入口以外的卡片（沒有來源標記）', `{ token, key, ...r, ${V} }`], ['編號不對', `{ token: token - 1, key, ...r, ${V}, origin: "synthetic" }`], ['別檔的結果', `{ token, key: "ok2", ...r, ${V}, origin: "synthetic" }`], ['沒有自編標記', `{ token, key, ...r, ${V}, card: { ...r.card, synthetic: undefined }, origin: "synthetic" }`]]) { tamper = t; await pick('fix'); const e = await ends('fix'); v = await st(); ok(`${name}：不當成現況`, e === 'fail' && v.aged && /待核/.test(v.t)); }
   // 版本：背景用的每一種資料，跟畫面這邊差一種就不採用
   const zone = () => p.evaluate(() => ({ chart: document.getElementById('chart').dataset.live, more: document.getElementById('more').dataset.live, c: document.getElementById('chart').innerText, d: document.getElementById('more').textContent, chips: document.querySelector('.chips') ? document.querySelector('.chips').innerText : '' }));
-  for (const k of ['quotes', 'session', 'events', 'alerts', 'anchor', 'until', 'proof', 'contract', 'ticks', 'rules']) { tamper = `{ token, key, ...r, versions: { ...self.S1D.versions(key, feed, r.marks), ${k}: 'x' }, ${O} }`; await pick('fix'); ok(`30zb-6 版本不同（${k}）：不採用`, await ends('fix') === 'fail' && (await st()).aged); }
+  for (const k of ['quotes', 'session', 'events', 'alerts', 'anchor', 'until', 'proof', 'contract', 'ticks', 'rules']) { tamper = `{ token, key, ...r, versions: { ...self.S1D.versions(key, feed, full.marks), ${k}: 'x' }, ${O} }`; await pick('fix'); ok(`30zb-6 版本不同（${k}）：不採用`, await ends('fix') === 'fail' && (await st()).aged); }
   tamper = `{ token, key, ...r, ${O} }`; await pick('fix'); ok('30zb-6 沒有附版本：不採用', await ends('fix') === 'fail' && (await st()).aged);
   tamper = `{ token, key, ...r, ${V}, print: 'other', ${O} }`; await pick('fix'); ok('30zb-6 同一版卻換了內容（指紋不同）：不採用', await ends('fix') === 'fail' && (await st()).aged);
   // 版本都對、內容被換掉：第一次收到就要擋，不能等第二次才比
@@ -46,6 +46,15 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
     tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${t}, ${O} }`; await pick(k); const e = await ends(k); v = await st(); ok(`30zd-6 第一次就收到換過的結果（${name}）：不採用，不顯示方向`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t), v.t.slice(0, 40)); tamper = ''; await pick(k); await done(k, 'ok');
     ok(`30zd-6 之後收到正常結果就恢復（${name}）`, (await st()).s === 'ok');
   }
+  // 30zf-6：警戒、文字、版本都對，只有真正拿來畫的圖被換掉
+  const PLOT = f => `plot: (p => { ${f}; return p; })(JSON.parse(JSON.stringify(r.plot)))`, line = () => p.evaluate(() => ({ svg: !!document.querySelector('#chart svg'), d: [...document.querySelectorAll('#chart svg path, #chart svg polyline')].map(x => x.getAttribute('d') || x.getAttribute('points')).join('|'), t: document.getElementById('chart').innerText, live: document.getElementById('chart').dataset.live, more: document.getElementById('more').textContent.length }));
+  for (const [name, f] of [['一點的價格', 'p.main[p.main.length - 2].v += 30'], ['一點的時間', 'p.main[p.main.length - 2].t -= 864e5'], ['換成有參考段', 'p.ref = p.main.splice(-5)'], ['換算標記', 'p.stale = !p.stale'], ['尾端標記', 'p.tail = !p.tail']]) {
+    tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); const e = await ends('read'); v = await st(); let g = await line();
+    ok(`30zf-6 第一次收到只改圖的包（${name}）：不畫圖、不顯示方向，標待核`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t) && !g.svg, JSON.stringify([e, g.svg, v.t.slice(0, 30)]));
+    tamper = ''; await pick('read'); await done('read', 'ok'); const g0 = await line(); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); await ends('read'); v = await st(); g = await line();
+    ok(`30zf-6 先看過正常的、同一版後續包只改圖（${name}）：留著原來那張並標上次，三輪舊警戒照列`, g0.svg && g0.live === 'yes' && v.s === 'fail' && v.aged && v.old && /警戒 3 輪仍在/.test(v.t) && g.svg && g.d === g0.d && g.live === 'no' && /上次的資料/.test(g.t), JSON.stringify([v.s, g.live, g.d === g0.d, g.t.slice(0, 40)]));
+  }
+  tamper = `{ token, key, ...r, ${V}, card: full.card, ${O} }`; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); ok('30zf-6 包裡多帶原始計算結果、內容都對：照常顯示，畫面不讀那一份', (await line()).svg); tamper = '';
   await pick('read'); await done('read', 'ok'); v = await st(); ok('30zd 三輪都已看過：仍列三輪、寫明沒有解除', /警戒 3 輪仍在/.test(v.t) && /警戒沒有解除/.test(v.t) && v.old);
   tamper = ''; await pick('fix'); await done('fix', 'ok'); let q = await zone(); ok('30zb-6 正常：每一區都標明資料截至幾點，沒有「上次」', q.chart === 'yes' && q.more === 'yes' && /資料截至 12\/24/.test(q.c) && /資料截至 12\/24/.test(q.d) && !/上次的資料|（上次）/.test(q.c + q.d + q.chips), JSON.stringify(q).slice(0, 80));
   await source(false); q = await zone(); v = await st(); ok('30zb-6 來源停用：圖、展開說明、兩個方向各自標成上次的資料和截止時間，舊警戒照列', q.chart === 'no' && q.more === 'no' && /上次的資料，截至 12\/24/.test(q.c) && /上次的資料，截至 12\/24/.test(q.d) && (q.chips.match(/（上次）/g) || []).length === 2 && v.old, JSON.stringify(q).slice(0, 120));

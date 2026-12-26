@@ -13,7 +13,7 @@ sha256sum trend/engine.js trend/bars.js trend/card.js trend-s1/engine.js
 if [ $part != page ]; then
   echo '── 核心組（不用瀏覽器）──'
   for d in trend trend-s1; do for t in test review-30h review-30j review-30l review-30n review-30p review-30r; do unshare -rn node $d/$t.js > /tmp/s1.out; c=$?; [ $c = 0 ] || bad=1; echo "$d/$t 退出碼 $c　$(tail -1 /tmp/s1.out)"; done; done
-  for t in test-x test-z test-zb test-zd repro-30z repro-30zb repro-30zd; do run trend-s1/check/$t.js; done
+  for t in test-x test-z test-zb test-zd test-zf repro-30z repro-30zb repro-30zd repro-30zf; do run trend-s1/check/$t.js; done
   run --expose-gc trend-s1/check/test-s1.js
   [ "$quick" ] || run trend-s1/check/mutate.js core
 fi

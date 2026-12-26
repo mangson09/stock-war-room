@@ -62,7 +62,8 @@
     // 證明比行情晚到：那一刻起才算數，不倒填
     const lateProof = mine.filter(r => r.type === 'proof').map(p => { const b = mine.find(r => r.type === 'bars' && r.id === p.bars); return b && !b.proof && p.known >= b.known ? { ...b, id: `${b.id}+${p.id}`, known: p.known, got: b.known, proof: p.proof, gone: Math.max(p.known, Math.min(...[goneOf(b), goneOf(p)].map(t => (num(t) ? t : Infinity)))), late: b } : null; }).filter(Boolean);
 
-    const sessTimes = day => recs.filter(r => r.type === 'session' && r.market === market && (r.symbol == null || r.symbol === symbol) && (r.day ? r.day === day : r.from <= day && day <= r.to)).map(r => r.known);
+    const sessList = recs.filter(r => r.type === 'session' && r.market === market && (r.symbol == null || r.symbol === symbol)), sessMemo = new Map();      // 每一天只找一次；紀錄在這次組裝裡不會變
+    const sessTimes = day => { let l = sessMemo.get(day); if (!l) sessMemo.set(day, l = sessList.filter(r => (r.day ? r.day === day : r.from <= day && day <= r.to)).map(r => r.known)); return l; };
     // 尾棒（有價格的、無成交的都一樣）的證明綁著某一筆場次。適用的場次換了一筆（就算收盤時間一樣）、改版或收盤時間改了，都證明不了兩者相同，從那一刻起失效，等新的證明
     const movedAt = (r, v) => { const a = sess(r.day, r.known); return sessTimes(r.day).filter(t => t > r.known).filter(t => { const q = sess(r.day, t); return !(q.state === 'closed' && q.close === v.end && q.id === a.id && q.id === r.proof.closing); }); };
 
@@ -122,11 +123,12 @@
     // 無成交、永久缺都要重新核對條件，不能只憑一筆紀錄說了算
     const slotAt = (r, t) => { const l = K.slotsOf(r.day, r.tf), v = l.find(x => x.start === r.start), se = sess(r.day, t), tail = v && l[l.length - 1] === v; return v && { ...v, tail, end: tail && se.state === 'closed' ? se.close : v.end }; };
     // 無成交不是「確認過一次就永遠算數」。每一筆都有有效期間：證明撤回、契約停用或到期、尾棒的場次更正，從那一刻起失效；以前的回看不變
-    const quiet = Object.fromEntries(TFS.map(tf => [tf, {}]));
+    const quiet = Object.fromEntries(TFS.map(tf => [tf, {}])), silent = Object.fromEntries(TFS.map(tf => [tf, new Map()]));      // silent：每一根的無成交是哪幾筆證明說的（編號、序號、內容、場次、有效期間），對帳要認得出換了一筆
     mine.filter(r => r.type === 'noTrade' && quiet[r.tf]).forEach(r => {
       const v = slotAt(r, r.known), p = v && Q.prove(r, v, contracts, sess(r.day, r.known), market, hashOf(r)); if (!v || !R.noTrade(v, p, r.volume, cls, r.rows).ok) return;
       const moved = v.tail ? movedAt(r, v) : [], ends = [goneOf(r), p.terms.disabled, p.terms.until, ...moved].filter(num);
-      (quiet[r.tf][r.start] = quiet[r.tf][r.start] || []).push([r.known, ends.length ? Math.min(...ends) : null]); used.push({ tf: r.tf, start: r.start, contract: p.contract });
+      const till = ends.length ? Math.min(...ends) : null; (quiet[r.tf][r.start] = quiet[r.tf][r.start] || []).push([r.known, till]);
+      silent[r.tf].set(r.start, (silent[r.tf].get(r.start) || []).concat({ from: r.known, till, say: [r.id, p.rev, hashOf(r), r.proof.seal, r.known, r.proof.closing || null] })); used.push({ tf: r.tf, start: r.start, contract: p.contract });
     });
     halts();
     /*
@@ -165,14 +167,16 @@
      */
     const dayCheck = (day, t, quick) => {
       const se = sess(day, t), list = tf => K.slotsOf(day, tf).map((s, i, l) => { const v = i === l.length - 1 && se.state === 'closed' ? { ...s, end: se.close } : s; return { s: v, r: K.resolve(inp[tf], v, t) }; });
-      const d = list('d1')[0].r, h = list('h1'), m = list('m15'), cell = (tf, s, v) => (maps[tf].get(s.start) || []).filter(b => b.arr <= t && !(b.gone <= t) && b.by && R.same(b, v));
+      const day1 = list('d1')[0], d = day1.r, h = list('h1'), m = list('m15'), cell = (tf, s, v) => (maps[tf].get(s.start) || []).filter(b => b.arr <= t && !(b.gone <= t) && b.by && R.same(b, v));
       const rows = (l, f) => l.filter(x => x.r.bar || x.r.skip).map(x => ({ slot: x.s, skip: !!x.r.skip, ...(x.r.bar || {}), indep: !!(f && x.r.bar && f(x)) }));
       const lone = x => { const fine = new Set(m.filter(y => y.r.bar && y.s.start >= x.s.start && y.s.start < x.s.end).flatMap(y => cell('m15', y.s, y.r.bar)).map(b => b.by)); return new Set(cell('h1', x.s, x.r.bar).map(b => b.by).filter(b => !fine.has(b))).size >= 2; };
       const full = l => se.state === 'closed' && l.every(x => x.r.bar || x.r.skip), H = rows(h, lone), M = rows(m), use = [d.bar].concat(H, M).filter(b => b && b.ev), bases = new Set(use.map(b => b.basis));
       const odd = d.why === 'conflict' || (d.skip && H.concat(M).some(b => !b.skip));                                    // 官方自己矛盾，或官方說整天沒成交、分鐘卻有成交
       const o = R.day({ official: d.bar ? 'ok' : odd ? 'conflict' : d.skip ? 'quiet' : 'none', d: d.bar, h: H, m: M, scope: bases.size === 1 && !bases.has(undefined) ? 'same' : 'mixed', full: { h1: full(h), m15: full(m) } });
       if (o.status === 'official-conflict' || o.status === 'scope') { o.h1 = K.slotsOf(day, 'h1')[0].start; o.m15 = K.slotsOf(day, 'm15')[0].start; }
-      return quick ? o : { ...o, basis: Q.sha256(Q.stable([[d, ...h.map(x => x.r), ...m.map(x => x.r)].map(r => (r.bar ? [r.bar.ev, r.bar.h, r.bar.l, r.bar.c] : r.skip ? 'skip' : r.why)), [se.state, se.close, se.id, se.known]])) };      // 每一根的答案（含無成交、缺、矛盾）和場次的有效版本，改一樣就不是同一份證據
+      // 無成交不能只記「沒成交」：同一刻撤掉舊的、換上另一筆，結論一樣、證據不同。把站在 t 有效的每一筆證明都算進去，跟到達順序無關
+      const mute = (tf, s) => ['skip', (silent[tf].get(s.start) || []).filter(x => x.from <= t && !(x.till != null && x.till <= t)).map(x => Q.stable(x.say)).sort()];
+      return quick ? o : { ...o, basis: Q.sha256(Q.stable([[['d1', day1], ...h.map(x => ['h1', x]), ...m.map(x => ['m15', x])].map(([tf, { s, r }]) => (r.bar ? [r.bar.ev, r.bar.h, r.bar.l, r.bar.c] : r.skip ? mute(tf, s) : r.why)), [se.state, se.close, se.id, se.known]])) };      // 每一根的答案（含是哪一筆證明說無成交、缺、矛盾）和場次的有效版本，改一樣就不是同一份證據
     };
     /*
      * 擋下來不等人：證據一到就比，看得出矛盾的那一刻就停，不管有沒有對帳紀錄。
@@ -211,10 +215,12 @@
   }
 
   /* 唯一入口：回傳診斷卡，加上來源說明。出現「呼叫的人自己填涵蓋時間」之類的違規，整條線停下 */
-  function diagnose(recs, sel, now, opt) {
+  const diagnose = (recs, sel, now, opt) => examine(recs, sel, now, opt).card;
+  // 同一次組裝，同時給卡片和警戒用的輸入：警戒那一步不必把全部紀錄從頭再驗一次
+  function examine(recs, sel, now, opt) {
     if (!num(now)) throw new Error('沒有指定時間');
-    let a; try { a = assemble(recs, sel, { ...opt, now }); } catch (e) { if (e.halt) return freeze({ stopped: true, violations: [{ why: e.halt, known: now }] }); throw e; }
-    const v = a.violations; if (v.length) return freeze({ stopped: true, violations: v });
+    let a; try { a = assemble(recs, sel, { ...opt, now }); } catch (e) { if (e.halt) return { card: freeze({ stopped: true, violations: [{ why: e.halt, known: now }] }), inp: null }; throw e; }
+    const v = a.violations; if (v.length) return { card: freeze({ stopped: true, violations: v }), inp: null };
     const card = C.build(a.inp, now), first = Math.min(...a.own.filter(r => r.type === 'bars').map(r => r.known));
     const late = num(first) && [...a.maps.d1.keys()].some(k => k < first - 5 * 86400000);
     const notes = [];
@@ -226,9 +232,9 @@
     if (card.raw.h.sn.pending === 'noproof') card.more.m15 = null;
     // 畫面上的距離＝顯示的價位減顯示的最近收盤，兩個數字看得到就對得起來。「距離較遠」仍用原始門檻判斷
     [card.good, card.bad].forEach(l => { if (l && l.price != null && card.price) l.dist = Math.round(Math.abs(l.price - card.price.value) * 100) / 100; });
-    const out = { ...card, notes, recon, seg: a.seg.seg, first, ...(synthetic ? { synthetic: true } : {}) }; made.set(freeze(out), synthetic ? 'synthetic' : 'official'); return out;
+    const out = { ...card, notes, recon, seg: a.seg.seg, first, ...(synthetic ? { synthetic: true } : {}) }; made.set(freeze(out), synthetic ? 'synthetic' : 'official'); return { card: out, inp: a.inp };
   }
-  return { assemble, diagnose, reconcile };
+  return { assemble, diagnose, examine, reconcile };
   }
   /*
    * 正式入口：只認 Q.REGISTRY（目前是空的，所以沒有任何來源能產生終值）。

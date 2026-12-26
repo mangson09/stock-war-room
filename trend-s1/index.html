@@ -117,13 +117,14 @@
   const spawn = req => { const w = new Worker('demo-job.js'); return { done: new Promise((y, n) => { w.onmessage = e => { w.terminate(); y(e.data); }; w.onerror = e => { e.preventDefault(); w.terminate(); n(new Error('背景計算失敗')); }; w.postMessage({ ...req, feed: src.feed }); }), kill: () => w.terminate() }; };
   const desk = S1G.desk({
     spawn, stamp: () => (src.on && !aged() ? src.ver : null),
+    // 畫面只讀核對過、另外複製凍結的那一份（view），不讀背景交來的原包
     // 只畫轉接層發出、帶自編資料標記的卡片；整包結果由畫面拿自己的帳核對（S1D.verify），不看結果自己怎麼說；同一版資料，整包內容也不能變
     accept(o) {
       if (o.origin !== 'synthetic' || o.card.stopped || o.card.synthetic !== true || aged() || S1D.verify(o, src.feed) !== null) return false;
-      const k = `${o.key}#${src.feed.data}`, p = S1D.pack(o); if (prints.has(k) && prints.get(k) !== p) return false; prints.set(k, p); return true;
+      const k = `${o.key}#${src.feed.data}`, p = S1D.pack(o); if (prints.has(k) && prints.get(k).p !== p) return false; prints.set(k, { p, view: S1D.view(o) }); return true;
     },
     show(r) {
-      if (r.state === 'ok') last.set(r.key, { ...r.out, seq: src.feed.seq });
+      if (r.state === 'ok') last.set(r.key, { ...prints.get(`${r.key}#${src.feed.data}`).view, seq: src.feed.seq });
       const old = last.get(r.key);                                                                // 只留同一檔自己的上一份，不拿別檔的來墊
       $('card').dataset.state = r.state; $('card').dataset.key = r.key;
       if (old) { paint(old, r.state === 'ok' ? null : r.state === 'busy' ? '重新計算中' : r.why); return; }
@@ -152,10 +153,10 @@
   // 一直開著也一樣：更新證據超過期限，先標過期再重新要
   setInterval(() => { if (!document.hidden && src.on && src.feed && aged()) refresh('已過期'); }, 5000);
   document.addEventListener('visibilitychange', wake); addEventListener('pageshow', wake); addEventListener('focus', wake);
-  function paint({ card: c, alerts, fresh, now, seq }, hold) {
+  function paint({ card: c, plot, alerts, fresh, now, seq }, hold) {
     if (hold) fresh = { live: false, state: hold };
     const d = new Date(now + 288e5), z = v => String(v).padStart(2, '0'), asof = `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`;
-    view = { c, live: fresh.live, asof, seq }; ['chart', 'more'].forEach(k => { $(k).dataset.live = fresh.live ? 'yes' : 'no'; });
+    view = { c, plot, live: fresh.live, asof, seq }; ['chart', 'more'].forEach(k => { $(k).dataset.live = fresh.live ? 'yes' : 'no'; });
     $('sum').textContent = fresh.live ? '為什麼這樣判斷' : `為什麼這樣判斷（上次的資料，截至 ${asof}）`;
     const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}${fresh.live ? '' : '（上次）'}　<b>${esc(t)}</b></span>`;
     const tone = c.chips.d1[1];
@@ -182,8 +183,8 @@
   // 日線收盤走勢：藍線是日線收盤，白點是最近一根收完的 60 分鐘收盤，虛線是本次條件
   function draw() {
     if (!view) return;
-    const c = view.c, d = c.raw.d, all = d.bars.map((b, i) => ({ v: b.c / 1e8, t: d.seq[i].end })), part = d.ref && !d.stale && !d.ref.stale ? d.ref.bars.map((b, i) => ({ v: b.c / 1e8, t: d.ref.seq[i].end })) : [],
-      room = Math.max(20, 75 - part.length), old = all.slice(-room), hole = part.length ? 3 : 0, pts = old.concat(part.slice(-75)), m = old.length, n = pts.length + hole, gap = d.sn.code === 'pending';
+    const c = view.c, d = view.plot, all = d.main, part = !d.stale && !d.refStale ? d.ref : [],
+      room = Math.max(20, 75 - part.length), old = all.slice(-room), hole = part.length ? 3 : 0, pts = old.concat(part.slice(-75)), m = old.length, n = pts.length + hole, gap = d.pending;
     if (!old.length) { $('chart').innerHTML = `<h2>日線收盤走勢</h2><p class="asof">${mark()}</p><div class="nodata"><b>日線待核</b>沒有可信的日線資料，所以不畫圖，也不用 60 分鐘代替。</div>`; return; }
     const px = c.price && c.price.tf === 'h1' && !gap ? c.price.value : null;
     const lines = [['轉好', c.good], ['轉壞', c.bad]].filter(([, l]) => l && !l.miss && l.price != null).map(([k, l]) => ({ k, v: l.price, tf: l.label }));
@@ -191,7 +192,7 @@
     $('chart').innerHTML = `<h2>日線收盤走勢（${part.length ? '缺口前後分開畫' : `最近 ${pts.length} 個交易日`}）</h2><p class="asof">${mark()}</p><div class="key">${key}</div><svg class="${view.live ? '' : 'aged'}" role="img" aria-label="日線收盤走勢和本次的兩個條件"></svg><div class="tip"></div>`;
     const svg = $('chart').querySelector('svg'), tip = $('chart').querySelector('.tip'), W = svg.clientWidth, H = svg.clientHeight, L = 6, R = 48, T = 24, B = 26;
     const vs = pts.map(p => p.v).concat(lines.map(l => l.v), px == null ? [] : [px]), min = Math.min(...vs), max = Math.max(...vs), flat = Math.max(0, max * 0.02 - (max - min)) / 2;   // 價格幾乎不動時，縱軸至少留 2%
-    const lo = min - flat, hi = max + flat, pad = (hi - lo) * 0.06, last = d.last ? d.last.end : 0;
+    const lo = min - flat, hi = max + flat, pad = (hi - lo) * 0.06, last = d.last;
     const at = i => i + (i >= m ? hole : 0), X = i => L + (W - L - R) * i / (n + 1), Y = v => T + (H - T - B) * (hi + pad - v) / (hi - lo + 2 * pad), md = t => { const x = new Date(t + 288e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
     const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => (hi - lo) / s <= 6) || 1000, grid = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid.push(v);

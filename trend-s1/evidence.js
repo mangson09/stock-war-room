@@ -13,6 +13,8 @@
   const digest = c => stable(c.stopped ? c : { ...c, raw: ['d', 'h', 'm'].map(k => c.raw[k] && { code: c.raw[k].sn.code, pending: c.raw[k].sn.pending, n: c.raw[k].seq.length, held: c.raw[k].held.map(h => [h.k, h.kind, h.at]), done: c.raw[k].done.map(h => [h.k, h.doneAt, h.fate.rule]) }) });
 
   // adapter 沒給就用正式入口
+  // 卡片和警戒輸入來自同一次組裝。只給得出兩個分開入口的，就分開算，結果相同
+  const look = A => A.examine || ((r, sel, now, opt) => { const card = A.diagnose(r, sel, now, opt); return { card, inp: card.stopped ? null : A.assemble(r, sel, { ...opt, now }).inp }; });
   function store(sha, adapter) {
     const A = adapter || S1A;
     const recs = [], chain = [], ids = new Set(), snaps = [];
@@ -31,8 +33,8 @@
       verify() { let h = ''; return recs.every((r, i) => (h = sha(h + stable(r))) === chain[i]); },
       snapshot(sel, now, code, opt) {
         if (recs.length && now < recs[recs.length - 1].known) throw new Error('快照時間早於最後一筆紀錄');
-        const card = A.diagnose(recs, sel, now, opt), s = freeze({ sel: { ...sel }, now, code, opt: opt && JSON.parse(JSON.stringify(opt)), n: recs.length, head: chain[chain.length - 1], out: digest(card) });
-        snaps.push(s); return { s, card };
+        const { card, inp } = look(A)(recs, sel, now, opt), s = freeze({ sel: { ...sel }, now, code, opt: opt && JSON.parse(JSON.stringify(opt)), n: recs.length, head: chain[chain.length - 1], out: digest(card) });
+        snaps.push(s); return { s, card, inp };
       },
       // 重算兩次：只用當時的紀錄；用現在全部的紀錄、站在當時。兩個都要跟快照逐欄相同
       replay(s, code) {
@@ -60,8 +62,8 @@
         if (locked) return { ok: false, why: locked, keep: null };
         if (base !== (cur ? cur.v : 0)) return no('race'); if (!(now >= clock())) return no('time');
         try {
-          const { s, card } = st.snapshot(sel, now, code, opt); if (card.stopped) return no('stopped');
-          const u = N.update(cur && cur.reg, card, A.assemble(st.recs, sel, { ...opt, now }).inp, now); if (u.vanished.length) return no('vanished');
+          const { s, card, inp } = st.snapshot(sel, now, code, opt); if (card.stopped) return no('stopped');
+          const u = N.update(cur && cur.reg, card, inp, now); if (u.vanished.length) return no('vanished');
           const r = st.replay(s, code); if (!r.ok) return no(r.why);
           if (alive && !alive()) return no('cancelled');                                    // 逾時或來源剛被停用：晚到的結果不發布
           cur = freeze({ v: (cur ? cur.v : 0) + 1, op: 'publish', snap: s, reg: u.reg }); hist.push(cur); return { ok: true, card, cur };
@@ -88,8 +90,8 @@
         const s = h.snap; if (h.op !== 'publish' || s.n < n || s.n > body.recs.length || (last && s.now < last.snap.now)) return stop('history');
         if (s.code !== code) return stop('version');
         while (n < s.n) { st.append(body.recs[n]); recs.push(st.recs[n]); n++; }
-        const card = A.diagnose(recs, s.sel, s.now, s.opt); if (s.head !== st.chain[n - 1] || digest(card) !== s.out || card.stopped) return stop('replay');
-        const u = N.update(reg, card, A.assemble(recs, s.sel, { ...s.opt, now: s.now }).inp, s.now); if (u.vanished.length || stable(u.reg) !== stable(h.reg)) return stop('alerts');
+        const { card, inp } = look(A)(recs, s.sel, s.now, s.opt); if (s.head !== st.chain[n - 1] || digest(card) !== s.out || card.stopped) return stop('replay');
+        const u = N.update(reg, card, inp, s.now); if (u.vanished.length || stable(u.reg) !== stable(h.reg)) return stop('alerts');
         reg = u.reg;
       }
       reg = h.reg; last = h;

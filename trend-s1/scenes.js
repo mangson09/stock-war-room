@@ -37,7 +37,7 @@
     { id: 'reopen', name: '重新載入，還沒核對', say: '存檔讀得回來，可是沒有另外存的核對碼，不知道是不是被換成舊的。警戒照列，但不當成現在的狀況。', make: () => saved(() => {}) },
   ];
   /*
-   * 發布端自己的帳（book.js）：每個情境的截止時間、每一步用到的紀錄指紋、警戒清單指紋、卡片指紋、存檔核對狀態、能不能當現況。
+   * 發布端自己的帳（book.js）：每個情境的截止時間、每一步用到的紀錄指紋、警戒清單指紋、卡片指紋、畫圖資料指紋、存檔核對狀態、能不能當現況。
    * 它代表「另外存放的錨」，不是背景這一次算出來的，所以背景第一次就交錯的東西也看得出來。由 check/make-book.js 產生，測試會核對沒有過期
    */
   const BOOK = get('./book.js', 'S1BOOK'), sign = v => Q.sha256(Q.stable(v)), KIND = { quotes: ['bars', 'noTrade', 'proof', 'try', 'lost', 'checked', 'withdraw', 'recon'], session: ['session', 'calendar', 'symbol'], events: ['event', 'check'] };
@@ -46,31 +46,48 @@
    * feed 是這一次的更新證據 {seq 第幾次取得, at 幾點取得, data 資料內容第幾版}。marks 沒給就用發布端的帳
    */
   const versions = (id, feed, marks) => { const m = marks || BOOK[id] || {}, v = k => (m[k] ? `${m[k]}#${feed.data}` : null); return { quotes: v('quotes'), session: v('session'), events: v('events'), alerts: v('alerts'), anchor: m.anchor || null, until: m.now || null, proof: `${feed.seq}@${feed.at}`, contract: sign([F.CONTRACT, F.OFFICIAL, F.ISSUERS]), ticks: sign(S.TICKS), rules: Q.RULES }; };
+  /*
+   * 畫圖用的資料：線上每一點的收盤價和結束時間、缺口後的參考段、換算和尾端標記、截止點。畫面的線、色塊、標籤只能從這裡來，不再直接讀診斷的原始結果。
+   * sound：點要有值、時間嚴格往後、參考段在主段之後、都不晚於截止點。發布端自己產生的也要過，過不了就不發布
+   */
+  const line = x => x.bars.map((b, i) => ({ v: b.c / 1e8, t: x.seq[i] ? x.seq[i].end : null }));
+  const plot = c => { const d = c.raw.d, r = d.ref; return { now: d.now, main: line(d), ref: r ? line(r) : [], stale: !!d.stale, refStale: !!(r && r.stale), tail: !!d.tail, pending: d.sn.code === 'pending', last: d.last ? d.last.end : 0 }; };
+  const sound = p => { const l = p.main.concat(p.ref); return Number.isFinite(p.now) && l.every((x, i) => Number.isFinite(x.v) && x.v > 0 && Number.isFinite(x.t) && x.t <= p.now && (!i || x.t > l[i - 1].t)) && (p.last === 0 ? !p.main.length : p.main.length > 0 && p.last === p.main[p.main.length - 1].t); };
+  // slim：畫面用得到的卡片內容，不含原始計算過程。on：卡片上亮著的每一輪
+  const slim = c => { const { raw, ...rest } = c; return rest; }, lit = c => N.active(c).map(a => a.key), face = (c, on) => sign([slim(c), on]);
   // 組裝、診斷、警戒都站在同一個時間 t，用同一份紀錄；算完整份才交出去
   function build(sc) {
     F.reset();
-    const { recs, now, opt, steps, read, fresh, alerts, anchor } = sc.make(), one = (r, t) => { const o = { ...opt, now: t }; return [F.diagnose(r, F.sel, t, o), F.assemble(r, F.sel, o).inp]; }, all = (steps || []).concat([[recs, now]]); let reg = null, card = null;
+    const { recs, now, opt, steps, read, fresh, alerts, anchor } = sc.make(), one = (r, t) => { const o = { ...opt, now: t }; const x = F.examine(r, F.sel, t, o); return [x.card, x.inp]; }, all = (steps || []).concat([[recs, now]]); let reg = null, card = null;
     all.forEach(([r, t]) => { const [c, inp] = one(r, t); card = c; reg = N.update(reg, c, inp, t).reg; });
     if (read) Object.keys(reg.rounds).forEach(k => { reg = N.note(reg, k, '示範', ['notes:write'], now).reg; });
     // 每一步真正拿來算的紀錄都算進指紋，包含先前的步驟；警戒清單和能不能當現況也各有指紋
     const list = alerts || N.view(reg), show = fresh || { state: '正常', live: true }, part = k => sign(all.map(([r, t]) => [t, r.filter(x => KIND[k].includes(x.type)).map(x => (x.stamp ? x.stamp.seal : x))]));
-    const marks = { now, quotes: part('quotes'), session: part('session'), events: part('events'), alerts: sign(list), card: sign(EV.digest(card)), anchor: anchor || 'live', fresh: sign(show) };
-    return { card, alerts: list, fresh: show, now, marks, print: sign(marks) };
+    const on = lit(card), draw = plot(card); if (!sound(draw)) throw new Error('畫圖資料不合規定');
+    const marks = { now, quotes: part('quotes'), session: part('session'), events: part('events'), alerts: sign(list), card: face(card, on), plot: sign(draw), anchor: anchor || 'live', fresh: sign(show) };
+    return { card, plot: draw, on, alerts: list, fresh: show, now, marks, print: sign(marks) };
   }
+  // 背景真正送給畫面的那一包：原始計算過程不送（畫面不用，也就沒有地方可以換）
+  const send = ({ card, plot: draw, on, alerts, fresh, now, print }) => ({ card: slim(card), plot: draw, on, alerts, fresh, now, print });
+  // 畫面真正拿來畫的那一份：只含核對過的欄位，重新複製一份並凍結，之後原來那包怎麼改都影響不到
+  const view = o => { const f = v => { if (v && typeof v === 'object') { Object.values(v).forEach(f); Object.freeze(v); } return v; }; return f(JSON.parse(Q.stable({ card: slim(o.card), plot: o.plot, alerts: o.alerts, fresh: o.fresh, now: o.now }))); };
   /*
    * 發布端驗收整包結果（畫面呼叫，不用重跑診斷）。回傳 null 可以用，否則是原因。
    * 內容由這裡重新算指紋去對自己的帳，不看結果包自己怎麼說；沒核對過的、讀不回來的，一律不能當現況
    */
   function verify(o, feed) {
-    const m = BOOK[o.key], c = o.card; if (!m || !c || !o.alerts || !o.fresh || !feed) return 'missing';
+    const m = BOOK[o.key], c = o.card; if (!m || !c || !o.alerts || !o.fresh || !o.plot || !Array.isArray(o.on) || !feed) return 'missing';
     if (!o.versions || Q.stable(o.versions) !== Q.stable(versions(o.key, feed))) return 'version';
-    if (o.now !== m.now || !c.raw || !c.raw.d || c.raw.d.now !== m.now || c.raw.h.now !== m.now) return 'cutoff';
+    if (o.now !== m.now || o.plot.now !== m.now || (c.raw && (!c.raw.d || !c.raw.h || c.raw.d.now !== m.now || c.raw.h.now !== m.now))) return 'cutoff';
     if (sign(o.alerts) !== m.alerts) return 'alerts';
     if (sign(o.fresh) !== m.fresh || (o.fresh.live === true && (m.anchor !== 'live' || o.alerts.unknown || o.alerts.unverified))) return 'live';
     if (o.print !== sign(m)) return 'print';
     // 卡片和警戒清單要是同一次算的：卡片上亮著的每一輪清單裡都要有，清單寫「亮著」的卡片上也要有。歷史不明的那種清單本來就可能不完整
-    const on = new Set(N.active(c).map(a => a.key)), has = new Set(o.alerts.rows.map(r => r.key)); return !o.alerts.unknown && ([...on].some(k => !has.has(k)) || o.alerts.rows.some(r => r.state === '亮著' && !on.has(r.key))) ? 'rounds' : sign(EV.digest(c)) !== m.card ? 'card' : null;
+    const now = c.raw ? lit(c) : o.on, on = new Set(now), has = new Set(o.alerts.rows.map(r => r.key)); if (!o.alerts.unknown && ([...on].some(k => !has.has(k)) || o.alerts.rows.some(r => r.state === '亮著' && !on.has(r.key)))) return 'rounds';
+    if (face(c, now) !== m.card || Q.stable(now) !== Q.stable(o.on)) return 'card';
+    // 畫圖的每一點、時間、分段、標記，都要跟發布端的帳相同。包裡若還帶著原始結果，也要對得上
+    return sign(o.plot) !== m.plot || (c.raw && sign(plot(c)) !== m.plot) ? 'plot' : null;
   }
-  const api = { SCENES, build, versions, verify, BOOK, pack: o => sign([EV.digest(o.card), o.alerts, o.fresh, o.now, o.print]) };
+  const api = { SCENES, build, send, view, sound, versions, verify, BOOK, pack: o => sign([face(o.card, o.on), o.plot, o.alerts, o.fresh, o.now, o.print]) };
   if (node) module.exports = api; else root.S1D = api;
 })(typeof window !== 'undefined' ? window : globalThis);

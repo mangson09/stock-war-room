@@ -23,7 +23,8 @@
   /*
    * 能不能「提請」人工確認永久缺：5 個交易日的觀察期走完，期間至少 3 個不同交易日各重抓一次，範圍都蓋到、都是空、來源當時正常。
    * 達到只代表可以問，不代表資料不存在。真正成立要 Manson 確認
-   * tries 是拿來湊三筆的（確認單列出來的）；all 是當時全部的收據，只用來找反證。沒列出來的好收據不能替列錯的背書
+   * tries 是確認單列出來的，逐張都要合格（空、當時正常、範圍蓋到、在觀察期內），有一張不合格整張確認單就不成立，不能默默略過；三個不同交易日也只從這裡數。
+   * all 是當時全部的收據，只用來找反證。沒列出來的好收據不能替列錯的背書；沒列出來、之後已經重抓正常的早先異常，不影響
    */
   function lostReady(slot, tries, days, now, closeOf, all) {
     const i = days.indexOf(slot.day), span = days.slice(i + 1, i + 6), win = new Set(span);
@@ -32,7 +33,7 @@
     // 最後一次重抓要是好的：之後又出錯、又異常，代表來源還有沒解決的問題。同一時間有好有壞，分不出先後，也不算（跟排列順序無關）
     const late = every.filter(cover), top = Math.max(...late.map(x => x.at)), last = late.length > 0 && late.filter(x => x.at === top).every(fine), ends = span.map(d => (closeOf ? closeOf(d) : K.dayMs(d) + 810 * 60000)), end = span.length === 5 && ends.every(Number.isFinite) ? ends[4] : null;     // 五天都要真的收盤過，不只最後一天
     const n = new Set(good.map(x => K.ymdOf(x.at))).size, bad = every.some(x => x.kind === 'data' && x.from <= slot.start && x.to >= slot.end && x.hit === true);
-    return { ok: n >= 3 && !bad && last && end != null && now >= end, n };
+    return { ok: n >= 3 && good.length === tries.length && !bad && last && end != null && now >= end, n };
   }
   const lost = (slot, ready, by, at) => (ready.ok && by === 'Manson' && at >= slot.end ? { ok: true, at } : { ok: false });
 

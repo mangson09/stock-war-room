@@ -56,6 +56,7 @@ async function round(plan) {
     r.scan = { start: tw(t), end: tw(), secs: Math.round((Date.now() - t) / 1000), exit: code };
     try { const g = JSON.parse(fs.readFileSync(gf, 'utf8')); sn.bars = g.bars; r.scan.req = g.req; } catch (e) {}
     try { const p = JSON.parse(fs.readFileSync(pub, 'utf8')); r.scan.idxDate = p.date; r.scan.mk = Object.fromEntries(['tse', 'otc'].map(k => { const m = p.universe.mk[k]; return [k, { date: m.date, n: m.n, want: m.want, fetched: m.fetched, fresh: m.fresh }]; })); r.scan.gaps = p.partial || []; } catch (e) { r.scan.err = '沒有結果'; }
+  }
   const ix = (sn.bars || {})['^TWII']; r.index = ix ? { date: ix.d, hasClose: ix.c > 0, lastTick: ix.mt ? tw(ix.mt * 1000) : null } : null;
   r.end = tw(); r.req = G.sum(G.log.slice(n0)); snaps.push(sn); runs.push(r); finish(); save(plan);
   console.log(plan, '上市', r.tse.st, r.tse.n || r.tse.err, '｜上櫃', r.otc.st, r.otc.n || r.otc.err, `｜掃描 ${r.scan.secs} 秒，缺口 ${r.scan.gaps ? r.scan.gaps.length : '?'}`);

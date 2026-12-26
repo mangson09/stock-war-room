@@ -55,6 +55,21 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   v = await LP(tl('13:33')); ok('即時價正例：13:33 延後收盤，寫收盤', v.word === '收盤', JSON.stringify(v));
   v = await LP({ ...tl('14:45'), v: '0', ts: '0' }); ok('56 的反例：14:45、成交量 0、價格 80：網頁也不寫收盤，不當成成交價', v.bid && v.word !== '收盤' && v.trd == null, JSON.stringify(v));
   for (const [name, o] of [['14:45 有量', tl('14:45')], ['13:30 成交量 0', { ...tl('13:30'), v: '0' }], ['13:30 沒寫成交量', { ...tl('13:30'), v: '-' }], ['13:31', tl('13:31')], ['08:59 試撮', tl('08:59')]]) { v = await LP(o); ok(`即時價 ${name}：不寫收盤`, v.word !== '收盤' && (name === '13:31' || name === '13:30 沒寫成交量' || v.bid), JSON.stringify(v)); }
+  for (const z of ['80abc', ['80'], [80], '8e1', true]) { v = await LP({ ...tl('13:30'), v: '10', ts: '0', z }); ok(`58 的反例：成交價 ${JSON.stringify(z)}，網頁不寫收盤、不當成成交價`, v.word !== '收盤' && v.bid && v.z === 79 && v.trd == null, JSON.stringify(v)); }
+  v = await LP({ tlong: tl('13:30').tlong + 'x' }); ok('時間戳看不懂：網頁不寫收盤', v.word !== '收盤' && v.t == null, JSON.stringify(v));
+  v = await LP({ ...tl('13:30'), z: '80.5000' }); ok('正例：80.5000', v.z === 80.5 && v.word === '收盤', JSON.stringify(v));
+  await x.ctx.close();
+
+  // 原始行情一路走到畫面（不是手填 fin）
+  for (const [name, o, want, ban] of [['正例：13:30 收盤 80 跌破停損', {}, /收盤 80/, /還沒看到/], ['成交價是「80abc」', { z: '80abc' }, /先核對|還沒看到|買價/, /收盤 80/], ['成交量是 0', { v: '0' }, /先核對|還沒看到|買價/, /收盤 80/]]) {
+    t = await one('index.html', { now: Date.parse('2026-12-22T13:40:00+08:00'), st: st({ now: Date.parse('2026-12-22T13:40:00+08:00') }), live: { msgArray: [{ c: '9999', z: '80', b: '79_', y: '88', u: '96.8', w: '79.2', h: '88', l: '79.5', v: '1000', ts: '0', tlong: String(Date.parse('2026-12-22T13:30:00+08:00')), ...o }] } }, '#todo'); ok(`行情到首頁 ${name}`, want.test(t) && !ban.test(t), t);
+  }
+
+  // 處理帳頁自己抓的即時價（會補進 K 棒算翻多翻空）
+  x = await open('holdings.html', { st: st({ watch: { list: [{ code: '9999', name: '範例甲', mkt: 'tse' }], bad: [] } }) });
+  const HL = o => x.p.evaluate(async o => { for (const k of Object.keys(live)) delete live[k]; if (!ALL.length) throw new Error('沒有監控名單'); const s = ALL[0], [ex, c] = s.mis.replace('.tw', '').split('_'); window.fetchViaProxy = async () => ({ msgArray: [{ c, ex, z: '80', o: '81', h: '82', l: '79', y: '98', v: '1000', ts: '0', ...o }] }); await loadLive(); return live[s.code] || null; }, o);
+  v = await HL(tl('09:50')); ok('處理帳頁正例：有價有量有時間', v && v.z === 80 && v.h === 82, JSON.stringify(v));
+  { const no58 = []; for (const o of [{ z: '80abc' }, { z: [80] }, { v: '0' }, { ts: '1' }, { tlong: 'x' }, { z: '-' }]) if (await HL({ ...tl('09:50'), ...o })) no58.push(o); ok('處理帳頁：看不懂的價格、時間、試撮、成交量 0 都不補進 K 棒', !no58.length, JSON.stringify(no58)); }
   await x.ctx.close();
 
   const gap = { partial: ['上櫃清單抓不到，整個上櫃都沒算進去'] };

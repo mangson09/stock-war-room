@@ -63,35 +63,49 @@ async function viaProxy(url) {
 
 // 今天成交量 ≥ 300 張、股價 ≥ 10 元的上市櫃普通股
 //   mk = 兩個市場各拿到幾檔普通股、哪一天的。有一邊失敗或太少，名單就不能當成整個市場（2026-12-22 櫃買 HTTP 502，只剩 542 檔還寫「成功」）
-const isStock = c => /^[1-9]\d{3}$/.test(c || '');
-const rocDay = v => { const x = String(v == null ? '' : v).replace(/\D/g, ''); return x.length === 7 ? `${+x.slice(0, 3) + 1911}-${x.slice(3, 5)}-${x.slice(5)}` : x.length === 8 ? `${x.slice(0, 4)}-${x.slice(4, 6)}-${x.slice(6)}` : ''; };
+const isStock = c => typeof c === 'string' && /^[1-9]\d{3}$/.test(c);
+// 股票代號只有一種寫法：四個數字的文字。數字型別、前後有空白的先轉成標準寫法再比重複，另外記成異常（bad）；看不懂的回 null
+const codeOf = v => (typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : null);
+const rocDay = v => { const m = /^(\d{3}|\d{4})([-/]?)(\d\d)\2(\d\d)$/.exec(typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : ''); return m ? `${m[1].length === 3 ? +m[1] + 1911 : m[1]}-${m[3]}-${m[4]}` : ''; };
 // 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
 const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s < Infinity ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null; };
 const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
 async function universe() {
   const list = new Map(), vol = new Map(), mk = { tse: { n: 0 }, otc: { n: 0 } };      // vol = 交易所清單上的成交股數，用來確認「整天零成交」
-  const read = (k, rows, code, name, v, px) => {
+  const read = (k, rows, code, name, v, px, all) => {
     if (!Array.isArray(rows)) throw new Error('格式不對');
-    const R = rows.filter(r => r && isStock(r[code])), days = [...new Set(R.map(r => rocDay(r.Date)))];
-    // n = 不重複的普通股檔數、dup = 重複幾列、date = 全部同一天才填
-    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、odd 數字看不懂
-    const M = { n: new Set(R.map(r => r[code])).size, dup: 0, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, odd: 0 }, done = new Set();
-    M.dup = R.length - M.n;
-    for (const r of R) {
-      if (done.has(r[code])) continue;
-      done.add(r[code]);
-      const q = volNum(r[v]), p = cellNum(r[px]);
-      vol.set(r[code], { v: q == null ? undefined : tradedOf(q), date: rocDay(r.Date), k });
-      if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
+    let bad = 0;
+    const R = [];
+    for (const r of rows) {
+      const c = r && typeof r === 'object' ? codeOf(r[code]) : null;
+      if (c == null || (isStock(c) && r[code] !== c)) bad++;
+      if (isStock(c)) R.push({ c, r });
+    }
+    const days = [...new Set(R.map(x => rocDay(x.r.Date)))], cnt = new Map();
+    for (const x of R) cnt.set(x.c, (cnt.get(x.c) || 0) + 1);
+    // n = 不重複的普通股檔數、dup = 重複幾列、bad = 代號寫法不對的幾列、date = 全部同一天才填
+    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、blank 整列空白、odd 數字看不懂
+    //   證交所的清單對整天沒成交的股票，價格、股數、金額整列留空白（12/22～24 每天 1～3 檔）。這是正常寫法，不算看不懂；
+    //   但空白不等於寫了 0，所以成交量還是「不知道」，不能拿來證明整天零成交。只空一部分的照樣算看不懂
+    const M = { n: cnt.size, dup: R.length - cnt.size, bad, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, blank: 0, odd: 0 }, done = new Set();
+    for (const { c, r } of R) {
+      if (done.has(c)) continue;
+      done.add(c);
+      const q = volNum(r[v]), p = cellNum(r[px]), both = vol.has(c);
+      if (both) M.dup++;      // 同一個代號上市、上櫃都有
+      // 重複的不知道哪一列才對，成交量當成不知道，不能拿第一列證明「整天零成交」
+      vol.set(c, { v: q == null || cnt.get(c) > 1 || both ? undefined : tradedOf(q), date: rocDay(r.Date), k: both ? vol.get(c).k : k });
+      if (all && all.every(f => typeof r[f] === 'string' && r[f].trim() === '')) M.blank++;
+      else if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
       else if (q < 300e3) M.lowVol++;
       else if (p < 10) M.lowPx++;
-      else { M.elig++; list.set(r[code], { code: r[code], name: String(r[name] || r[code]).trim(), mkt: k }); }
+      else { M.elig++; if (!list.has(c)) list.set(c, { code: c, name: String(r[name] || c).trim(), mkt: k }); }
     }
     mk[k] = M;
   };
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
-    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice');
+    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice', ['TradeVolume', 'TradeValue', 'OpeningPrice', 'HighestPrice', 'LowestPrice', 'ClosingPrice']);
   } catch (e) { mk.tse = { n: 0, err: errKind(e) }; console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
@@ -308,7 +322,7 @@ async function main() {
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
-      positions = (j.positions || []).filter(p => p && p.code);
+      positions = (j.positions || []).filter(p => p && p.code).map(p => ({ ...p, code: String(p.code) }));
       // 明確讀到持倉：Worker 說有幾筆、實際拿到的就要有幾筆。空的也要 Worker 明確寫 0 筆
       posN = Number.isInteger(j.posN) ? j.posN : null;
       lastScan = j.scan && j.scan.date; posRead = Array.isArray(j.positions) && (posN === null || posN === positions.length);

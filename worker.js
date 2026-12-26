@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-25-d3';
+const VERSION = '2026-12-26-d4';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -325,6 +325,23 @@ function dayState(f) {
 }
 // 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
 function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
+// 證交所行情的一個欄位 → 正數價格。整個欄位都要是合法的數字才收；「98abc」、陣列、布林值、負數、無限大一律是 null，不能只讀前面看得懂的部分
+function realPos(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,9}(\.\d{1,6})?$/.test(v) ? Number(v) : NaN; return x > 0 && x < Infinity ? x : null; }
+// 這個欄位是不是「沒有值」（沒給、空白、「-」、0）？有給、卻看不懂的不算沒有值，要當成資料有問題
+function noVal(v) { return v == null || v === '' || v === '-' || v === 0 || (typeof v === 'string' && /^0+(\.0+)?$/.test(v)); }
+// 成交時間：證交所給的時間戳（tlong）；另外有最近成交時刻（d + t）而且更早時，用比較早的。沒有、或有給卻看不懂，就是 null，不能用現在的時間補
+function tradeAt(m) {
+  const has = v => v != null && v !== '' && v !== '-', txt = v => (typeof v === 'string' ? v : '');
+  let a = null, b = null;
+  if (has(m.tlong)) { if (!(typeof m.tlong === 'number' ? Number.isSafeInteger(m.tlong) : /^\d{13}$/.test(txt(m.tlong)))) return null; a = Number(m.tlong); if (String(a).length !== 13) return null; }
+  if (has(m.d) && has(m.t)) {
+    const d = txt(m.d), iso = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T${txt(m.t)}`;
+    if (!/^\d{8}$/.test(d) || !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(txt(m.t))) return null;
+    b = Date.parse(iso + '+08:00');
+    if (!b || new Date(b + 8 * 3600000).toISOString().slice(0, 19) !== iso) return null;
+  }
+  return a && b ? Math.min(a, b) : a || b;
+}
 // 這筆成交時間（t）是不是收盤那一次撮合？close = 今天 13:30。一般是 13:30；暫緩收盤的股票 13:30 不撮合，13:33 才收盤
 //   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料。13:34 以後的是盤後交易或來源的更新時間，也不能當收盤價
 function closeOk(t, close) { return (t >= close && t < close + 60000) || (t >= close + 180000 && t < close + 240000); }
@@ -335,7 +352,7 @@ const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才�
 function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
-//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, odd 數字看不懂, err }；day = 這次掃描的收盤日
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 數字看不懂, err }；day = 這次掃描的收盤日
 //   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
 function gapsOf(mk, day, cov) {
   const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
@@ -344,10 +361,12 @@ function gapsOf(mk, day, cov) {
     if (m.err) { out.push(`${N}清單抓不到，整個${N}都沒算進去`); continue; }
     if (!int(m.n) || m.n < MIN_LIST[k]) out.push(`${N}清單只有 ${int(m.n) ? m.n : '不明'} 檔（平常至少 ${MIN_LIST[k]} 檔）`);
     if (!int(m.dup)) out.push(`${N}清單沒有檢查過有沒有重複`); else if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
+    if (!int(m.bad)) out.push(`${N}清單沒有檢查過代號的寫法`); else if (m.bad) out.push(`${N}清單有 ${m.bad} 列的代號寫法不對`);
     if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交量或收盤價看不懂`);
+    if (int(m.blank) && m.blank * 100 > m.n) out.push(`${N}清單有 ${m.blank} 檔整列空白，比平常多很多，可能還沒公布完`);
     if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
-    // 分母要能從清單重算：四類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
-    if (![m.elig, m.lowVol, m.lowPx, m.odd].every(int) || m.elig + m.lowVol + m.lowPx + m.odd !== m.n || !(c.want >= m.elig) || !(c.want <= m.n)) { out.push(`${N}要算的檔數跟清單對不起來，不能確認有沒有漏掉`); continue; }
+    // 分母要能從清單重算：五類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
+    if (![m.elig, m.lowVol, m.lowPx, m.blank, m.odd].every(int) || m.elig + m.lowVol + m.lowPx + m.blank + m.odd !== m.n || !(c.want >= m.elig) || !(c.want <= m.n)) { out.push(`${N}要算的檔數跟清單對不起來，不能確認有沒有漏掉`); continue; }
     if (!int(c.want) || !int(c.fetched) || !int(c.fresh) || !c.want || c.fetched > c.want || c.fresh > c.fetched) { out.push(`${N}的檔數對不起來，不能確認抓到多少`); continue; }
     if (c.fetched * 100 < c.want * 95) out.push(`${N} ${c.want} 檔裡只抓到 ${c.fetched} 檔的日線`);
     if (c.fresh * 100 < c.fetched * 90) out.push(`${N}抓到日線的 ${c.fetched} 檔裡，只有 ${c.fresh} 檔有當天的資料`);
@@ -508,12 +527,6 @@ function confirmedOnly(bars, daily, now, delay = DELAY_MIN) {
     ? (b.t < today || (b.t === today && afterClose))
     : barEnd60(b.t) + (b.fast ? DELAY_FUGLE : delay) * 60000 <= now);     // fast = 這根真的是富果給的，才能用比較短的等待
 }
-// 成交時間：證交所給的時間戳（tlong）；另外有最近成交時刻（d + t）而且更早時，用比較早的。沒有就是 null，不能用現在的時間補
-function tradeAt(m) {
-  const a = parseInt(m.tlong, 10) || null, d = String(m.d || ''), t = String(m.t || '');
-  const b = /^\d{8}$/.test(d) && /^\d\d:\d\d:\d\d$/.test(t) ? Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T${t}+08:00`) || null : null;
-  return a && b ? Math.min(a, b) : a || b;
-}
 // 這個價格能不能拿來叫人動作？可以 = ''，不行 = 原因。收盤後跟 13:30 比，不是跟現在比
 //   ※ war.js 的 quoteDoubt 是同一套，改這裡要一起改
 const STALE_MIN = 15, CLOSE_MIN = 810, AHEAD = 5000;      // AHEAD：只容許兩邊時鐘差 5 秒
@@ -527,11 +540,12 @@ function quoteDoubt(t, now) {
 // 證交所一檔行情的成交事實。試撮（ts = 1，試算的價格）當成沒有成交價
 //   trd：今天有沒有成交。沒有今天的時間就不知道；說成交量 0、卻有最高或最低價，兩邊矛盾，也是不知道
 //   fin：z 是不是收盤那一次撮合的價格（延後收盤的股票要等到 13:33）
-const posNum = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+//   價格、最高、最低有給卻看不懂：這一列有問題，不能說有成交價，也不能說整天零成交
 function factsOf(m, now) {
-  const t = tradeAt(m), v = tradedOf(m.v), day = !!t && dayStart(t) === dayStart(now), odd = v === false && posNum(m.z) != null;      // odd = 說整天沒有成交，卻有成交價：兩邊矛盾，這個價格不能用
-  const z = String(m.ts) === '1' || odd || (t && !inSession(t, closeAt(t))) ? null : posNum(m.z);
-  return { t, z, trd: !day || odd ? undefined : z != null ? true : v === false && (posNum(m.h) != null || posNum(m.l) != null) ? undefined : v, fin: day && z != null && v === true && closeOk(t, closeAt(now)) };      // 收盤價要有成交價、有成交量、時間在收盤那一次撮合，三樣都對
+  const t = tradeAt(m), v = tradedOf(m.v), day = !!t && dayStart(t) === dayStart(now), p = realPos(m.z);
+  const odd = (p == null && !noVal(m.z)) || (v === false && !noVal(m.z));      // odd = 成交價看不懂，或說整天沒有成交、卻有成交價：這個價格不能用
+  const z = String(m.ts) === '1' || odd || (t && !inSession(t, closeAt(t))) ? null : p;
+  return { t, z, trd: !day || odd ? undefined : z != null ? true : v === false && !(noVal(m.h) && noVal(m.l)) ? undefined : v, fin: day && z != null && v === true && closeOk(t, closeAt(now)) };      // 收盤價要有成交價、有成交量、時間在收盤那一次撮合，三樣都對
 }
 // 一檔的即時行情 → 狀態表要的事實。只有買價、沒有成交價，跟成交價過期一樣，不能拿來判斷。13:35 之後才算整個時段結束
 const lvFacts = (lv, now, more = {}) => ({ seen: !!lv && 'trd' in lv, traded: lv ? lv.trd : undefined, stale: !lv || lv.z == null || !!lv.bid || !!quoteDoubt(lv.t, now), closed: now >= closeAt(now) + SESSION_END * 60000, ...more });
@@ -546,13 +560,12 @@ async function fetchLive(now0, stocks, seen = new Set(), blank = new Set()) {
   now = Math.max(now0, Date.now());
   const out = {};
   for (const m of j.msgArray || []) {
-    const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
     const { z, t } = factsOf(m, now);   // 最新成交價（剛好沒成交時是 "-"、試撮時也不算，就跳過這次）
     if (m.c === 't00') { if (t && t <= now + AHEAD && dayStart(t) === dayStart(now)) seen.add('t00'); continue; }
     if (quoteDoubt(t, now)) { if (t && t <= now + AHEAD && dayStart(t) === dayStart(now)) seen.add('today'); continue; }
     seen.add(m.c);
     if (z == null) { blank.add(m.c); continue; }
-    out[m.c] = { z, h: num(m.h), l: num(m.l), t, y: num(m.y), u: num(m.u), w: num(m.w) };
+    out[m.c] = { z, h: realPos(m.h), l: realPos(m.l), t, y: realPos(m.y), u: realPos(m.u), w: realPos(m.w) };
   }
   return out;
 }
@@ -1521,7 +1534,7 @@ async function swingRoute(request, url, env, cors) {
   }
   if (route === 'buy') {             // 網頁按「已買」
     const price = parseFloat(b.price), shares = parseInt(b.shares, 10), A = parseFloat(b.A) || null;
-    if (!/^\d{4,6}[A-Z]?$/.test(b.code || '') || !(price > 0) || !(shares > 0) || !/^\d{4}-\d\d-\d\d$/.test(b.date || '')) return res({ error: '代號、日期、價格、股數要填' }, 400);
+    if (typeof b.code !== 'string' || !/^\d{4,6}[A-Z]?$/.test(b.code) || !(price > 0) || !(shares > 0) || !/^\d{4}-\d\d-\d\d$/.test(b.date || '')) return res({ error: '代號、日期、價格、股數要填' }, 400);
     if (s.positions.some(p => p.code === b.code)) return res({ error: '這檔已經在持倉裡（同一檔一次只持有一筆）' }, 400);
     const p = { id: Date.now().toString(36), code: b.code, name: String(b.name || b.code).slice(0, 20), mkt: b.mkt === 'otc' ? 'otc' : 'tse', date: b.date, price, shares, A,
       stop: A ? ceilTick(price - SW.initAtr * A) : null, hiClose: price, days: 1, last: price, lastDate: b.date, pnlPct: 0 };
@@ -2325,12 +2338,11 @@ async function ordersWatch(env, now, J = NOJ) {
     J.ok();
   } catch (e) { J.fail(); console.log('掛單表行情抓不到', errKind(e)); }
   const rt = Math.max(now, Date.now()), it = tradeAt(Q.find(m => m.c === 't00') || {});
-  const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
   const live = {};
   for (const m of Q) {
     const { t, z, trd, fin } = factsOf(m, now);
     if (m.c === 't00' || !t || dayStart(t) !== dayStart(now) || t > rt + AHEAD) continue;      // 沒有時間、不是今天、時間在未來：當作沒有行情
-    live[m.c] = { z, h: num(m.h), l: num(m.l), y: num(m.y), u: num(m.u), w: num(m.w), trd, fin, t };     // z 只放真的成交價；沒成交就是 null，不用買價、開盤價代替
+    live[m.c] = { z, h: realPos(m.h), l: realPos(m.l), y: realPos(m.y), u: realPos(m.u), w: realPos(m.w), trd, fin, t };     // z 只放真的成交價；沒成交就是 null，不用買價、開盤價代替
   }
   // 今天有沒有看到有效的行情（時間是今天、不在未來）。沒有的話，不管是停在昨天、整批空的還是連不上，都照同一套判斷
   const fresh = Object.keys(live).length > 0 || (!!it && dayStart(it) === dayStart(now) && it <= rt + AHEAD), src = await sourceState(env, now, fresh);
@@ -2535,7 +2547,6 @@ async function swingIntraday(env, now, J = NOJ) {
     rows = (await r.json()).msgArray || [];
     J.ok();
   } catch (e) { J.fail(); console.log('波段盤中行情抓不到', errKind(e)); }
-  const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
   const isToday = m => !tradeAt(m) || dayStart(tradeAt(m)) === dayStart(now);
   const idx = rows.find(m => m.c === 't00');
   // 跟掛單表、監控用同一套：有一筆時間是今天、不在未來的行情，才算看到今天開盤。停在昨天、整批空的、連不上，都先問第二個來源
@@ -2547,7 +2558,7 @@ async function swingIntraday(env, now, J = NOJ) {
     if (m.c === 't00' || !isToday(m)) continue;
     // 剛好沒成交時 z 是 "-"：改用最佳買價（跟處理帳一樣）。traded = 今天真的有成交過
     const f = factsOf(m, now), v = tradedOf(m.v);
-    live[m.c] = { z: f.z || num(String(m.b || '').split('_')[0]), bid: f.z == null, t: f.t, traded: f.z != null || v === true, trd: f.trd, fin: f.fin, y: num(m.y), u: num(m.u), w: num(m.w) };
+    live[m.c] = { z: f.z || realPos(String(m.b || '').split('_')[0]), bid: f.z == null, t: f.t, traded: f.z != null || v === true, trd: f.trd, fin: f.fin, y: realPos(m.y), u: realPos(m.u), w: realPos(m.w) };
   }
   const back = ((await env.KV.get('resume', 'json')) || {}).at || 0, halts = await haltSet(env, now), prev = (await refRead(env, now)).prev;
   const fired = firedToday(await env.KV.get('swingFired', 'json'), today), before = JSON.stringify(fired);
@@ -2779,7 +2790,7 @@ async function radarWatch(env, now, J = NOJ) {
   const r = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0&_=${now}`, { headers: { 'User-Agent': UA, 'Referer': 'https://mis.twse.com.tw/stock/index.jsp' } });
   const j = await r.json();
   const m = (j.msgArray || [])[0];
-  const z = m && parseFloat(m.z), y = m && parseFloat(m.y);
+  const z = m && String(m.ts) !== '1' ? realPos(m.z) : null, y = m && realPos(m.y);
   if (!(z > 0)) return J.fail();
   const t0 = tradeAt(m), rs = ((await env.KV.get('resume', 'json')) || {}).at || 0;
   if (quoteDoubt(t0, Math.max(now, Date.now())) || t0 <= rs) return J.fail();      // 沒有時間、過期或停用期間的指數，不拿來判斷

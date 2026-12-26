@@ -9,6 +9,8 @@ D = L.digest('tse', mk(900, '1151228', (r, i) => i === 1 ? { ...r, Code: 1101 } 
 D = L.digest('tse', mk(900, '1151228', (r, i) => i === 1 ? { ...r, Code: '1101', ClosingPrice: '61' } : r)); A.equal(D.a.conflict, 1);
 A.equal(L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: [0] })).a.odd, 1);
 A.equal(L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: '0', ClosingPrice: '' })).a.lowVol, 1);      // 停牌、沒成交不算看不懂
+D = L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: '', ClosingPrice: '' })); A.deepEqual([D.a.blank, D.a.odd, L.listState('tse', D, T, 900).st], [1, 0, 'full']);      // 整列空白另外計
+A.equal(L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: '' })).a.odd, 1);
 A.throws(() => L.digest('tse', { stat: 'x' }));
 A.deepEqual(L.diff(new Map([['1', { v: 1, c: 1 }], ['2', { v: 1, c: 1 }]]), new Map([['1', { v: 2, c: 1 }], ['3', { v: 1, c: 1 }]])), { add: 1, gone: 1, chg: 1 });
 const R = new Map([['1101', { v: 1e6, c: 20 }], ['1102', { v: 1e6, c: 30 }], ['1103', { v: 1e6, c: 40 }], ['1104', { v: 1, c: 40 }]]);

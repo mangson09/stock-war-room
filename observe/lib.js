@@ -7,7 +7,8 @@ const F = { tse: ['Code', 'TradeVolume', 'ClosingPrice'], otc: ['SecuritiesCompa
 // 清單 → 聚合數字 + 逐檔資料（逐檔只在記憶體裡用）。代號先統一成文字再去重；型別不對、重複、衝突都另外計
 function digest(k, rows) {
   if (!Array.isArray(rows)) throw new Error('格式不對');
-  const [fc, fv, fp] = F[k], map = new Map(), dates = {}, a = { rows: rows.length, n: 0, dup: 0, conflict: 0, badType: 0, odd: 0, elig: 0, lowVol: 0, lowPx: 0 };
+  const [fc, fv, fp] = F[k], map = new Map(), dates = {}, a = { rows: rows.length, n: 0, dup: 0, conflict: 0, badType: 0, odd: 0, blank: 0, elig: 0, lowVol: 0, lowPx: 0 };
+  const none = v => typeof v === 'string' && /^-*$/.test(v.trim());      // 空白或「--」：官方清單對整天沒成交的股票會整列留空
   for (const r of rows) {
     const raw = r && r[fc], code = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
     if (!isStock(code)) continue;
@@ -16,7 +17,8 @@ function digest(k, rows) {
     dates[d] = (dates[d] || 0) + 1;
     if (map.has(code)) { a.dup++; const x = map.get(code); if (x.v !== v || x.c !== c) a.conflict++; continue; }
     map.set(code, { v, c });
-    if (v == null || !Number.isInteger(v) || (v >= 300e3 && !(c > 0))) a.odd++; else if (v < 300e3) a.lowVol++; else if (c < 10) a.lowPx++; else a.elig++;
+    if (none(r[fv]) && none(r[fp])) a.blank++;
+    else if (v == null || !Number.isInteger(v) || (v >= 300e3 && !(c > 0))) a.odd++; else if (v < 300e3) a.lowVol++; else if (c < 10) a.lowPx++; else a.elig++;
   }
   a.n = map.size;
   return { a, dates, map };

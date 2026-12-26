@@ -183,6 +183,184 @@
      "noBar": 0
     }
    }
+  },
+  {
+   "plan": "試跑2",
+   "at": "10:34:25",
+   "tse": {
+    "ask": "10:34:25",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-26 05:20:44",
+    "done": "10:34:26",
+    "rows": 1406,
+    "n": 1095,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 3,
+    "elig": 492,
+    "lowVol": 574,
+    "lowPx": 26,
+    "dates": {
+     "2026-12-24": 1095
+    },
+    "st": "full",
+    "why": [],
+    "base": null,
+    "vsLast": {
+     "add": 0,
+     "gone": 0,
+     "chg": 0
+    }
+   },
+   "otc": {
+    "ask": "10:34:25",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-25 23:30:06",
+    "done": "10:34:35",
+    "rows": 13776,
+    "n": 900,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 0,
+    "elig": 244,
+    "lowVol": 654,
+    "lowPx": 2,
+    "dates": {
+     "2026-12-24": 900
+    },
+    "st": "full",
+    "why": [],
+    "base": null,
+    "vsLast": {
+     "add": 0,
+     "gone": 0,
+     "chg": 0
+    }
+   },
+   "halt": {
+    "ask": "10:34:25",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-26 05:23:00",
+    "done": "10:34:26",
+    "rows": 27
+   },
+   "tseWeb": {
+    "ask": "10:34:25",
+    "tries": 1,
+    "http": 200,
+    "err": "內容不是 JSON",
+    "done": "10:34:27"
+   },
+   "otcWeb": {
+    "ask": "10:34:25",
+    "tries": 1,
+    "http": 200,
+    "done": "10:34:29",
+    "date": "2026-12-24",
+    "rows": 13776
+   },
+   "listsDone": "10:34:35",
+   "scan": {
+    "start": "10:34:35",
+    "end": "10:34:55",
+    "secs": 20,
+    "exit": 0,
+    "req": {
+     "query1.finance.yahoo.com": {
+      "req": 738,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 368,
+      "maxBodyMs": 0
+     },
+     "openapi.twse.com.tw": {
+      "req": 1,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 758,
+      "maxBodyMs": 951
+     },
+     "www.tpex.org.tw": {
+      "req": 1,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 959,
+      "maxBodyMs": 8067
+     }
+    },
+    "idxDate": "2026-12-24",
+    "mk": {
+     "tse": {
+      "date": "2026-12-24",
+      "n": 1095,
+      "want": 493,
+      "fetched": 492,
+      "fresh": 492
+     },
+     "otc": {
+      "date": "2026-12-24",
+      "n": 900,
+      "want": 244,
+      "fetched": 244,
+      "fresh": 243
+     }
+    },
+    "gaps": [
+     "上市清單有 3 檔的成交量或收盤價看不懂"
+    ]
+   },
+   "index": {
+    "date": "2026-12-24",
+    "hasClose": true,
+    "lastTick": "13:33:25"
+   },
+   "end": "10:34:55",
+   "req": {
+    "openapi.twse.com.tw": {
+     "req": 2,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 901,
+     "maxBodyMs": 1091
+    },
+    "www.tpex.org.tw": {
+     "req": 2,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 1858,
+     "maxBodyMs": 10038
+    },
+    "www.twse.com.tw": {
+     "req": 1,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 1382,
+     "maxBodyMs": 1755
+    }
+   },
+   "bars": {
+    "tse": {
+     "cmp": 492,
+     "sameDay": 492,
+     "closeOk": 492,
+     "volOk": 414,
+     "noBar": 0
+    },
+    "otc": {
+     "cmp": 244,
+     "sameDay": 244,
+     "closeOk": 244,
+     "volOk": 200,
+     "noBar": 0
+    }
+   }
   }
  ],
  "summary": {
@@ -207,7 +385,7 @@
    "unknownBetween": []
   },
   "scanNoGap": {
-   "from": "10:33:48",
+   "from": "10:34:25",
    "to": null,
    "unknownBetween": []
   },
@@ -217,13 +395,14 @@
    "unknownBetween": []
   },
   "ref": {
-   "tse": "10:33:48",
-   "otc": "10:33:48"
+   "tse": "10:34:25",
+   "otc": "10:34:25"
   },
   "scanSecs": [
-   28
+   28,
+   20
   ],
-  "done": 1,
+  "done": 2,
   "planned": 2
  }
 }

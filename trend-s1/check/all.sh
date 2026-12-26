@@ -13,14 +13,20 @@ echo "node $(node -v)，開始 $(date -u +%FT%TZ)，已確認連不到外面"
 sha256sum trend/engine.js trend/bars.js trend/card.js trend-s1/engine.js
 if [ $part != page ]; then
   echo '── 核心組（不用瀏覽器）──'
-  for d in trend trend-s1; do for t in test review-30h review-30j review-30l review-30n review-30p review-30r; do unshare -rn node $d/$t.js > "$tmp"; c=$?; [ $c = 0 ] || bad=1; echo "$d/$t 退出碼 $c　$(tail -1 "$tmp")"; done; done
-  for t in test-x test-z test-zb test-zd test-zf test-zh repro-30z repro-30zb repro-30zd repro-30zf repro-30zh; do run trend-s1/check/$t.js; done
-  run --expose-gc trend-s1/check/test-s1.js
+  for d in trend trend-s1; do for q in '262 test' '33 review-30h' '25 review-30j' '29 review-30l' '45 review-30n' '45 review-30p' '41 review-30r'; do
+    n=${q% *}; t=${q#* }; unshare -rn node $d/$t.js > "$tmp"; c=$?; s=$(tail -1 "$tmp"); case $s in "通過 $n 項，失敗 0 項"|"$n 項中，錯誤 0 項") ;; *) c="$c（結尾不是預期的 $n 項、零錯誤）"; bad=1 ;; esac; [ "$c" = 0 ] || bad=1; echo "$d/$t 退出碼 $c　$s"
+  done; done
+  # suite.js 會核對標題、項數、逐條數目和唯一的結尾摘要，不是只看退出碼
+  for t in test-x test-z test-zb test-zd test-zf test-zh test-zj; do run trend-s1/check/suite.js $t.js; done
+  for p in ZFS ZD5A ZD5B; do run trend-s1/check/suite.js test-min.js $p; done
+  for t in 30z 30zb 30zd 30zf 30zh 30zj; do run trend-s1/check/repro-$t.js; done
+  run trend-s1/check/suite.js test-s1.js --quick
+  run --expose-gc trend-s1/check/suite.js test-s1.js
   [ "$quick" ] || run trend-s1/check/mutate.js core
 fi
 if [ $part != core ]; then
   echo '── 頁面組（要瀏覽器）──'
-  run trend-s1/check/test-page.js
+  run trend-s1/check/suite.js test-page.js
   [ "$quick" ] || run trend-s1/check/mutate.js page
 fi
 echo "結束 $(date -u +%FT%TZ)，總退出碼 $bad"

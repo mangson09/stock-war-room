@@ -51,8 +51,8 @@ let n = 0, bad = 0; const ok = (what, v, got) => { n++; if (!v) bad++; if (!v ||
   for (const [name, f] of [['一點的價格', 'p.main[p.main.length - 2].v += 30'], ['一點的時間', 'p.main[p.main.length - 2].t -= 864e5'], ['換成有參考段', 'p.ref = p.main.splice(-5)'], ['換算標記', 'p.stale = !p.stale'], ['尾端標記', 'p.tail = !p.tail']]) {
     tamper = ''; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); const e = await ends('read'); v = await st(); let g = await line();
     ok(`30zf-6 第一次收到只改圖的包（${name}）：不畫圖、不顯示方向，標待核`, e === 'fail' && /待核/.test(v.t) && !/收盤/.test(v.t) && !g.svg, JSON.stringify([e, g.svg, v.t.slice(0, 30)]));
-    tamper = ''; await pick('read'); await ends('read'); const g0 = await line(); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); await ends('read'); v = await st(); g = await line();
-    ok(`30zf-6 先看過正常的、同一版後續包只改圖（${name}）：留著原來那張並標上次，三輪舊警戒照列`, g0.svg && g0.live === 'yes' && v.s === 'fail' && v.aged && v.old && /警戒 3 輪仍在/.test(v.t) && g.svg && g.d === g0.d && g.live === 'no' && /上次的資料/.test(g.t), JSON.stringify([v.s, g.live, g.d === g0.d, g.t.slice(0, 40)]));
+    tamper = ''; await pick('read'); await ends('read'); const s0 = (await st()).s, g0 = await line(); tamper = `{ token, key, ...r, ${V}, ${PLOT(f)}, ${O} }`; await pick('read'); await ends('read'); v = await st(); g = await line();
+    ok(`30zf-6 先看過正常的、同一版後續包只改圖（${name}）：留著原來那張並標上次，三輪舊警戒照列`, s0 === 'ok' && g0.svg && g0.live === 'yes' && v.s === 'fail' && v.aged && v.old && /警戒 3 輪仍在/.test(v.t) && g.svg && g.d === g0.d && g.live === 'no' && /上次的資料/.test(g.t), JSON.stringify([v.s, g.live, g.d === g0.d, g.t.slice(0, 40)]));
   }
   tamper = `{ token, key, ...r, ${V}, card: full.card, ${O} }`; await p.goto(BASE + 'index.html#daily'); await p.reload(); await done('daily', 'ok'); ok('30zf-6 包裡多帶原始計算結果、內容都對：照常顯示，畫面不讀那一份', (await line()).svg); tamper = '';
   await pick('read'); await done('read', 'ok'); v = await st(); ok('30zd 三輪都已看過：仍列三輪、寫明沒有解除', /警戒 3 輪仍在/.test(v.t) && /警戒沒有解除/.test(v.t) && v.old);

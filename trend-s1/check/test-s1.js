@@ -276,7 +276,8 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
     ok('V5-11', '連續算 480 次（模擬時間每次加 1 秒，不是真的跑 8 小時）：記憶體沒有持續上升', mem[7] < mem[1] * 1.25 + 5, mem.map(v => v.toFixed(0)).join('、') + ' MB' + (global.gc ? '' : '（沒開 --expose-gc，只能當參考）'));
     console.log(`量測：平常 P95 ${n95.toFixed(0)} 毫秒，連缺 60 日 P95 ${p95.toFixed(0)} 毫秒，記憶體 ${mem.map(v => v.toFixed(0)).join('、')} MB`);
   }
-  const want = [['V1', 9], ['V2', 12], ['V3', 11], ['V4', 14], ['V5', 11], ['V6', 8]].flatMap(([v, k]) => Array.from({ length: k }, (_, i) => `${v}-${i + 1}`)), miss = want.filter(x => !seen.has(x));
-  ok('矩陣', '30w 第八節 65 個編號都有測到', !miss.length, miss.join() || '65');
+  const want = [['V1', 9], ['V2', 12], ['V3', 11], ['V4', 14], ['V5', 11], ['V6', 8]].flatMap(([v, k]) => Array.from({ length: k }, (_, i) => `${v}-${i + 1}`)), skip = process.argv.includes('--quick') ? ['V5-11'] : [], miss = want.filter(x => !seen.has(x) && !skip.includes(x));
+  ok('矩陣', `30w 第八節 ${want.length} 個編號，除了明列跳過的都有測到`, !miss.length && want.length === 65 && skip.every(x => !seen.has(x)), miss.join() || String(want.length - skip.length));
+  console.log(skip.length ? `快速組：矩陣 ${want.length - skip.length - miss.length} 列有測，跳過 ${skip.length} 列（${skip.join('、')}，重負載的量測）。不能當成完整驗收` : `完整組：矩陣 ${want.length - miss.length} 列有測，沒有跳過`);
   console.log(`\nS1：${n} 項，錯誤 ${bad} 項`); process.exitCode = bad ? 1 : 0;
 })();

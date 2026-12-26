@@ -179,6 +179,42 @@ const M = [
   ['ZF2 沒列名的早先異常也擋', 'reconcile.js', 'good.length === tries.length', 'every.every(fine)'],
   ['ZFP 五秒門檻放寬', 'guard.js', 'hardMs: 5000', 'hardMs: 8000'],
   ['ZFP 指紋的暫存區沒清乾淨', 'contract.js', 'W0.fill(0, 0, n * 16)', 'W0'],
+  // ── 30zh 驗收工具自己 ──
+  ['ZH1 不看兩個時鐘差多少', 'check/soak.js', 'if (Math.abs(dw - dm) > SKEW)', 'if (false)'],
+  ['ZH1 不看累計相差', 'check/soak.js', "off > Math.max(SKEW, (b - m0) * DRIFT) ?", 'false ?'],
+  ['ZH1 空了 90 秒以上照算', 'check/soak.js', 'if (Math.max(dw, dm) >= GAP)', 'if (false)'],
+  ['ZH1 剛好 90 秒不算中斷', 'check/soak.js', '>= GAP', '> GAP'],
+  ['ZH1 時鐘倒退照算', 'check/soak.js', 'if (dw < 0 || dm < 0)', 'if (false)'],
+  ['ZH1 算完以後不看時鐘', 'check/soak.js', 'if (!look()) break;', ''],
+  ['ZH1 等待回來不看時鐘', 'check/soak.js', 'if (look()) close(t.mono());', 'close(t.mono());'],
+  ['ZH1 中斷也當通過', 'check/soak.js', "gap || short.length ? 'incomplete'", "short.length ? 'incomplete'"],
+  ['ZH1 份量不足也當通過', 'check/soak.js', "gap || short.length ? 'incomplete'", "gap ? 'incomplete'"],
+  ['ZH1 不檢查常態次數', 'check/soak.js', 'if (c.s < want)', 'if (false)'],
+  ['ZH1 不檢查連算次數', 'check/soak.js', 'if (c.b < burst)', 'if (false)'],
+  ['ZH1 不檢查兩種負載都涵蓋', 'check/soak.js', 'if (p.full && miss.length)', 'if (false)'],
+  ['ZH1 不檢查每段取樣', 'check/soak.js', 'if (lack.length)', 'if (false)'],
+  ['ZH1 沒開記憶體回收也收', 'check/soak.js', 'if (p.full && !o.gc)', 'if (false)'],
+  ['ZH1 不檢查實際經過時間', 'check/soak.js', 'if (o.ran.mono < p.total ||', 'if (false && o.ran.mono < p.total &&'],
+  ['ZH1 記憶體上升不管', 'check/soak.js', 'if (!gap && !fail && r && r.up)', 'if (false)'],
+  ['ZH1 連續超過 5 秒不停', 'check/soak.js', 'if (++row >= 3)', 'if (++row >= 1e9)'],
+  ['ZH1 答案不同不管', 'check/soak.js', 'else if (v !== first[k])', 'else if (false)'],
+  ['ZH1 被中止也當通過', 'check/soak.js', "(env.stopped && env.stopped() ? '被外面中止' : '')", "''"],
+  ['ZH1 模擬的寫成正式', 'check/soak.js', 'env.simulated ?', 'false ?'],
+  ['ZH1 退出碼一律 0', 'check/long-run.js', 'process.exitCode = o.code;', ''],
+  ['ZH2 對照不看退出碼', 'check/gauge.js', 't.code !== 0 && `退出碼 ${t.code}`', 'false'],
+  ['ZH2 對照不看錯誤和斷言', 'check/gauge.js', 't.errors > 0 && `錯誤 ${t.errors} 項`', 'false', ['check/gauge.js', "t.ids.length > 0 && `斷言失敗：${[...new Set(t.ids)].join('、')}`", 'false']],
+  ['ZH2 對照不看中斷', 'check/gauge.js', 't.cuts > 0 && `測具中斷 ${t.cuts} 項`', 'false'],
+  ['ZH2 對照不看有沒有摘要', 'check/gauge.js', "!t.done && '沒有跑到摘要'", 'false'],
+  ['ZH2 對照一項都沒測也過', 'check/gauge.js', "t.done && !t.n && '一項都沒測'", 'false'],
+  ['ZH2 對照沒過照樣跑', 'check/gauge.js', 'if (bad.length) {', 'if (false) {'],
+  ['ZH2 沒跑完的斷言也算抓到', 'check/gauge.js', 't.done && !t.signal && t.code === 1 && t.errors > 0', 'true'],
+  ['ZH2 原始碼裡的字樣當成摘要', 'check/gauge.js', "/^[^：'\"`]{1,30}：(\\d+) 項，錯誤 (\\d+) 項(?:，測具中斷 (\\d+) 項)?$/", '/(\\d+) 項，錯誤 (\\d+) 項(?:，測具中斷 (\\d+) 項)?/'],
+  ['ZH2 矩陣當成行為的斷言', 'check/gauge.js', "const NOT = ['矩陣', 'V5-11']", 'const NOT = []'],
+  ['ZH2 舊帳對不上也算抓到', 'check/gauge.js', 'const off = o.book ? BOOKISH : []', 'const off = []'],
+  ['ZH2 重建失敗不記原因', 'check/mutate.js', "else book = b.fault ||", "else book = '' && b.fault ||", ['check/mutate.js', "(b.out.match(/^\\S*Error.*$/m) || [])[0] || `退出 ${b.signal || b.c}`", "''"]],
+  ['ZH2 對照沒過仍退出 0', 'check/mutate.js', 'process.exitCode = dead ||', 'process.exitCode ='],
+  ['ZH2 一處都沒跑也退出 0', 'check/mutate.js', 'process.exitCode = 2; return;', 'return;'],
+  ['ZH2 有中斷也提早停', 'check/mutate.js', '.length && !G.cut(t)) break;', '.length) break;'],
   // ── 頁面 ──
   ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
   ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
@@ -189,35 +225,33 @@ const M = [
   ['頁面 證據過期不處理', 'index.html', 'src.on && src.feed && aged()', 'false', ['index.html', "|| aged()) refresh('待檢查')", ") refresh('待檢查')"]],
   ['頁面 警戒未知不顯示', 'index.html', '${alerts.line ? `<div class="old">', '${alerts.rows.length ? `<div class="old">'],
 ];
-const run = (file, tmp, args) => new Promise(r => { let out = ''; const p = spawn(process.execPath, [path.join(__dirname, file), ...args], { env: { ...process.env, S1DIR: tmp } }); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', c => r({ c, out })); });
-const PAGE = /^頁面/, pkg = [dir, __dirname].flatMap(d => fs.readdirSync(d).filter(f => /\.(js|html)$/.test(f)).sort().map(f => fs.readFileSync(path.join(d, f)))), code = pkg.reduce((h, b) => h.update(b), require('crypto').createHash('sha256')).digest('hex');
-const one = async ([name, ...first], page) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : []; fs.mkdirSync(tmp); ['tt.js', 'war.css'].forEach(f => fs.copyFileSync(path.join(dir, '..', f), path.join(home, f)));
-  fs.readdirSync(dir).filter(f => /\.(js|html)$/.test(f)).forEach(f => fs.copyFileSync(path.join(dir, f), path.join(tmp, f)));
-  for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'); if (!s.includes(a)) { fs.rmSync(home, { recursive: true }); return { name, miss: true }; } fs.writeFileSync(p, s.replace(a, () => b)); }
-  // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到
-  if (edits.length) { const b = await run('make-book.js', tmp, []); if (b.c === 0) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); }
-  // 先跑跟這一處同一輪的測試；斷言抓到、而且那支測試沒有中斷，就不必再跑其他的。沒抓到才全部跑完。未改的對照一定全部跑
-  const own = { ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], list = page ? [['test-page.js']] : [['test-zf.js'], ['test-zd.js'], ['test-zb.js'], ['test-z.js'], ['test-x.js'], ['test-s1.js', '--quick']].sort((a, b) => (b[0] === own) - (a[0] === own)), hits = o => [...o.matchAll(/錯誤　(\S+)　/g)].map(m => m[1]).filter(x => x !== '矩陣' && x !== 'V5-11'), broke = o => !/項，錯誤 \d+ 項/.test(o) || /測具中斷　/.test(o);
-  const rs = []; for (const [f, ...a] of list) { const x = await run(f, tmp, a); rs.push(x); if (edits.length && hits(x.out).length && !broke(x.out)) break; } fs.rmSync(home, { recursive: true });
-  const ids = [...new Set(rs.flatMap(x => hits(x.out)))], crash = rs.some(x => broke(x.out));
-  return { name, ids, crash };
+const G = require('./gauge.js');
+const run = (file, tmp, args) => new Promise(r => { let out = '', end = false; const fin = o => { if (!end) { end = true; r({ out, ...o }); } }, p = spawn(process.execPath, [path.join(__dirname, file), ...args], { env: { ...process.env, S1DIR: tmp, S1CHECK: path.join(tmp, 'check') } }); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('error', e => fin({ c: null, fault: e.message })); p.on('close', (c, signal) => fin({ c, signal })); });
+const PAGE = /^頁面/, TOOLS = ['soak.js', 'gauge.js', 'long-run.js', 'mutate.js'], pkg = [dir, __dirname].flatMap(d => fs.readdirSync(d).filter(f => /\.(js|html)$/.test(f)).sort().map(f => fs.readFileSync(path.join(d, f)))), code = pkg.reduce((h, b) => h.update(b), require('crypto').createHash('sha256')).digest('hex');
+const CORE = [['test-zf.js'], ['test-zd.js'], ['test-zb.js'], ['test-z.js'], ['test-x.js'], ['test-s1.js', '--quick'], ['test-zh.js']];
+// m 是 null：沒改的對照，每一支都要跑
+const one = async (m, page) => {
+  const [name, ...first] = m || ['未改'], edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : [], home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), tidy = o => { fs.rmSync(home, { recursive: true, force: true }); return o; };
+  fs.mkdirSync(path.join(tmp, 'check'), { recursive: true }); ['tt.js', 'war.css'].forEach(f => fs.copyFileSync(path.join(dir, '..', f), path.join(home, f))); fs.readdirSync(dir).filter(f => /\.(js|html)$/.test(f)).forEach(f => fs.copyFileSync(path.join(dir, f), path.join(tmp, f))); TOOLS.forEach(f => fs.copyFileSync(path.join(__dirname, f), path.join(tmp, 'check', f)));
+  for (const [f, a, b] of edits) { const p = path.join(tmp, f), s = fs.readFileSync(p, 'utf8'), at = f === 'check/mutate.js' ? s.lastIndexOf(a) : s.indexOf(a); if (at < 0) return tidy({ name, miss: true, tests: [] }); fs.writeFileSync(p, s.slice(0, at) + b + s.slice(at + a.length)); }
+  // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到。產生不出來就記原因，跟帳有關的斷言不採用
+  let book = ''; if (edits.some(e => !e[0].startsWith('check/'))) { const b = await run('make-book.js', tmp, []); if (b.c === 0 && /const BOOK = \{\n[\s\S]*\n  \};/.test(b.out)) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); else book = b.fault || (b.out.match(/^\S*Error.*$/m) || [])[0] || `退出 ${b.signal || b.c}`; }
+  // 先跑跟這一處同一輪的測試；有一支跑完、斷言抓到、而且沒有中斷，就不必再跑其他的。沒抓到才全部跑完
+  const own = { ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], list = page ? [['test-page.js']] : CORE.slice().sort((a, b) => (b[0] === own) - (a[0] === own)), tests = [];
+  for (const [f, ...a] of list) { const t = G.read([f, ...a].join(' '), await run(f, tmp, a)); tests.push(t); if (m && G.hits(t, book ? G.BOOKISH : []).length && !G.cut(t)) break; }
+  return tidy({ name, tests, ...(book ? { book } : {}) });
 };
 /*
- * 核心組（不用瀏覽器）和頁面組各有自己的乾淨對照，各自單獨也能跑。沒過的那一組，結果無效。
- * S1KEEP=檔名：每做完一項就記下來，環境中途重開可以接著跑。程式或測試改過一個字，舊紀錄就不算
+ * 核心組（不用瀏覽器）和頁面組各有自己的對照，各自單獨也能跑。對照沒過的那一組無效，一處都不跑，退出碼非零。
+ * S1KEEP=檔名：每做完一項就記下來（每支測試的退出碼、抓到什麼、中斷），環境中途重開可以接著跑。程式或測試改過一個字，舊紀錄就不算
  */
 const group = async (page, only, keep) => {
-  const title = page ? '頁面組' : '核心組', q = M.filter(m => PAGE.test(m[0]) === page && (!only || m[0].includes(only))), n = q.length, out = [], old = new Map(); if (!n) return { bad: 0, n: 0, cut: 0 };
-  if (keep && fs.existsSync(keep)) fs.readFileSync(keep, 'utf8').split('\n').filter(Boolean).forEach(l => { try { const r = JSON.parse(l); if (r.code === code) old.set(r.name, r); } catch (e) { /* 寫到一半斷掉的那一行 */ } });
-  const go = async m => { if (old.has(m[0])) return old.get(m[0]); const r = await one(m, page); if (keep) fs.appendFileSync(keep, JSON.stringify({ ...r, code }) + '\n'); return r; };
-  // 先跑沒改的副本：它要全過，後面「抓到」才有意義
-  const clean = await go([`未改（${title}）`]); if (clean.ids.length || clean.crash) { console.log(`${title}：未改的副本就沒過，這一組結果無效`, clean); return { bad: n, n, cut: 0 }; }
-  console.log(`${title}：未改的副本全過，開始改壞 ${n} 處`); await Promise.all(Array.from({ length: page ? 2 : 4 }, async () => { while (q.length) out.push(await go(q.shift())); }));
-  let bad = 0; out.sort((a, b) => (a.name < b.name ? -1 : 1)).forEach(o => { const hit = !o.miss && o.ids.length > 0; if (!hit) bad++; console.log(`${hit ? '✓' : '✗'}　${o.name}　→ ${o.miss ? '找不到要改的地方' : hit ? '斷言抓到：' + o.ids.join('、') + (o.crash ? '（另有測試中斷）' : '') : o.crash ? '只有測試中斷，不算抓到' : '沒有測試抓到'}`); });
-  return { bad, n, cut: out.filter(o => o.ids && o.ids.length && o.crash).length };
+  const title = page ? '頁面組' : '核心組', l = M.filter(m => PAGE.test(m[0]) === page && (!only || m[0].includes(only))), old = new Map(); if (!l.length) return null;
+  if (keep && fs.existsSync(keep)) fs.readFileSync(keep, 'utf8').split('\n').filter(Boolean).forEach(x => { try { const r = JSON.parse(x); if (r.code === code) old.set(r.key, r); } catch (e) { /* 寫到一半斷掉的那一行 */ } });
+  return G.group(title, l, async m => { const key = m ? m[0] : `未改（${title}）`; if (old.has(key)) return old.get(key); const r = await one(m, page); if (keep) fs.appendFileSync(keep, JSON.stringify({ ...r, key, code }) + '\n'); return r; }, page ? 2 : 4, s => console.log(s));
 };
 (async () => {
-  const [what, only] = ['core', 'page'].includes(process.argv[2]) ? process.argv.slice(2) : [null, process.argv[2]], rs = []; for (const page of [false, true]) if (!what || (what === 'page') === page) rs.push(await group(page, only, process.env.S1KEEP));
-  const sum = k => rs.reduce((n, r) => n + r[k], 0); console.log(`\n改壞 ${sum('n')} 處：斷言抓到 ${sum('n') - sum('bad')}（其中 ${sum('cut')} 處同時有測試中斷），沒抓到或只有中斷 ${sum('bad')}`); process.exitCode = sum('bad') ? 1 : 0;
+  const [what, only] = ['core', 'page'].includes(process.argv[2]) ? process.argv.slice(2) : [null, process.argv[2]], rs = []; for (const page of [false, true]) if (!what || (what === 'page') === page) { const g = await group(page, only, process.env.S1KEEP); if (g) rs.push(g); }
+  if (!rs.length) { console.log('沒有符合的改壞項目，什麼都沒跑'); process.exitCode = 2; return; }
+  const sum = k => rs.reduce((n, r) => n + r[k], 0), dead = rs.filter(r => !r.valid).length; console.log(`\n改壞 ${sum('n')} 處：斷言抓到 ${sum('caught')}（其中 ${sum('mixed')} 處另有測試中斷），沒抓到或只有中斷 ${sum('missed')}${dead ? `，對照沒過而沒跑 ${sum('idle')}` : ''}`); process.exitCode = dead || sum('missed') ? 1 : 0;
 })();

@@ -7,13 +7,14 @@ unshare -rn true || { echo '不能禁網，停止'; exit 1; }
 unshare -rn node -e "require('net').connect(443,'1.1.1.1').on('connect',()=>process.exit(1)).on('error',()=>process.exit(0))" || { echo '還連得到外面，停止'; exit 1; }
 part=all; quick=
 for a in "$@"; do case $a in core|page) part=$a ;; quick) quick=1 ;; *) echo "不認得 $a"; exit 1 ;; esac; done
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 bad=0; run() { unshare -rn node "$@"; c=$?; echo "　退出碼 $c　$*"; [ $c = 0 ] || bad=1; }
 echo "node $(node -v)，開始 $(date -u +%FT%TZ)，已確認連不到外面"
 sha256sum trend/engine.js trend/bars.js trend/card.js trend-s1/engine.js
 if [ $part != page ]; then
   echo '── 核心組（不用瀏覽器）──'
-  for d in trend trend-s1; do for t in test review-30h review-30j review-30l review-30n review-30p review-30r; do unshare -rn node $d/$t.js > /tmp/s1.out; c=$?; [ $c = 0 ] || bad=1; echo "$d/$t 退出碼 $c　$(tail -1 /tmp/s1.out)"; done; done
-  for t in test-x test-z test-zb test-zd test-zf repro-30z repro-30zb repro-30zd repro-30zf; do run trend-s1/check/$t.js; done
+  for d in trend trend-s1; do for t in test review-30h review-30j review-30l review-30n review-30p review-30r; do unshare -rn node $d/$t.js > "$tmp"; c=$?; [ $c = 0 ] || bad=1; echo "$d/$t 退出碼 $c　$(tail -1 "$tmp")"; done; done
+  for t in test-x test-z test-zb test-zd test-zf test-zh repro-30z repro-30zb repro-30zd repro-30zf repro-30zh; do run trend-s1/check/$t.js; done
   run --expose-gc trend-s1/check/test-s1.js
   [ "$quick" ] || run trend-s1/check/mutate.js core
 fi

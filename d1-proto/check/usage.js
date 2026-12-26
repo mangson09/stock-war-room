@@ -16,7 +16,7 @@ for (let m = 0; m < 1440; m++) {
   const now = day0 + m * MIN, s = await L.A('state');
   if (m >= 540 && m < 900) await L.A('state');
   if (m >= 540 && m < 810 && m % 13 === 0 && edits < 20) { await L.A('do', { kind: 'edit', op: id('w'), head: s.head, now, req: { id: 'h2', shares: 100 + ++edits } }); }
-  else if (m >= 541 && m < 810 && m % 6 === 1 && notes < 40) { notes++; await L.A('notify', { now, notes: [{ id: `exit:h3:${notes}`, kind: 'exit', need: { id: 'h3', pv: s.pv.h3 }, until: now + 30 * MIN }] }); }
+  else if (m >= 541 && m < 810 && m % 6 === 1 && notes < 40) { notes++; await L.A('notify', { now, run: s.run, notes: [{ id: `exit:h3:${notes}`, kind: 'exit', day: D, need: { id: 'h3', pv: s.pv.h3 }, until: now + 30 * MIN }] }); }
   if (m === 886 || m === 900) await L.A('do', { ...scan(s, null, { made: now }), now });
   await L.A('sweep', { now });
 }

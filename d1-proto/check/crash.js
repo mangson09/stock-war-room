@@ -18,7 +18,7 @@ for (let round = 0; round < 8; round++) {
 }
 // 送出到一半被砍：重開後不重送買賣
 let s = await L.A('state'); await L.A('do', scan(s, s.data.swing.positions.map((p, i) => row(p, i ? {} : { last: 80, stop: 90 }))));
-const slow = L.A('sweep', { now: T0 }, 'send-slow').catch(() => {}); await new Promise(r => setTimeout(r, 200)); for (const p of kids()) process.kill(p, 'SIGKILL'); await Promise.race([slow, new Promise(r => setTimeout(r, 1000))]); await L.end().catch(() => {});
-L = await lab({ dir }); await L.A('sweep', { now: T0 + MIN }); is('重開後先不動', (await inbox(L)).length, 0); for (let k = 4; k < 60; k += 4) await L.A('sweep', { now: T0 + k * MIN });
-const I = await inbox(L); is('只有一則核對，沒有買賣字', [I.length, I.filter(x => /賣|買/.test(x.text)).length], [1, 0]);
+const slow = L.A('sweep', { now: T0 }, '', { gate: 'accepted' }).catch(() => {}); await L.hold('accepted'); is('砍之前：平台已經收下、還沒寫回', (await inbox(L)).length, 1); for (const p of kids()) process.kill(p, 'SIGKILL'); await Promise.race([slow, new Promise(r => setTimeout(r, 1000))]); await L.end().catch(() => {});
+L = await lab({ dir }); await L.A('sweep', { now: T0 + MIN }); is('重開後先不動', (await inbox(L)).length, 1); for (let k = 4; k < 60; k += 4) await L.A('sweep', { now: T0 + k * MIN });
+const I = await inbox(L); is('買賣只有砍掉前那一則，之後只補一則核對', [I.length, I.filter(x => /賣|買/.test(x.text)).length, /請先核對/.test(I.at(-1).text)], [2, 1, true]);
 await L.end(); rmSync(dir, { recursive: true }); console.log(`通過 ${ok}，失敗 ${bad}（砍了 9 次，存好 ${sure.size} 筆，要求被切斷 ${cut} 次）`); process.exit(bad ? 1 : 0);

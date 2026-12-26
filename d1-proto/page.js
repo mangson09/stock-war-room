@@ -9,7 +9,7 @@ const pend = () => JSON.parse(sessionStorage.getItem(KEY) || 'null');
 function draw() {
   const L = cur && cur.data.swing ? cur.data.swing.positions : null, wait = !!pend();
   $('list').textContent = ''; $('again').hidden = !wait; $('again').disabled = busy;
-  $('ver').textContent = cur ? '版本 ' + cur.rev + (cur.mode === 'live' ? '' : '（停用中）') : '';
+  $('ver').textContent = cur ? '版本 ' + cur.rev + (cur.mode === 'live' ? '' : '（停用中）') + (cur.quiet ? '（資料復原過，暫停買賣提醒，等對帳）' : '') : '';
   for (const p of L || []) { const d = document.createElement('div'), t = document.createElement('span'), b = document.createElement('button');
     d.className = 'row'; t.textContent = p.name + ' ' + p.code + '，' + p.shares + ' 股'; b.textContent = '已賣'; b.disabled = busy || wait || cur.mode !== 'live';
     b.onclick = () => go({ kind: 'sell', op: 'web-' + crypto.randomUUID(), head: cur.head, req: { id: p.id, price: p.last, date: '2026-12-22' } }); d.append(t, b); $('list').append(d); }
@@ -22,8 +22,8 @@ async function go(a) {
   const unsure = !r || r.status >= 500;
   if (!unsure) sessionStorage.removeItem(KEY);
   const ok = await read();
-  if (unsure) say('不確定有沒有存進去。請按「再試一次」，不會重複做', 'bad');
-  else if (ok) say(r.ok ? (j.again ? '之前那一次已經存好了，沒有重複做' : '存好了') : j.error, r.ok ? 'ok' : 'bad');
+  if (unsure) say(j && j.did ? j.error + '。請稍後按「再試一次」確認' : '不確定有沒有存進去。請按「再試一次」，不會重複做', 'bad');
+  else if (ok) say(r.ok ? (j.again ? j.note : '存好了') : j.error, r.ok && (!j.again || j.still === 'yes') ? 'ok' : 'bad');
 }
 $('again').onclick = () => go(pend()); $('reload').onclick = async () => { if (await read()) say(pend() ? '上一個動作還不確定有沒有存進去。請按「再試一次」' : '這是現在的內容', pend() ? 'bad' : ''); };
 $('reload').click();

@@ -60,6 +60,14 @@ function renderHealth() {
   if (open !== null && h.level === 'ok' && HL === 'ok') $('health-box').open = open;      // 一直正常時，照你上次點開或收起的樣子；從不正常變正常就收起來
   HL = h.level;
 }
+// 人工確認某一天休市：有開盤證據的那天，Worker 會拒絕
+$('health').addEventListener('click', async e => {
+  const b = e.target.closest('.day-off');
+  if (!b) return;
+  b.disabled = true;
+  try { S = await W.api('closed', { date: b.dataset.d }); renderHealth(); }
+  catch (x) { b.disabled = false; b.insertAdjacentText('afterend', ' ' + x.message); }
+});
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 async function loadRadar() {
   try {

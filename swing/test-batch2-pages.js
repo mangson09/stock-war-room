@@ -1,5 +1,5 @@
 /*
- * 第二批網頁測試：node swing/test-batch2-pages.js（要有 Playwright，假資料）
+ * 第二、三批網頁測試：node swing/test-batch2-pages.js（要有 Playwright，假資料）
  *   系統狀態由網頁自己判斷、名單或雷達不完整的警告、天數和停牌的寫法、過期的掛單表
  */
 'use strict';
@@ -88,6 +88,34 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   t = await one('swing.html', { st: st({ positions: [pos({ days: 58, unk: 2 })] }), live: quote(85, { y: '98' }) }, '#pos-list'); ok('天數待核、但盤中真的在停損線下：先講停損', /盤中在停損線下/.test(t), t);
   t = await one('swing.html', { st: st({ positions: [pos({ expireTomorrow: true, days: 58 })] }) }, '#pos-list'); ok('兩頁寫法一致：下一個有成交的交易日', /下一個有成交的交易日滿 60 天/.test(t), t);
   t = await one('index.html', { st: st({ positions: [pos({ lastDate: day(5) })] }), live: { msgArray: [] } }); ok('沒有價格可以看：不會寫「都在停損線上方」', /不能確認都在停損線上方/.test(t) && !/檔都在停損線上方，照抱/.test(t), t);
+
+  // 第三批：今天的收盤結果和兩個成績
+  const T = (hm, d = '2026-12-22') => Date.parse(`${d}T${hm}:00+08:00`), day3 = ['2026-12-17', '2026-12-18', '2026-12-21'].map((d, i) => ({ d, day: 'open', ask: {}, ok: i === 1 ? T('16:20', d) : T('14:47', d), told: i === 1 ? T('15:10', d) : T('14:47', d) }));
+  const runs = async (hm, rec, shot) => one('index.html', { now: T(hm), st: st({ now: T(hm), beat: beat(T(hm)), runs: [...day3, ...(rec ? [{ d: '2026-12-22', day: 'open', ask: {}, ...rec }] : [])] }) }, '#health', shot);
+  t = await runs('15:30', { ok: T('14:47'), told: T('14:47') }, 'runs'); ok('今天準時合格：綠燈，兩個成績分開寫', /今天 14:47 推播平台接受合格的收盤整理/.test(t) && /最近 4 個平日（確認有開盤 4 天）：15:15 前有明確通知 4 天（包含延遲和缺資料的警告），15:15 前送到合格結果 3 天/.test(t) && /🟢 系統正常/.test(t), t);
+  t = await runs('15:30', { told: T('15:10'), warn: 1 }); ok('發過延遲警告、還沒有結果：紅燈，不寫成完成', /今天還沒有結果/.test(t) && /🔴 系統異常/.test(t) && !/接受合格的收盤整理/.test(t), t);
+  t = await runs('15:30', { miss: 1, told: T('14:47') }); ok('結果缺資料：紅燈', /今天的結果缺資料/.test(t) && /🔴/.test(t), t);
+  t = await runs('15:30', null); ok('今天沒有觸發紀錄：紅燈', /今天沒有觸發紀錄/.test(t) && /🔴/.test(t), t);
+  t = await runs('10:00', null); ok('還沒到 14:40：不算異常', /14:40 開始/.test(t) && /🟢 系統正常/.test(t), t);
+
+  t = await runs('15:30', { calc: T('14:47'), warn: 1, told: T('15:10') }); ok('算好了但平台沒有確認收到：紅燈，不寫成送到', /算好合格的結果，但還不能確認有送到/.test(t) && /🔴/.test(t) && !/接受合格的收盤整理/.test(t), t);
+  t = await runs('15:30', { calc: T('15:14'), ok: T('15:16'), told: T('15:16') }); ok('15:14 算好、15:16 平台才接受：寫晚了，準時還是 3 天裡的 2 天', /今天 15:16 .*比 15:15 晚/.test(t) && /明確通知 3 天/.test(t) && /合格結果 2 天/.test(t), t);
+  // 56：送出的那一版跟現在的不一樣、沒有保護副本、今天可能休市
+  const sc6 = o => scan({ date: '2026-12-22', rid: 'v1', okAt: T('14:47'), miss: [], ...o }), now6 = (hm, o, shot) => one('index.html', { now: T(hm), st: st({ now: T(hm), beat: beat(T(hm)), scan: sc6(), okNow: true, okCopy: true, runs: [...day3, { d: '2026-12-22', day: 'open', ask: {}, ok: T('14:47'), okv: 'v1', told: T('14:47') }], ...o }) }, '#health', shot);
+  t = await now6('15:30', {}); ok('正例：送出的就是現在這一版、有保護副本：綠燈', /🟢 系統正常/.test(t) && !/送出之後|保護副本/.test(t), t);
+  t = await now6('15:30', { scan: sc6({ rid: 'v2' }) }); ok('送出之後又更新過：寫清楚現在的內容不是那一版', /接受合格的收盤整理。送出之後結果又更新過/.test(t), t);
+  t = await now6('15:30', { okNow: false }, 'oknow'); ok('送出之後持倉改過：成績留著，但紅燈寫要重新算', /14:47 推播平台接受/.test(t) && /現在的結果不能再當成合格/.test(t) && /🔴 系統異常/.test(t) && !/🟢 系統正常/.test(t), t);
+  t = await now6('15:30', { okCopy: false }); ok('保護副本沒存到：寫出來，不是綠燈', /合格結果的保護副本：沒有存到/.test(t) && !/🟢 系統正常/.test(t), t);
+  t = await now6('11:00', { scan: scan(), mktOpen: false, runs: day3 }, 'maybe-off'); ok('今天 11:00 還沒看到開盤：可以先確認休市', /還沒有看到今天開盤的行情/.test(t) && /確認休市/.test(t), t);
+  t = await now6('11:00', { scan: scan(), mktOpen: true, runs: day3 }); ok('已經看到開盤：不出現休市按鈕', !/確認休市/.test(t), t);
+  const r58 = o => ({ runs: [...day3, { d: '2026-12-22', day: 'open', ask: {}, ...o }], scan: scan() });
+  t = await now6('14:50', r58({ man: T('10:02'), over: { at: T('14:40'), man: T('10:02') } }), 'over'); ok('誤按休市、後來看到開盤：寫出已改回開盤，不寫「你確認過今天休市」', /你在 10:02 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤/.test(t) && !/你確認過今天休市/.test(t), t);
+  t = await now6('15:16', r58({ old: 1, warn: 1, told: T('15:10') }), 'fmt'); ok('掃描和 Worker 版本對不上：紅燈、寫出原因', /系統異常/.test(t) && /版本對不上，今天送來的結果沒有收/.test(t), t);
+  t = await one('swing.html', { st: st({ scan: scan({ date: '2026-12-22' }), positions: [pos({ last: 85, lastDate: '2026-12-22', zero: true, broke: true, brokeOn: '2026-12-21', lt: '2026-12-21', lp: 85, stop: 90 })] }) }, 'body'); ok('零成交、舊跌破還在：波段帳頁寫原本那天', /12\/21 起/.test(t) && !/跌破停損（12\/22/.test(t), t.slice(0, 400));
+  t = await now6('11:00', { scan: scan(), mktOpen: null, runs: day3 }); ok('開盤紀錄讀不到：不猜', !/還沒有看到今天開盤/.test(t), t);
+  x = await open('index.html', { now: T('15:30'), st: st({ now: T('15:30'), beat: beat(T('15:30')), canAsk: false, editLost: [{ at: T('14:47'), do: 'sell', code: '9999', name: '範例甲' }], runs: [...day3, { d: '2026-12-22', day: 'unk', ask: {}, warn: 1, told: T('15:10') }] }) }, 'dayoff'); t = await x.text('#health'); let off = null; x.p.on('request', q => { if (q.method() === 'POST' && /closed/.test(q.url())) off = JSON.parse(q.postData()); });
+  await x.p.click('.day-off'); await x.p.waitForTimeout(200); ok('不能確認的那天列出來，按「確認休市」送出那一天的日期', /12\/22：行情來源沒有這一天的資料/.test(t) && /不能確認是不是休市 1 天/.test(t) && off && off.date === '2026-12-22' && !x.errs.length, [t, off, x.errs]);
+  ok('沒有 GH_TOKEN、修改可能沒存進去：都寫出來', /沒有設定 GH_TOKEN/.test(t) && /已賣（範例甲 9999）可能沒有存進去/.test(t), t); await x.ctx.close();
 
   const od = k => ({ date: day(k), set: new Date(NOW - k * DAY).toISOString(), rows: [{ code: '9999', name: '範例甲', b1: 104, b2: null, keep: null, stop: 95, stopBy: '1h' }] });
   t = await one('holdings.html', { st: st(), orders: od(6) }, '#orders-box', 'orders'); ok('掛單表過期：頁面上講清楚不會提醒', /已經過了 6 天/.test(t) && /都不會照表提醒/.test(t), t);

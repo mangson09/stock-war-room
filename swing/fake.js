@@ -43,6 +43,7 @@ async function go(E, now, fn) {
       E.sent.push(JSON.parse(o.body).text);
       if (m === 'timeout') { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; }
       if (m === 'reset') throw new TypeError('connection reset');
+      if (E.slow) { const t = Date.now() + E.slow; Date.now = () => t; }      // 平台過了一陣子才回覆收到
       return new Response('{}');
     }
     if (u.includes('mis.twse.com.tw')) { if (E.down) throw new Error('連不上'); return new Response(JSON.stringify({ msgArray: E.rows.map(r => ({ tlong: String(now), ...r })) })); }
@@ -53,7 +54,26 @@ async function go(E, now, fn) {
   console.log = () => {};
   try { return await fn(); } finally { console.log = log; Date.now = RealNow; globalThis.setTimeout = realTimeout; }
 }
+// 收盤掃描每一列一定會送的欄位。測試裡省略沒寫的，照正式掃描（scan.js 的 updatePos）的算法補上；有寫的（包括故意寫錯的）一個字都不改。要測「真的少欄位」就加 raw: true
+function fullScan(b, positions = []) {
+  if (!b || !Array.isArray(b.positions) || b.raw) { if (b) delete b.raw; return b; }
+  return { ...('fmt' in b ? {} : { fmt: 2 }), ...b, positions: b.positions.map(u => {
+    const p = u && positions.find(x => x.id === u.id);
+    if (!p) return u;
+    const r = { code: p.code, day: b.date, pv: [p.date, p.price, p.shares, p.A ?? '', p.split ? p.split.d + ':' + p.split.s : '', p.rs || ''].join('|'), ...u };
+    if (u.err || u.chk) return r;
+    const d = { A: 4, adj: 1, sf: 1, hiClose: Math.max(105, u.last || 0), initStop: u.stop, skip: 0, unk: 0, zero: false, ...r }, x = k => { if (d[k] === undefined) delete d[k]; };
+    ['pv'].forEach(x);
+    if (d.broke === undefined) d.broke = d.last < d.stop;
+    if (d.broke === true && !('brokeOn' in d)) d.brokeOn = p.broke === true ? p.brokeOn || p.lastDate : d.lastDate;
+    if (d.expire === undefined) d.expire = d.days >= 60;
+    if (d.expireTomorrow === undefined) d.expireTomorrow = d.days === 59;
+    if (d.pnlPct === undefined) d.pnlPct = Math.round((d.last * d.sf / p.price - 1) * 10000) / 100;
+    return d;
+  }) };
+}
 const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => {
+  if (/^\/swing\/ingest/.test(p) && o.body) o = { ...o, body: fullScan(o.body, ((E.kv.swing || {}).positions) || []) };
   const r = await W.default.fetch(new Request('https://w.example' + p, { method: o.body ? 'POST' : 'GET', ...o, headers: o.headers || { 'X-Key': 'k' }, body: o.body ? JSON.stringify(o.body) : undefined }), E.env, {});
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* 文字 */ }
   return { status: r.status, j, t, h: r.headers };
@@ -74,4 +94,4 @@ const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: (y * 1.1).toFixed(4), w: (y * 0.9).toFixed(4), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { baseRef, D, PREV, NEXT, at, load, mk, go, caller, plant, file, bks, P, Q, F60, WATCH_LIST };
+module.exports = { baseRef, D, PREV, NEXT, at, load, mk, go, caller, fullScan, plant, file, bks, P, Q, F60, WATCH_LIST };

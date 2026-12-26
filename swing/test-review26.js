@@ -80,7 +80,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     await report(['reset', 'ok', 'ok', 'ok']); ok('送到一半斷線：當成不確定，同一輪不馬上重送', E.calls === 2 && /可能/.test(E.sent[1]), [E.calls, E.sent]);
     E = mk({ swing: { closed: [], positions: [] } }); E.putFail = (k, i, v) => k === 'swingPush' && !/sending/.test(v); await req(E, '/swing/ingest', { body: scan() }); for (const t of ['15:07', '15:12', '15:17', '15:22']) await retry(E, t);
     ok('平台已接受、最後紀錄寫不進去：最多再送一次並標示', E.sent.length <= 2 && (E.sent.length < 2 || /可能/.test(E.sent[1])), E.sent);
-    E = mk({ swing: { closed: [], positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify(scan()) }), E.env, {}))));
+    E = mk({ swing: { closed: [], positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify({ fmt: 2, ...scan() }) }), E.env, {}))));
     ok('同一份名單同時進來三次：只送一次', E.sent.length === 1, E.sent.length);
     E = mk({ swing: { closed: [], positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00')); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('20:50')); E.tg = 'ok'; for (const t of ['21:07', '22:07', '23:07']) await retry(E, t);
     ok('晚點又收到同一份：期限不會重新起算', E.sent.length === 0, E.sent);
@@ -112,7 +112,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     ok('重新存表之後：以前碰過的價位不算', acted(E).length === 0, E.sent);
     E.rows = Q(94.5, 100, { h: '95', l: '87' }); await ow(E, '10:40'); ok('之後新碰到的：恢復提醒', E.sent.some(x => /到第一批/.test(x)), E.sent);
 
-    const late = async (u, o = {}) => { E = mk(base); bk = (await req(E, '/backup/export')).j; const pv = o.pv === undefined ? undefined : o.pv; await restore(E, bk, at('15:30')); E.sent = []; r = await req(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: u ? [{ ...u, ...(pv ? { pv } : {}) }] : [], ...o.scan }) }, at('15:40')); return E.kv.swing.positions[0]; };
+    const late = async (u, o = {}) => { E = mk(base); bk = (await req(E, '/backup/export')).j; const pv = o.pv === undefined ? undefined : o.pv; await restore(E, bk, at('15:30')); E.sent = []; r = await req(E, '/swing/ingest', { body: scan({ made: `${D}T06:50:00.000Z`, positions: u ? [{ ...u, pv }] : [], ...o.scan }) }, at('15:40')); return E.kv.swing.positions[0]; };
     ok('還原前就算好的掃描晚到：不能解除待核', (await late(up({ last: 80 }))).chk === 'restored' && acted(E).length === 0, [E.kv.swing.positions, E.sent]);
     ok('掃描回報錯誤、沒附分類：不能解除，也不列入要賣', (await late({ id: 'a', err: '還沒有買進日之後的日線' })).chk === 'restored', E.kv.swing.positions);
     ok('掃描漏了這檔：不能解除', (await late(null)).chk === 'restored', E.kv.swing.positions);

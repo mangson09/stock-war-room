@@ -73,7 +73,7 @@ const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return ty
 const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
 async function universe() {
   const list = new Map(), vol = new Map(), mk = { tse: { n: 0 }, otc: { n: 0 } };      // vol = 交易所清單上的成交股數，用來確認「整天零成交」
-  const read = (k, rows, code, name, v, px) => {
+  const read = (k, rows, code, name, v, px, all) => {
     if (!Array.isArray(rows)) throw new Error('格式不對');
     let bad = 0;
     const R = [];
@@ -85,8 +85,10 @@ async function universe() {
     const days = [...new Set(R.map(x => rocDay(x.r.Date)))], cnt = new Map();
     for (const x of R) cnt.set(x.c, (cnt.get(x.c) || 0) + 1);
     // n = 不重複的普通股檔數、dup = 重複幾列、bad = 代號寫法不對的幾列、date = 全部同一天才填
-    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、odd 數字看不懂
-    const M = { n: cnt.size, dup: R.length - cnt.size, bad, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, odd: 0 }, done = new Set();
+    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、blank 整列空白、odd 數字看不懂
+    //   證交所的清單對整天沒成交的股票，價格、股數、金額整列留空白（12/22～24 每天 1～3 檔）。這是正常寫法，不算看不懂；
+    //   但空白不等於寫了 0，所以成交量還是「不知道」，不能拿來證明整天零成交。只空一部分的照樣算看不懂
+    const M = { n: cnt.size, dup: R.length - cnt.size, bad, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, blank: 0, odd: 0 }, done = new Set();
     for (const { c, r } of R) {
       if (done.has(c)) continue;
       done.add(c);
@@ -94,7 +96,8 @@ async function universe() {
       if (both) M.dup++;      // 同一個代號上市、上櫃都有
       // 重複的不知道哪一列才對，成交量當成不知道，不能拿第一列證明「整天零成交」
       vol.set(c, { v: q == null || cnt.get(c) > 1 || both ? undefined : tradedOf(q), date: rocDay(r.Date), k: both ? vol.get(c).k : k });
-      if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
+      if (all && all.every(f => typeof r[f] === 'string' && r[f].trim() === '')) M.blank++;
+      else if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
       else if (q < 300e3) M.lowVol++;
       else if (p < 10) M.lowPx++;
       else { M.elig++; if (!list.has(c)) list.set(c, { code: c, name: String(r[name] || c).trim(), mkt: k }); }
@@ -103,7 +106,7 @@ async function universe() {
   };
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
-    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice');
+    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice', ['TradeVolume', 'TradeValue', 'OpeningPrice', 'HighestPrice', 'LowestPrice', 'ClosingPrice']);
   } catch (e) { mk.tse = { n: 0, err: errKind(e) }; console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
@@ -112,7 +115,7 @@ async function universe() {
   return { list, mk, vol };
 }
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
-//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, odd 數字看不懂, err }；day = 這次掃描的收盤日
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 數字看不懂, err }；day = 這次掃描的收盤日
 //   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
 function gapsOf(mk, day, cov) {
   const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
@@ -123,9 +126,10 @@ function gapsOf(mk, day, cov) {
     if (!int(m.dup)) out.push(`${N}清單沒有檢查過有沒有重複`); else if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
     if (!int(m.bad)) out.push(`${N}清單沒有檢查過代號的寫法`); else if (m.bad) out.push(`${N}清單有 ${m.bad} 列的代號寫法不對`);
     if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交量或收盤價看不懂`);
+    if (int(m.blank) && m.blank * 100 > m.n) out.push(`${N}清單有 ${m.blank} 檔整列空白，比平常多很多，可能還沒公布完`);
     if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
-    // 分母要能從清單重算：四類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
-    if (![m.elig, m.lowVol, m.lowPx, m.odd].every(int) || m.elig + m.lowVol + m.lowPx + m.odd !== m.n || !(c.want >= m.elig) || !(c.want <= m.n)) { out.push(`${N}要算的檔數跟清單對不起來，不能確認有沒有漏掉`); continue; }
+    // 分母要能從清單重算：五類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
+    if (![m.elig, m.lowVol, m.lowPx, m.blank, m.odd].every(int) || m.elig + m.lowVol + m.lowPx + m.blank + m.odd !== m.n || !(c.want >= m.elig) || !(c.want <= m.n)) { out.push(`${N}要算的檔數跟清單對不起來，不能確認有沒有漏掉`); continue; }
     if (!int(c.want) || !int(c.fetched) || !int(c.fresh) || !c.want || c.fetched > c.want || c.fresh > c.fetched) { out.push(`${N}的檔數對不起來，不能確認抓到多少`); continue; }
     if (c.fetched * 100 < c.want * 95) out.push(`${N} ${c.want} 檔裡只抓到 ${c.fetched} 檔的日線`);
     if (c.fresh * 100 < c.fetched * 90) out.push(`${N}抓到日線的 ${c.fetched} 檔裡，只有 ${c.fresh} 檔有當天的資料`);

@@ -65,6 +65,13 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
     t = await one('index.html', { now: Date.parse('2026-12-22T13:40:00+08:00'), st: st({ now: Date.parse('2026-12-22T13:40:00+08:00') }), live: { msgArray: [{ c: '9999', z: '80', b: '79_', y: '88', u: '96.8', w: '79.2', h: '88', l: '79.5', v: '1000', ts: '0', tlong: String(Date.parse('2026-12-22T13:30:00+08:00')), ...o }] } }, '#todo'); ok(`行情到首頁 ${name}`, want.test(t) && !ban.test(t), t);
   }
 
+  // 處理帳頁自己抓的即時價（會補進 K 棒算翻多翻空）
+  x = await open('holdings.html', { st: st({ watch: { list: [{ code: '9999', name: '範例甲', mkt: 'tse' }], bad: [] } }) });
+  const HL = o => x.p.evaluate(async o => { for (const k of Object.keys(live)) delete live[k]; if (!ALL.length) throw new Error('沒有監控名單'); const s = ALL[0], [ex, c] = s.mis.replace('.tw', '').split('_'); window.fetchViaProxy = async () => ({ msgArray: [{ c, ex, z: '80', o: '81', h: '82', l: '79', y: '98', v: '1000', ts: '0', ...o }] }); await loadLive(); return live[s.code] || null; }, o);
+  v = await HL(tl('09:50')); ok('處理帳頁正例：有價有量有時間', v && v.z === 80 && v.h === 82, JSON.stringify(v));
+  { const no58 = []; for (const o of [{ z: '80abc' }, { z: [80] }, { v: '0' }, { ts: '1' }, { tlong: 'x' }, { z: '-' }]) if (await HL({ ...tl('09:50'), ...o })) no58.push(o); ok('處理帳頁：看不懂的價格、時間、試撮、成交量 0 都不補進 K 棒', !no58.length, JSON.stringify(no58)); }
+  await x.ctx.close();
+
   const gap = { partial: ['上櫃清單抓不到，整個上櫃都沒算進去'] };
   t = await one('swing.html', { st: st({ scan: scan(gap), cfg: { newBuys: true } }) }, 'body', 'partial'); ok('名單不完整（就算解除限制）：沒有買進名單，寫出缺什麼', /名單不完整，今天先不買/.test(t) && /上櫃清單抓不到/.test(t) && !/明天買|✓ 已買|51\.5/.test(t), t);
   t = await one('swing.html', { st: st({ cfg: { newBuys: true } }) }); ok('正例：名單完整、已解除限制，照原本顯示', /明天買/.test(t), t);

@@ -36,7 +36,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
       }
       const now = o.live ? o.live.st : st;
       if (u.pathname === '/swing/state' && o.live && o.live.wait && o.live.wait.length) await new Promise(f => setTimeout(f, o.live.wait.shift()));
-      if (u.pathname === '/swing/state') return now ? J(now) : J({ error: '壞了' }, 500);
+      if (u.pathname === '/swing/state') return now ? J({ prevDay: ((now.positions || [])[0] || {}).lastDate || '', ...now }) : J({ error: '壞了' }, 500);
       if (u.pathname === '/radar/state') return J({ radar });
       if (u.pathname === '/orders') return J({ rows: [] });
       if (u.pathname === '/backup/export') return J({ app: 'war-room-backup', v: 1, at: new Date().toISOString(), data: { positions: st.positions, closed: [], orders: { date: day(0), rows: [] } }, sum: 'x' });
@@ -134,7 +134,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
   }
   // 32 號檔：收盤後只看到 13:29 的成交，不能叫收盤價；今天盤中才滿 60 天，沒有可靠的成交價不能叫你賣
   for (const [name, hm, lv, pos, want, ban] of [
-    ['13:31 只看到 13:29 的成交', '13:31', { t: '13:29' }, { days: 20 }, /還沒看到 13:30 的收盤價|最後成交價在停損線下/, /收盤 80|">收盤在停損線下/], ['正例：13:31 已有 13:30 的成交', '13:31', { t: '13:30' }, { days: 20 }, /收盤 80|收盤在停損線下/, /還沒看到|最後成交價/],
+    ['13:31 只看到 13:29 的成交', '13:31', { t: '13:29' }, { days: 20 }, /還沒看到 13:30 的收盤價|最後成交價在停損線下/, /收盤 80|">收盤在停損線下/], ['正例：13:31 已有 13:30 的成交', '13:31', { t: '13:30', fin: true }, { days: 20 }, /收盤 80|收盤在停損線下/, /還沒看到|最後成交價/],
     ['13:16 滿 60 天但沒有成交時間', '13:16', { t: null, z: 100 }, { days: 60, lastDate: '2026-12-21' }, /先核對/, /今天賣|前賣出/], ['13:16 滿 60 天但只有買價', '13:16', { t: '13:16', z: 100, bid: true }, { days: 59 }, /先核對/, /今天賣|前賣出/], ['13:40 收盤後才看到滿 60 天', '13:40', { t: '13:30', z: 100 }, { days: 59 }, /等收盤整理/, /今天賣|前賣出/],
     ['正例：13:16 滿 60 天、有新成交', '13:16', { t: '13:16', z: 100 }, { days: 59 }, /今天賣|前賣出/, /先核對/]]) for (const page of ['index.html', 'swing.html']) {
     const st = state({ cfg: { newBuys: false } }); Object.assign(st.positions[0], { broke: false, lastDate: '2026-12-21', last: 88 }, pos); st.scan.date = '2026-12-21';

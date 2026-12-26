@@ -12,12 +12,17 @@ async function load(names, file = process.env.WORKER_FILE || path.join(__dirname
   const src = fs.readFileSync(file, 'utf8') + `\nexport { ${names.join(', ')} };`;
   return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
 }
+// 沒特別指定 ref 時的假收盤價紀錄：昨天那個平日有正常記下來，而且今天的參考價接得上（要測「沒有基準」就給 ref: null 或自己的內容）
+function baseRef(rows, now = Date.now()) {
+  let d = now - 86400e3; while ([0, 6].includes(new Date(d + 8 * 3600e3).getUTCDay())) d -= 86400e3; d = new Date(d + 8 * 3600e3).toISOString().slice(0, 10);
+  return { day: d, done: true, days: [d], c: Object.fromEntries((rows || []).filter(r => r && r.c && r.c !== 't00' && parseFloat(r.y) > 0).map(r => [r.c, { c: parseFloat(r.y), d }])) };
+}
 // 假 KV：putFail(key, 第幾次寫這個 key, 內容) 回傳 true 就當作寫入失敗
 function mk(kv = {}, more = {}) {
-  const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null, autoBeat: !('beat' in kv) };
+  const E = { kv: JSON.parse(JSON.stringify(kv)), sent: [], calls: 0, tg: 'ok', rows: [], urls: [], ttl: {}, meta: {}, n: {}, putFail: null, fugle: null, autoBeat: !('beat' in kv), autoRef: !('ref' in kv) };
   const text = v => (typeof v === 'string' ? v : JSON.stringify(v));
   E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', WATCH_LIST, ...more, KV: {
-    get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(text(E.kv[k])) : text(E.kv[k])),
+    get: async (k, t) => (k === 'ref' && E.autoRef && E.kv.ref == null ? (t === 'json' ? baseRef(E.rows) : JSON.stringify(baseRef(E.rows))) : E.kv[k] == null ? null : t === 'json' ? JSON.parse(text(E.kv[k])) : text(E.kv[k])),
     put: async (k, v, o = {}) => { E.n[k] = (E.n[k] || 0) + 1; if (E.putFail && E.putFail(k, E.n[k], v)) throw new Error('KV PUT failed: 429'); E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },
     delete: async k => { if (E.putFail && E.putFail(k, 0, null)) throw new Error('KV DELETE failed'); delete E.kv[k]; },
     list: async ({ prefix }) => ({ keys: Object.keys(E.kv).filter(k => k.startsWith(prefix)).map(name => ({ name, metadata: E.meta[name] })) }) } };
@@ -66,7 +71,7 @@ const file = async data => ({ app: 'war-room-backup', v: 1, at: new Date(at('07:
 // 某一天的自動備份有哪幾份（名稱是 bk:日期-時分-亂碼；舊的是 bk:日期），照名稱排
 const bks = (E, d = D) => Object.keys(E.kv).filter(k => k.startsWith('bk:' + d)).sort();
 const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
-const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: String(y * 1.1), w: String(y * 0.9), ...o }];
+const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: (y * 1.1).toFixed(4), w: (y * 0.9).toFixed(4), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));
-module.exports = { D, PREV, NEXT, at, load, mk, go, caller, plant, file, bks, P, Q, F60, WATCH_LIST };
+module.exports = { baseRef, D, PREV, NEXT, at, load, mk, go, caller, plant, file, bks, P, Q, F60, WATCH_LIST };

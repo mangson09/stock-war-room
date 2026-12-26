@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { WATCH_LIST } = require('./fake.js');
+const { WATCH_LIST, baseRef } = require('./fake.js');
 const FILE = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js');
 const D = '2026-12-22', PREV = '2026-12-21', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
 const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|恢復買進|再進場|進場】|備選|正常風險|加碼買|→ 進場|準備進場/;
@@ -22,7 +22,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
     const E = { kv: JSON.parse(JSON.stringify(kv)), autoBeat: !('beat' in kv),
       sent: [], tg: 'ok', rows: [], puts: 0, urls: [], ttl: {}, meta: {}, putFail: null };
     E.env = { BOT_TOKEN: 'x', CHAT_ID: '1', WAR_KEY: 'k', CAPITAL: '1000000', WATCH_LIST, ...more, KV: {
-      get: async (k, t) => (E.kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(E.kv[k])) : typeof E.kv[k] === 'string' ? E.kv[k] : JSON.stringify(E.kv[k])),
+      get: async (k, t) => (k === 'ref' && E.kv.ref == null ? (t === 'json' ? baseRef(E.rows) : JSON.stringify(baseRef(E.rows))) : E.kv[k] == null ? null : t === 'json' ? JSON.parse(JSON.stringify(E.kv[k])) : typeof E.kv[k] === 'string' ? E.kv[k] : JSON.stringify(E.kv[k])),
       put: async (k, v, o = {}) => { if (E.putFail && E.putFail.test(k)) throw new Error('KV 429'); E.puts++; E.ttl[k] = o.expirationTtl; E.meta[k] = o.metadata; try { E.kv[k] = JSON.parse(v); } catch (e) { E.kv[k] = v; } },
       delete: async k => { delete E.kv[k]; },
       list: async ({ prefix }) => ({ keys: Object.keys(E.kv).filter(k => k.startsWith(prefix)).map(name => ({ name, metadata: E.meta[name] })) }) } };

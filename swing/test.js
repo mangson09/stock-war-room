@@ -6,7 +6,8 @@
  */
 'use strict';
 const assert = require('assert');
-const { parseDaily, updatePos, ymd } = require('./scan.js');
+const { parseDaily, updatePos: up, ymd } = require('./scan.js');
+const updatePos = (p, bars, mDays, halt, exTrd = false) => up(p, bars, mDays, halt, exTrd);      // 這裡的零成交日都當作交易所清單也確認過（沒確認的情況在 test-batch2.js 測）
 const D = require('./test-data/halts.json');
 const TS = d => Date.parse(d + 'T09:00:00+08:00') / 1000;
 

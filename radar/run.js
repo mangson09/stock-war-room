@@ -54,13 +54,17 @@ function decide(ev, lv, prev) {
     ? '已買的照停損線，只看收盤；不要因為燈號變差就盤中先砍（回測過，提前砍反而賣在低點）。'
     : '已買的照停損線，只看收盤。';
   // 處理帳（舊的深套持股）
-  if (s.lvl === 'green') A.hold = '反彈有力：照處理帳減碼價賣 1/3，最後 1/3 收盤站上日線翻多價就先留著。';
+  const weak = ev.cover && ev.cover.weak;      // 缺了重要的燈：不照這次的燈號改變做法
+  if (weak) A.hold = '這次燈號資料不足，不照燈號改變做法：照掛單表和停損線做。';
+  else if (s.lvl === 'green') A.hold = '反彈有力：照處理帳減碼價賣 1/3，最後 1/3 收盤站上日線翻多價就先留著。';
   else if (s.lvl === 'yellow') A.hold = '照處理帳減碼價賣 1/3（掛限價等反彈），其餘照 1 小時收盤停損。';
   else if (ev.bottom) A.hold = '大方向偏空但出現止跌訊號：不要殺低，等反彈到處理帳減碼價再賣 1/3。';
   else A.hold = '偏空：每次反彈到處理帳減碼價都賣 1/3，不要等；但不在大跌當天追殺（看收盤）。';
   // 一句話結論
-  const head = s.lvl === 'red' || s.lvl === 'orange' ? '防守，反彈減碼' : ttLong ? '大盤偏多，只觀察' : '觀望';
-  const change = prev && prev.state && prev.state.lvl !== s.lvl ? `${prev.state.icon}${prev.state.label} → ${s.icon}${s.label}` : null;
+  const head = weak ? '先照原本的停損和掛單表做' : s.lvl === 'red' || s.lvl === 'orange' ? '防守，反彈減碼' : ttLong ? '大盤偏多，只觀察' : '觀望';
+  // 缺的燈不一樣時，燈號變了可能只是資料不見，不能寫成市場變化
+  const lack = x => (x.cover && Array.isArray(x.cover.miss) ? x.cover.miss.map(m => m.k).sort().join() : '不明'), same = !!prev && lack(prev) !== '不明' && lack(prev) === lack(ev);
+  const change = !weak && same && prev && prev.state && prev.state.lvl !== s.lvl ? `${prev.state.icon}${prev.state.label} → ${s.icon}${s.label}` : null;
   // 觸發價：盤中加權指數或台幣碰到就重新判斷（Worker 每 5 分鐘檢查）
   const trig = [];
   if (lv) {
@@ -145,7 +149,7 @@ async function backtest(days, P) {
 // 公開的檔案和執行紀錄只准放這幾個欄位（之後新增的欄位不會自動跟著公開）
 function publicOut(o) {
   const pick = (x, K) => (x ? Object.fromEntries(K.filter(k => k in x).map(k => [k, x[k]])) : x);
-  return { ...pick(o, ['v', 'mode', 'date', 'made', 'score', 'bottom']), state: pick(o.state, ['icon', 'label', 'lvl']), tt: pick(o.tt, ['trend']),
+  return { ...pick(o, ['v', 'mode', 'date', 'made', 'score', 'bottom']), state: pick(o.state, ['icon', 'label', 'lvl']), tt: pick(o.tt, ['trend']), ...(o.cover ? { cover: { total: o.cover.total, n: o.cover.n, weak: o.cover.weak, miss: o.cover.miss.map(x => x.name) } } : {}),
     lights: (o.lights || []).map(x => pick(x, ['id', 'key', 'name', 'group', 'v', 'w'])), tw: pick(o.tw, ['close', 'value']), hist: (o.hist || []).map(x => pick(x, ['d', 's', 'l'])) };
 }
 
@@ -179,7 +183,7 @@ async function main() {
   const lv = R.levels(P, D[i].date, ev.tt);
   const dec = decide(ev, lv, prevEv);
   const out = {
-    v: 1, mode, date: D[i].date, made: new Date().toISOString(), score: ev.score, state: ev.state, bottom: ev.bottom, tt: ev.tt,
+    v: 1, mode, date: D[i].date, made: new Date().toISOString(), score: ev.score, state: ev.state, bottom: ev.bottom, tt: ev.tt, cover: ev.cover,
     lights: ev.lights, levels: lv, ...dec, us: usSummary(P, mode === 'morn' ? '9999-12-31' : D[i].date),
     night: mode === 'morn' ? await nightSession() : null,
     tw: { close: D[i].twii, value: D[i].value, foreign: D[i].foreign, maint: D[i].maint, fOI: D[i].fOI, red: D[i].red, black: D[i].black, above20: D[i].above20 },
@@ -187,6 +191,7 @@ async function main() {
   };
   // 公開的紀錄和檔案只放市場狀態，不放操作建議（進場、照名單買、加減碼）
   const pub = publicOut(out);
+  if (ev.cover.miss.length) console.log(`⚠ ${ev.cover.total} 盞燈只有 ${ev.cover.n} 盞有資料，缺：${ev.cover.miss.map(x => x.name).join('、')}`);
   console.log(JSON.stringify(pub, null, 1));
   if (process.env.OUT) { fs.mkdirSync(path.dirname(process.env.OUT), { recursive: true }); fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1)); }
   if (KEY) {
@@ -198,4 +203,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { publicOut };
+module.exports = { publicOut, decide };

@@ -196,6 +196,7 @@ body.canbuy .nobuy { display: none; }
 <script src="data.js"></script>
 <script src="dt.js"></script>
 <script src="risk.js"></script>
+<script src="states.js"></script>
 <script src="war.js"></script>
 <script>
 // 可不可以開新倉：Worker 明確說可以才算，讀不到就當作不行
@@ -371,7 +372,7 @@ async function misBatch(list) {
   for (let i = 0; i < list.length; i += 50) {
     const ex = list.slice(i, i + 50).map(s => `${s.mkt}_${s.code}.tw`).join('|');
     const j = await fetchViaProxy(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`);
-    const n = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+    const n = STATES.realPos;
     (j.msgArray || []).forEach(m => {
       let z = n(m.z);
       if (z == null && m.b) z = n(String(m.b).split('_')[0]);
@@ -592,7 +593,7 @@ async function loadMIS() {
   const ex = list.map(s => `${s.mkt}_${s.code}.tw`).concat(['tse_t00.tw']).join('|');
   try {
     const j = await fetchViaProxy(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(ex)}&json=1&delay=0&_=${Date.now()}`);
-    const n = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+    const n = STATES.realPos;
     (j.msgArray || []).forEach(m => {
       let z = n(m.z);
       if (z == null && m.b) z = n(String(m.b).split('_')[0]);

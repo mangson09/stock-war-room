@@ -142,6 +142,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
     <button class="btn" onclick="saveOrders()">存到 Worker</button>
     <button class="btn" onclick="loadOrders()">重新讀取</button>
     <span id="orders-status" style="margin-left:8px;"></span>
+    <div id="orders-need"></div>
   </div>
 
   <div class="notice warn">
@@ -203,6 +204,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 <script src="tt.js"></script>
 <script src="data.js"></script>
 <script src="risk.js"></script>
+<script src="states.js"></script>
 <script src="war.js"></script>
 <script>
 // ══════════════════════════════════════════════
@@ -325,10 +327,10 @@ async function loadLive() {
       const proxyOf = ALL.find(s => s.proxyMis && s.proxyMis.split('_')[1].split('.')[0] === m.c);
       const sym = proxyOf ? { code: proxyOf.code + ':proxy' } : ALL.find(s => s.mis.split('_')[1].split('.')[0] === m.c && s.mkt === m.ex);
       if (!sym) return;
-      const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
-      const z = num(m.z);
-      if (z == null || !parseInt(m.tlong, 10)) return;   // 只用真的成交價和成交時間，買價不能補進 K 棒算翻多翻空
-      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t: parseInt(m.tlong, 10) };
+      // 價格和時間跟 Worker 用同一套嚴格讀法：看不懂的、試撮的、說沒有成交量卻有成交價的都不用
+      const num = STATES.realPos, z = num(m.z), t = STATES.tradeAt(m);
+      if (z == null || !t || String(m.ts) === '1' || STATES.tradedOf(m.v) === false) return;   // 只用真的成交價和成交時間，買價不能補進 K 棒算翻多翻空
+      live[sym.code] = { z, o: num(m.o), h: num(m.h), l: num(m.l), y: num(m.y), t };
     });
     liveOk = Object.keys(live).length > 0;
   } catch (e) { liveOk = false; }
@@ -781,6 +783,11 @@ function parseOrders(text) {
   if (rows.length > 20) throw new Error(`一份掛單表最多 20 檔，這份有 ${rows.length} 列，整份都沒有存`);
   return rows;
 }
+// 掛單表過了幾天。超過 4 天（跟 worker.js 的 ORDERS_MAX_AGE_DAYS 一樣）就不照表提醒，一定要在畫面上講
+function tableOld(o) {
+  const n = Math.round((Date.parse(WAR.todayYmd()) - Date.parse(o.date)) / 86400000);
+  return !(o.rows || []).length ? '' : n > 4 ? `⚠ 這張表已經過了 ${n} 天，第一批、第二批和停損都不會照表提醒，請重新算好再存。` : n > 0 ? `這張表過了 ${n} 天（超過 4 天就停止提醒）。` : '';
+}
 let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
 async function loadOrders() {
   const st = document.getElementById('orders-status');
@@ -788,14 +795,22 @@ async function loadOrders() {
     const o = await ordersCall();
     ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
+    showNeed(o);
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `${tableOld(o)}目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
+}
+// 參考價變動（減資、分割、除權息）或沒有收盤價可以比對的，要在這裡確認過，才會恢復照表提醒。確認只對這一次存的表有效
+function showNeed(o) {
+  const L = o.need || [];
+  document.getElementById('orders-need').innerHTML = o.needLost ? '<div class="notice err">⚠ 參考價變動的紀錄讀不到，不能確認這張表的價位有沒有換算過。</div>'
+    : !L.length ? '' : `<div class="notice err"><b>⚠ 這幾檔要先核對，確認之前只會請你核對，不會照表提醒：</b>${L.map(x => `<label style="display:block;margin-top:6px"><input type="checkbox" class="orders-conv" data-code="${WAR.esc(x.code)}" data-d="${WAR.esc(x.d)}" data-ref="${Number(x.ref)}"> <b>${WAR.esc(x.name)} ${WAR.esc(x.code)}</b>：${WAR.esc(x.why)}<br>${x.chg ? `我已經照 ${WAR.md(x.d)} 的參考價 ${WAR.px(x.ref)} 換算過上面的價位` : `我已經到券商 App 看過，${WAR.md(x.d)} 參考價 ${WAR.px(x.ref)} 沒有除權息、減資或分割，或已經換算好`}</label>`).join('')}<div style="margin-top:6px">先改好上面的價位、勾選，再按「存到 Worker」。</div></div>`;
 }
 async function saveOrders() {
   const st = document.getElementById('orders-status');
   try {
     const rows = parseOrders(document.getElementById('orders-text').value);
-    const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN });
+    const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN, conv: [...document.querySelectorAll('.orders-conv:checked')].map(x => ({ code: x.dataset.code, d: x.dataset.d, ref: Number(x.dataset.ref) })) });
+    showNeed(o);
     ORDERS_SEEN = o.set || '';
     document.getElementById('orders-text').value = ordersToText(o);
     st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;

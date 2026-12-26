@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-25-c3';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-26-c4';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -117,11 +117,7 @@
   }
 
   // 成交時間、這個價格能不能拿來叫人動作：跟 worker.js 的 tradeAt、quoteDoubt 同一套，改這裡要一起改
-  function tradeAt(m) {
-    const a = parseInt(m.tlong, 10) || null, d = String(m.d || ''), t = String(m.t || '');
-    const b = /^\d{8}$/.test(d) && /^\d\d:\d\d:\d\d$/.test(t) ? Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T${t}+08:00`) || null : null;
-    return a && b ? Math.min(a, b) : a || b;
-  }
+  const tradeAt = m => root.STATES.tradeAt(m);
   function quoteDoubt(lv) {
     if (!lv) return '';
     if (lv.bid) return '現在沒有成交價，只有買價';
@@ -207,10 +203,11 @@
     const j = await r.json();
     const out = {};
     for (const m of j.msgArray || []) {
-      const T = root.STATES, at = tradeAt(m), v = T.tradedOf(m.v), odd = v === false && parseFloat(m.z) > 0, real = String(m.ts) === '1' || odd || (at && !T.inSession(at, closeMs(at))) ? NaN : parseFloat(m.z), range = parseFloat(m.h) > 0 || parseFloat(m.l) > 0;      // ts = 1 是試撮，不算成交。沒有成交量卻有成交價、時間不在交易時段的也不算（跟 worker.js 的 factsOf 同一套）
-      const traded = real > 0 || v === true, fin = real > 0 && v === true && !!at && T.closeOk(at, closeMs(at)), trd = !at || odd ? undefined : real > 0 ? true : v === false && range ? undefined : v, bid = !(real > 0);
-      const b = parseFloat(String(m.b || '').split('_')[0]), z = bid ? (b > 0 ? b : NaN) : real;   // 剛好沒成交時用買價
-      if (z > 0) out[m.c] = { z, bid, traded, trd, fin, y: parseFloat(m.y), u: parseFloat(m.u), w: parseFloat(m.w), t: tradeAt(m) };
+      // ts = 1 是試撮，不算成交。成交價看不懂、沒有成交量卻有成交價、時間不在交易時段的也不算（跟 worker.js 的 factsOf 同一套）
+      const T = root.STATES, at = tradeAt(m), v = T.tradedOf(m.v), p = T.realPos(m.z), odd = (p == null && !T.noVal(m.z)) || (v === false && !T.noVal(m.z)), real = String(m.ts) === '1' || odd || (at && !T.inSession(at, closeMs(at))) ? null : p, range = !(T.noVal(m.h) && T.noVal(m.l));
+      const traded = real != null || v === true, fin = real != null && v === true && !!at && T.closeOk(at, closeMs(at)), trd = !at || odd ? undefined : real != null ? true : v === false && range ? undefined : v, bid = real == null;
+      const z = bid ? T.realPos(String(m.b || '').split('_')[0]) : real;   // 剛好沒成交時用買價
+      if (z != null) out[m.c] = { z, bid, traded, trd, fin, y: T.realPos(m.y), u: T.realPos(m.u), w: T.realPos(m.w), t: at };
     }
     return out;
   }

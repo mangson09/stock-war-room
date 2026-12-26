@@ -64,8 +64,10 @@ async function viaProxy(url) {
 // 今天成交量 ≥ 300 張、股價 ≥ 10 元的上市櫃普通股
 //   mk = 兩個市場各拿到幾檔普通股、哪一天的。有一邊失敗或太少，名單就不能當成整個市場（2026-12-22 櫃買 HTTP 502，只剩 542 檔還寫「成功」）
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
-const isStock = c => /^[1-9]\d{3}$/.test(c || '');
-const rocDay = v => { const x = String(v == null ? '' : v).replace(/\D/g, ''); return x.length === 7 ? `${+x.slice(0, 3) + 1911}-${x.slice(3, 5)}-${x.slice(5)}` : x.length === 8 ? `${x.slice(0, 4)}-${x.slice(4, 6)}-${x.slice(6)}` : ''; };
+const isStock = c => typeof c === 'string' && /^[1-9]\d{3}$/.test(c);
+// 股票代號只有一種寫法：四個數字的文字。數字型別、前後有空白的先轉成標準寫法再比重複，另外記成異常（bad）；看不懂的回 null
+const codeOf = v => (typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : null);
+const rocDay = v => { const m = /^(\d{3}|\d{4})([-/]?)(\d\d)\2(\d\d)$/.exec(typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : ''); return m ? `${m[1].length === 3 ? +m[1] + 1911 : m[1]}-${m[3]}-${m[4]}` : ''; };
 // 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
 const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s < Infinity ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null; };
 const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
@@ -73,20 +75,29 @@ async function universe() {
   const list = new Map(), vol = new Map(), mk = { tse: { n: 0 }, otc: { n: 0 } };      // vol = 交易所清單上的成交股數，用來確認「整天零成交」
   const read = (k, rows, code, name, v, px) => {
     if (!Array.isArray(rows)) throw new Error('格式不對');
-    const R = rows.filter(r => r && isStock(r[code])), days = [...new Set(R.map(r => rocDay(r.Date)))];
-    // n = 不重複的普通股檔數、dup = 重複幾列、date = 全部同一天才填
+    let bad = 0;
+    const R = [];
+    for (const r of rows) {
+      const c = r && typeof r === 'object' ? codeOf(r[code]) : null;
+      if (c == null || (isStock(c) && r[code] !== c)) bad++;
+      if (isStock(c)) R.push({ c, r });
+    }
+    const days = [...new Set(R.map(x => rocDay(x.r.Date)))], cnt = new Map();
+    for (const x of R) cnt.set(x.c, (cnt.get(x.c) || 0) + 1);
+    // n = 不重複的普通股檔數、dup = 重複幾列、bad = 代號寫法不對的幾列、date = 全部同一天才填
     //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、odd 數字看不懂
-    const M = { n: new Set(R.map(r => r[code])).size, dup: 0, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, odd: 0 }, done = new Set();
-    M.dup = R.length - M.n;
-    for (const r of R) {
-      if (done.has(r[code])) continue;
-      done.add(r[code]);
-      const q = volNum(r[v]), p = cellNum(r[px]);
-      vol.set(r[code], { v: q == null ? undefined : tradedOf(q), date: rocDay(r.Date), k });
+    const M = { n: cnt.size, dup: R.length - cnt.size, bad, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, odd: 0 }, done = new Set();
+    for (const { c, r } of R) {
+      if (done.has(c)) continue;
+      done.add(c);
+      const q = volNum(r[v]), p = cellNum(r[px]), both = vol.has(c);
+      if (both) M.dup++;      // 同一個代號上市、上櫃都有
+      // 重複的不知道哪一列才對，成交量當成不知道，不能拿第一列證明「整天零成交」
+      vol.set(c, { v: q == null || cnt.get(c) > 1 || both ? undefined : tradedOf(q), date: rocDay(r.Date), k: both ? vol.get(c).k : k });
       if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
       else if (q < 300e3) M.lowVol++;
       else if (p < 10) M.lowPx++;
-      else { M.elig++; list.set(r[code], { code: r[code], name: String(r[name] || r[code]).trim(), mkt: k }); }
+      else { M.elig++; if (!list.has(c)) list.set(c, { code: c, name: String(r[name] || c).trim(), mkt: k }); }
     }
     mk[k] = M;
   };
@@ -101,7 +112,7 @@ async function universe() {
   return { list, mk, vol };
 }
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
-//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, odd 數字看不懂, err }；day = 這次掃描的收盤日
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, odd 數字看不懂, err }；day = 這次掃描的收盤日
 //   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
 function gapsOf(mk, day, cov) {
   const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
@@ -110,6 +121,7 @@ function gapsOf(mk, day, cov) {
     if (m.err) { out.push(`${N}清單抓不到，整個${N}都沒算進去`); continue; }
     if (!int(m.n) || m.n < MIN_LIST[k]) out.push(`${N}清單只有 ${int(m.n) ? m.n : '不明'} 檔（平常至少 ${MIN_LIST[k]} 檔）`);
     if (!int(m.dup)) out.push(`${N}清單沒有檢查過有沒有重複`); else if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
+    if (!int(m.bad)) out.push(`${N}清單沒有檢查過代號的寫法`); else if (m.bad) out.push(`${N}清單有 ${m.bad} 列的代號寫法不對`);
     if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交量或收盤價看不懂`);
     if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
     // 分母要能從清單重算：四類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
@@ -328,7 +340,7 @@ async function main() {
   if (KEY) {
     try {
       const j = await getJson(WORKER + '/swing/state', { headers: { 'X-Key': KEY } });
-      positions = (j.positions || []).filter(p => p && p.code);
+      positions = (j.positions || []).filter(p => p && p.code).map(p => ({ ...p, code: String(p.code) }));
       lastScan = j.scan && j.scan.date; posRead = true;
       // 這支程式在 GitHub 跑，不在 Worker 裡：順便看 Worker 的排程還有沒有心跳。異常就把這次工作標成失敗（掃描照做）
       if ('beat' in j) { beat = beatJudge(j.beat, Date.now(), { ver: j.ver, maint: !!j.maint }); console.log('Worker 心跳：' + beat.text); if (beat.level === 'bad') process.exitCode = 1; }

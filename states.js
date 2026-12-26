@@ -28,6 +28,23 @@ function dayState(f) {
 }
 // 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
 function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
+// 證交所行情的一個欄位 → 正數價格。整個欄位都要是合法的數字才收；「98abc」、陣列、布林值、負數、無限大一律是 null，不能只讀前面看得懂的部分
+function realPos(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,9}(\.\d{1,6})?$/.test(v) ? Number(v) : NaN; return x > 0 && x < Infinity ? x : null; }
+// 這個欄位是不是「沒有值」（沒給、空白、「-」、0）？有給、卻看不懂的不算沒有值，要當成資料有問題
+function noVal(v) { return v == null || v === '' || v === '-' || v === 0 || (typeof v === 'string' && /^0+(\.0+)?$/.test(v)); }
+// 成交時間：證交所給的時間戳（tlong）；另外有最近成交時刻（d + t）而且更早時，用比較早的。沒有、或有給卻看不懂，就是 null，不能用現在的時間補
+function tradeAt(m) {
+  const has = v => v != null && v !== '' && v !== '-', txt = v => (typeof v === 'string' ? v : '');
+  let a = null, b = null;
+  if (has(m.tlong)) { if (!(typeof m.tlong === 'number' ? Number.isSafeInteger(m.tlong) : /^\d{13}$/.test(txt(m.tlong)))) return null; a = Number(m.tlong); if (String(a).length !== 13) return null; }
+  if (has(m.d) && has(m.t)) {
+    const d = txt(m.d), iso = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T${txt(m.t)}`;
+    if (!/^\d{8}$/.test(d) || !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(txt(m.t))) return null;
+    b = Date.parse(iso + '+08:00');
+    if (!b || new Date(b + 8 * 3600000).toISOString().slice(0, 19) !== iso) return null;
+  }
+  return a && b ? Math.min(a, b) : a || b;
+}
 // 這筆成交時間（t）是不是收盤那一次撮合？close = 今天 13:30。一般是 13:30；暫緩收盤的股票 13:30 不撮合，13:33 才收盤
 //   13:31～13:32 之間不會有收盤撮合，那時看到的是試算或舊資料。13:34 以後的是盤後交易或來源的更新時間，也不能當收盤價
 function closeOk(t, close) { return (t >= close && t < close + 60000) || (t >= close + 180000 && t < close + 240000); }
@@ -68,6 +85,6 @@ function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d
     return { level: 'ok', text: `排程有在跑，${late < 1 ? '剛剛' : long(late) + '前'}有心跳。${done.length ? `剛確認做成功：${names(done)}。` : ''}${idle.length ? `現在沒有要做的：${names(idle)}。` : ''}`, bad: [], done, idle };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, closeOk, inSession, SESSION_END, dayCount, JOBS, beatJudge };
+  const api = { DAY_STATES, dayState, tradedOf, realPos, noVal, tradeAt, closeOk, inSession, SESSION_END, dayCount, JOBS, beatJudge };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -123,7 +123,7 @@ const M = [
   ['ZB5B 沒有對帳紀錄就不比', 'adapter.js', 'if (!q.min && !l.length) return;', 'if (!l.length) return;'],
   ['ZB5B 更正後不用重新核對就解除', 'adapter.js', 'o.clear[tf] && same', 'o.clear[tf]'],
   ['ZB5B 資料變了仍寫相符', 'adapter.js', 'const same = !!r && r.basis === o.basis && r.known >= turned;', 'const same = !!r;'],
-  ['ZB6 組裝不給截止時間', 'adapter.js', 'assemble(recs, sel, { ...opt, now })', 'assemble(recs, sel, { ...opt })'],
+  ['ZB6 組裝不給截止時間', 'adapter.js', 'let a; try { a = assemble(recs, sel, { ...opt, now })', 'let a; try { a = assemble(recs, sel, { ...opt })'],
   // ── 30zd ──
   ['ZD3 結案不做拿掉公告的對照', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', 'if (!ids.length) return null;'],
   ['ZD3 沒有公告也能以不成立結案', 'alerts.js', 'if (!ids.length || !fell(ids)) return null;', ''],

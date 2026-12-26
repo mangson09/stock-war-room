@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-26-d4';
+const VERSION = '2026-12-26-d5';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -353,7 +353,7 @@ function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d
 const SCAN_FMT = 2;      // 收盤掃描送給 Worker 的格式編號。欄位或規則一改就加 1；兩邊編號不一樣就不收、也不送，不靠「同一天換好」
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
-//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 數字看不懂, err }；day = 這次掃描的收盤日
+//   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 缺漏或互相矛盾, err }；day = 這次掃描的收盤日
 //   cov = 兩個市場各自的 { want 要算幾檔, fetched 抓到日線, fresh 有當天日線 }。比例用乘法比，不先四捨五入
 function gapsOf(mk, day, cov) {
   const out = [], name = { tse: '上市', otc: '上櫃' }, int = v => Number.isInteger(v) && v >= 0;
@@ -363,7 +363,7 @@ function gapsOf(mk, day, cov) {
     if (!int(m.n) || m.n < MIN_LIST[k]) out.push(`${N}清單只有 ${int(m.n) ? m.n : '不明'} 檔（平常至少 ${MIN_LIST[k]} 檔）`);
     if (!int(m.dup)) out.push(`${N}清單沒有檢查過有沒有重複`); else if (m.dup) out.push(`${N}清單有 ${m.dup} 列重複`);
     if (!int(m.bad)) out.push(`${N}清單沒有檢查過代號的寫法`); else if (m.bad) out.push(`${N}清單有 ${m.bad} 列的代號寫法不對`);
-    if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交量或收盤價看不懂`);
+    if (m.odd > 0) out.push(`${N}清單有 ${m.odd} 檔的成交資料缺漏或互相矛盾`);
     if (int(m.blank) && m.blank * 100 > m.n) out.push(`${N}清單有 ${m.blank} 檔整列空白，比平常多很多，可能還沒公布完`);
     if (!m.date || m.date !== day) out.push(`${N}清單${/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? `是 ${m.date.slice(5).replace('-', '/')} 的，不是 ${String(day).slice(5).replace('-', '/')} 的` : '沒有寫清楚是哪一天的'}，待核`);
     // 分母要能從清單重算：五類加起來等於不重複檔數，要算的檔數不能比篩選出來的少（多的是核心名單和你的持股），也不能比整個市場還多
@@ -1571,7 +1571,7 @@ async function swingRoute(request, url, env, cors) {
     if (!p) return res({ error: '找不到這筆持倉' }, 400);
     if (parseFloat(b.price) > 0) p.price = parseFloat(b.price);
     if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
-    if (/^\d{4}-\d\d-\d\d$/.test(b.date || '') && b.date !== p.date) { p.date = b.date; delete p.expire; delete p.expireTomorrow; }      // 買進日改了，滿不滿 60 天等下一次掃描重算
+    if (/^\d{4}-\d\d-\d\d$/.test(b.date || '') && b.date !== p.date) { p.date = b.date; delete p.expire; delete p.expireTomorrow; p.days = p.skip = p.unk = 0; }      // 買進日改了，天數和滿不滿 60 天等下一次掃描從頭數
     if (parseFloat(b.A) > 0) p.A = parseFloat(b.A);
     // 手動補登減資／分割：下一次收盤掃描會用它換算停損線，算出來才解除「先核對」
     const sp = parseFloat(b.splitS);
@@ -1709,16 +1709,50 @@ const posNum = v => typeof v === 'number' && v > 0 && v < Infinity;
 // 現在知道的最後一次成交是哪一天（空的 = 不知道）
 const lastTrade = p => p.lt || (p.adj && p.zero !== true && p.lastDate) || '';
 function legalChk(u, p, day, H) {
-  if (u.day !== day || u.code !== p.code || !realDay(p.date) || p.date > day || (u.halts !== undefined && !trueHalts(u, p, day, H))) return false;
+  if (u.day !== day || u.code !== p.code || !realDay(p.date) || p.date > day || (u.halts !== undefined && !trueHalts(u, p, day, H)) || haltNow(u, p, day, H)) return false;
   if (u.chk === 'halt') return trueHalts(u, p, day, H) && u.halts.includes(day);
   // 減資、分割：說的最後成交日不能比已經知道的還早（持倉後來有成交 = 互相矛盾）；事件要在買進之後、最後一次成交之後、這次收盤以前，而且就是最近這次停牌（31 天內），還要有換算比例
   return u.chk === 'split' && realDay(u.ev) && realDay(u.evl) && p.date <= u.evl && u.evl >= lastTrade(p) && u.evl < u.ev && u.ev <= day && dayGap(u.ev, day) <= 31 && Number.isFinite(u.evs) && u.evs > 0 && u.evs !== 1;
 }
 const okHalts = (u, p, day) => Array.isArray(u.halts) && u.halts.length > 0 && u.halts.length <= 60 && new Set(u.halts).size === u.halts.length && u.halts.every(d => realDay(d) && d >= p.date && d <= day && new Date(Date.parse(d)).getUTCDay() % 6 !== 0);
-// 停牌日期有沒有證據：只有上市有官方公告。以前驗過存下來的，或今天的、而且 Worker 自己抓的證交所名單也有。名單沒抓到（null）= 沒有證據
+// 今天是不是官方停牌：只有上市有官方公告，要 Worker 自己抓的證交所名單有寫。名單沒抓到（null）= 沒有證據
+const onHalt = (p, H) => (p.mkt || 'tse') === 'tse' && !!H && H.has(p.code);
+// 停牌日期有沒有證據：以前的日子看驗過存下來的；今天一定要看最新的官方名單，不能拿持倉裡自己記的當證明
 //   那天已經有成交的，不能說整天停牌
-const trueHalts = (u, p, day, H) => okHalts(u, p, day) && u.halts.every(d => (p.halts || []).includes(d) || (d === day && (p.mkt || 'tse') === 'tse' && !!H && H.has(p.code)))
+const trueHalts = (u, p, day, H) => okHalts(u, p, day) && u.halts.every(d => (d === day ? onHalt(p, H) : (p.halts || []).includes(d)))
   && !(u.halts.includes(day) && ((!u.err && u.zero !== true) || lastTrade(p) === day));
+// 今天的停牌，官方名單、原本記的、這次送來的三邊要一致。回傳原因（空的 = 沒有問題）
+//   原本記今天停牌、最新名單卻沒有它：名單要真的抓到而且有內容，這次又算得出來，才准更正。名單沒抓到或是空的，都先待核，原本的紀錄留著
+function haltNow(u, p, day, H) {
+  const had = (p.halts || []).includes(day), says = Array.isArray(u.halts) && u.halts.includes(day);
+  if (onHalt(p, H)) return !u.err && u.zero !== true ? '證交所公告今天停牌，資料卻說有成交' : !says ? '證交所公告今天停牌，資料卻沒有寫' : '';
+  if (says) return '資料說今天停牌，最新的官方名單卻不能證明';
+  return had && (u.err || !H || !H.size) ? '原本記錄今天停牌，現在沒有最新的官方名單可以確認' : '';
+}
+const offDay = d => new Date(Date.parse(d)).getUTCDay() % 6 === 0;      // 週六、週日。補開市沒有查得到的官方依據，一律先待核
+// 持有天數有沒有依據？回傳原因（空的 = 有）。HA = 驗過的停牌日
+//   log = 掃描送來的逐日紀錄 [[日期, 狀態]]，買進後每個開市日一筆：t 有成交、z 零成交、h 官方停牌、u 不知道
+//   有 log：每一筆的日期、狀態要說得通，加起來等於送來的天數；以前算過的日子，只能是「當時不知道或沒成交、現在補上」或「變成不知道」，不能憑空多出來或變成零成交
+//   沒有 log：只准「原本的天數＋今天有成交＋晚報的那一天」，差一天都不行
+function dayOdd(u, p, day, HA) {
+  const known = lastTrade(p), had = p.adj && p.days >= 1 && realDay(p.lastDate) && p.lastDate >= p.date && p.lastDate <= day;
+  if (u.log === undefined) {
+    const late = u.zero && u.lt >= p.date && u.lt > known && u.lt > (p.lastDate || '') ? 1 : 0, now = u.zero ? 0 : 1;
+    const want = had ? p.days + (p.lastDate < day ? now : p.zero === true ? now : 0) + late : Math.max(1, now + late);
+    return u.days !== want || (had && u.unk < (p.unk || 0)) ? `持有天數從 ${had ? p.days : '沒算過'} 變成 ${u.days}，沒有逐日紀錄可以核對` : '';
+  }
+  const L = u.log, n = (k, to) => L.filter(x => x[1] === k && (!to || x[0] <= to)).length;
+  if (!Array.isArray(L) || !L.length || L.length > 1500 || !L.every((x, i) => Array.isArray(x) && x.length === 2 && realDay(x[0]) && !offDay(x[0]) && x[0] >= p.date && x[0] <= day && (!i || x[0] > L[i - 1][0]) && ['t', 'z', 'h', 'u'].includes(x[1]))) return '逐日紀錄的格式或日期不對';
+  if (L.some(x => (x[1] === 'h') !== HA.includes(x[0]))) return '逐日紀錄跟停牌日對不起來';
+  const end = L[L.length - 1], T = n('t'), lastT = (L.filter(x => x[1] === 't').pop() || [''])[0];
+  if (end[0] !== day || (u.zero ? !['z', 'h'].includes(end[1]) : end[1] !== 't')) return '逐日紀錄跟今天的成交對不起來';
+  if (u.days !== Math.max(1, T) || u.unk !== n('u') || u.skip !== Math.max(0, L.length - u.days)) return '逐日紀錄加起來跟天數不一樣';
+  if (u.lt >= p.date ? lastT !== u.lt : u.zero && lastT > known) return '逐日紀錄跟最後一次成交的日期對不起來';
+  if (L.some(x => x[0] === known && x[1] === 'z')) return '以前確認有成交的那天，這次卻說零成交';
+  if (!had) return '';
+  const was = n('t', p.lastDate), unk = n('u', p.lastDate), room = Math.max(0, (p.skip || 0) - HA.filter(d => d <= p.lastDate).length);
+  return was > p.days + room || (p.skip !== undefined && Math.max(1, was) + unk < p.days) ? '以前算過的持有天數，跟這次的逐日紀錄對不起來' : '';
+}
 // 這一列能不能寫進持倉？回傳原因（空的 = 可以）。先全部檢查完才寫，任何一項不對，原本的持倉資料一個字都不動
 function badRow(u, p, day) {
   const pos = k => Number.isFinite(u[k]) && u[k] > 0, int = (k, a) => Number.isInteger(u[k]) && u[k] >= a, yes = k => typeof u[k] === 'boolean';
@@ -1735,10 +1769,15 @@ function badRow(u, p, day) {
 }
 // 跟原本的持倉、停牌名單對不對得起來（u 已經換算好、badRow 也過了）。停損線只升不降、舊的跌破不能無故消失、沒有成交就沒有新的跌破
 function badPast(u, p, day, H) {
+  const no = haltNow(u, p, day, H);
+  if (no) return no;
   if (u.halts !== undefined && !trueHalts(u, p, day, H)) return '停牌日期沒有證據，或跟成交對不起來';
-  if (!u.zero && (p.mkt || 'tse') === 'tse' && H && H.has(p.code)) return '證交所公告今天停牌，資料卻說有成交';
+  const HA = haltDays(u, p, day, H);
   const k = u.adj / (p.adj || 1), was = (p.stop || 0) * k, kept = p.broke === true ? p.brokeOn || p.lastDate : '', known = lastTrade(p);
   if (u.stop < was - (Math.abs(k - 1) < 1e-9 ? 1e-9 : was * 1e-5)) return `停損線比原本的 ${px(was)} 低`;
+  if (u.broke && (offDay(u.brokeOn) || HA.includes(u.brokeOn))) return '跌破的那天是週末或停牌，不可能有收盤價';
+  const cnt = dayOdd(u, p, day, HA);
+  if (cnt) return cnt;
   if (p.expire === true && !u.expire) return `原本已經滿 ${SW.maxDays} 天，這次的天數卻不到`;
   if (!u.zero) {
     if ((u.lt !== undefined && u.lt !== day) || (u.lp !== undefined && u.lp !== u.last)) return '最後成交日跟今天的成交對不起來';
@@ -1748,6 +1787,11 @@ function badPast(u, p, day, H) {
   if (known === day) return '今天已經有成交的紀錄，這次卻說零成交';
   const told = u.lt !== undefined || u.lp !== undefined;
   if (told && !(realDay(u.lt) && u.lt < day && posNum(u.lp) && u.lt >= known)) return '最後一次成交的日期或價格對不起來';
+  if (told && (offDay(u.lt) || HA.includes(u.lt))) return '最後一次成交的那天是週末或停牌，不可能有成交';
+  // 已經知道那天收多少：換算成現在的價格要一樣，不能悄悄換掉
+  const lp0 = p.lt ? p.lp : p.last;
+  if (told && known && u.lt === known && posNum(lp0) && Math.abs(u.lp - lp0 * k) > 0.011 + lp0 * k * 2e-5) return `${known} 的收盤價原本是 ${px(lp0 * k)}，這次卻說 ${px(u.lp)}`;
+  if (told && known && u.lt > known && u.lt <= p.lastDate && u.log === undefined) return '已經算過的那天多出成交，沒有逐日紀錄可以核對';
   if (told && u.lt > known && u.lt >= p.date) {      // 晚報的歷史成交（例如那天掃描沒有跑）：要有那天的日期和收盤價，跌破也算那一天的
     if (u.broke !== (u.lp < u.stop)) return '最後一次成交的收盤價跟「跌破停損」對不起來';
     return u.broke && u.brokeOn !== (kept || u.lt) ? '跌破的日期跟最後一次成交對不起來' : '';
@@ -1755,6 +1799,8 @@ function badPast(u, p, day, H) {
   if (u.broke !== !!kept || (kept && u.brokeOn !== kept)) return kept ? '今天沒有成交，原本的跌破提醒不能取消或改日期' : '今天沒有成交，不會有新的跌破';
   return p.last > 0 && p.adj && Math.abs(k - 1) < 1e-9 && Math.abs(u.last - p.last) > 0.011 ? '今天沒有成交，收盤價卻變了' : '';
 }
+// 驗過的停牌日：原本記的加這次送來的。今天那天只認最新的官方名單，名單更正過就拿掉
+const haltDays = (u, p, day, H) => [...new Set([...(p.halts || []), ...(u.halts || [])])].filter(d => d >= p.date && (d !== day || onHalt(p, H))).sort().slice(-60);
 function applyScan(s, scan, upd, posRead, exr, H) {
   const done = [], ids = (upd || []).map(u => u && u.id);
   // 待核對：restored（還原後）只有「讀過還原後的持倉、算成功」才能解除，其他情況都保留
@@ -1773,7 +1819,8 @@ function applyScan(s, scan, upd, posRead, exr, H) {
     const mine = u.pv === posVer(p), halts = mine && trueHalts(u, p, scan.date, H) ? [...new Set([...(p.halts || []), ...u.halts])].filter(d => d >= p.date).sort().slice(-60) : null;      // 驗過的官方停牌日，之後重算天數要用。沒有證據的一筆都不收
     if (u.err) {
       const legal = p.chk !== 'restored' && mine && legalChk(u, p, scan.date, H);
-      hold(p, ['split', 'jump', 'halt', 'data', 'stale'].includes(u.chk) ? u.chk : 'data', String(u.err).slice(0, 200));
+      const vague = u.chk === 'halt' && !legal;      // 說停牌、卻沒有最新的官方名單可以證明：不寫成「已經停牌」
+      hold(p, vague ? 'data' : ['split', 'jump', 'halt', 'data', 'stale'].includes(u.chk) ? u.chk : 'data', vague ? '掃描說今天停牌，但沒有最新的官方停牌名單可以確認，停損線沒有更新' : String(u.err).slice(0, 200));
       if (halts && (u.chk !== 'halt' || legal)) p.halts = halts;
       if (legal) done.push(u.id);
       continue;
@@ -1799,7 +1846,8 @@ function applyScan(s, scan, upd, posRead, exr, H) {
     if (!p.chk && p.lastDate === scan.date && scan.date !== lastDone(Date.now())
       && [['last'], ['stop'], ['hiClose'], ['days'], ['adj', 1], ['sf', 1], ['skip', 0], ['unk', 0], ['expire', false], ['expireTomorrow', false], ['trailOn', false]].some(([k, d]) => (p[k] ?? d) !== (u[k] ?? d))) { hold(p, 'stale', `${scan.date} 的資料重算之後跟原本不一樣，也不是最近一次收盤，停損線等下一次掃描重算`); continue; }
     delete p.err; delete p.chk; delete p.rs;
-    if (halts) p.halts = halts;
+    const HA = haltDays(u, p, scan.date, H);
+    if (HA.length) p.halts = HA; else delete p.halts;
     // 最後一次成交是哪一天、收多少：今天有成交就是今天；沒有就用這次報來的，再沒有就留原本知道的
     const T = !u.zero ? { lt: scan.date, lp: u.last } : u.lt ? { lt: u.lt, lp: u.lp } : p.lt ? { lt: p.lt, lp: p.lp } : lastTrade(p) ? { lt: p.lastDate, lp: p.last } : {};
     Object.assign(p, { A: p.A || u.A, adj: u.adj, hiClose: u.hiClose, stop: u.stop, initStop: u.initStop, trailOn: u.trailOn, last: u.last, lastDate: u.lastDate, days: u.days, skip: u.skip, unk: u.unk, sf: u.sf,
@@ -1813,6 +1861,7 @@ function applyScan(s, scan, upd, posRead, exr, H) {
 // 持有天數的寫法：確定有成交的、確認不算的、還不知道的、日曆天數，分開寫
 //   ※ war.js 的 daysText 是同一套，改這裡要一起改
 function daysText(p) {
+  if (p.days === 0) return '天數等下一次收盤掃描重算';
   const unk = p.unk || 0, no = Math.max(0, (p.skip || 0) - unk), cal = p.date && p.lastDate ? Math.round((Date.parse(p.lastDate) - Date.parse(p.date)) / 86400000) + 1 : 0;
   return `第 ${p.days} 天${no ? `，另有 ${no} 天停牌或沒成交，不算` : ''}${unk ? `，${unk} 天待核` : ''}${cal > 0 ? `，日曆 ${cal} 天` : ''}`;
 }

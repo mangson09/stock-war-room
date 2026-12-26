@@ -11,7 +11,7 @@ const RealDate = Date, FIX = RealDate.parse('2026-12-22T15:00:00+08:00');
 globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIX); } static now() { return FIX; } };
 const DAY = 86400e3, day = d => ymd(Date.now() - d * DAY), log = console.log;
 const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [], volume: [] };
-  for (let i = 500; i >= 0; i--) { const c = 100 + Math.sin(i) * 0.5; ts.push(Date.parse(day(i) + 'T09:00:00+08:00') / 1000); q.open.push(c); q.high.push(c + 1); q.low.push(c - 1); q.close.push(c); q.volume.push(5e6); }
+  for (let i = 500; i >= 0; i--) { if ([0, 6].includes(new Date(day(i)).getUTCDay())) continue; const c = 100 + Math.sin(i) * 0.5; ts.push(Date.parse(day(i) + 'T09:00:00+08:00') / 1000); q.open.push(c); q.high.push(c + 1); q.low.push(c - 1); q.close.push(c); q.volume.push(5e6); }
   return { chart: { result: [{ meta: {}, timestamp: ts, indicators: { quote: [q] } }] } }; };
 (async () => {
   let n = 0, bad = 0;
@@ -27,7 +27,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
       // E.full = 兩個市場的清單都完整，結果才算合格；沒給就是清單抓不到內容
-      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: i < 500 ? '5000000' : '1,000', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: i < 600 ? '5000000' : '1,000', ClosingPrice: '100' })))); }
+      if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: i < 500 ? '5000000' : '1,000', TransactionAmount: i < 500 ? '500000000' : '100,000', Open: '100', High: '100', Low: '100', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: i < 600 ? '5000000' : '1,000', TradeValue: i < 600 ? '500000000' : '100,000', OpeningPrice: '100', HighestPrice: '100', LowestPrice: '100', ClosingPrice: '100' })))); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));

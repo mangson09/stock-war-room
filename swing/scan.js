@@ -70,9 +70,28 @@ const rocDay = v => { const m = /^(\d{3}|\d{4})([-/]?)(\d\d)\2(\d\d)$/.exec(type
 // 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
 const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s < Infinity ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null; };
 const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
+// 一檔在清單上的成交資料屬於哪一類。先看整列對不對得起來，再決定成交量能不能用，不能只看股數一格
+//   blank 六欄全空（證交所對整天沒成交的寫法，只有上市看過）：量不知道
+//   zero  明確零成交：股數 0、金額 0、四個價都沒有
+//   lot   只有零股成交：股數和金額都有、四個價都沒有（12/22～24 上市每天 5～8 檔、上櫃 14～29 檔）
+//   trade 一般成交：股數、金額都大於 0，四個價都有而且高低順序對，平均價（金額 ÷ 股數）沒有離譜
+//   odd   其他都是缺漏或互相矛盾：量不知道，整份清單也要待核
+//   四個價「沒有」只認空白文字和一串減號；少了那一格、寫 0、寫錯都不算「沒有」。平均價放寬到最低價八成、最高價 1.25 倍，因為零股和盤後不一定在高低價之間
+const noPx = v => typeof v === 'string' && /^-*$/.test(v.trim());
+function rowKind(r, f) {
+  const six = [f.v, f.a, ...f.px].map(k => r[k]);
+  if (f.blank && six.every(x => typeof x === 'string' && x.trim() === '')) return 'blank';
+  const q = volNum(r[f.v]), a = cellNum(r[f.a]), P = f.px.map(k => cellNum(r[k])), none = f.px.every(k => noPx(r[k]));
+  if (q == null || a == null) return 'odd';
+  if (q === 0) return a === 0 && none ? 'zero' : 'odd';
+  if (!(a > 0)) return 'odd';
+  if (none) return q < 300e3 ? 'lot' : 'odd';
+  const [o, h, l, c] = P;
+  return P.every(x => x > 0) && l <= Math.min(o, c) && h >= Math.max(o, c) && a >= l * q * 0.8 - 1 && a <= h * q * 1.25 + 1 ? 'trade' : 'odd';
+}
 async function universe() {
   const list = new Map(), vol = new Map(), mk = { tse: { n: 0 }, otc: { n: 0 } };      // vol = 交易所清單上的成交股數，用來確認「整天零成交」
-  const read = (k, rows, code, name, v, px, all) => {
+  const read = (k, rows, code, name, f) => {
     if (!Array.isArray(rows)) throw new Error('格式不對');
     let bad = 0;
     const R = [];
@@ -84,19 +103,18 @@ async function universe() {
     const days = [...new Set(R.map(x => rocDay(x.r.Date)))], cnt = new Map();
     for (const x of R) cnt.set(x.c, (cnt.get(x.c) || 0) + 1);
     // n = 不重複的普通股檔數、dup = 重複幾列、bad = 代號寫法不對的幾列、date = 全部同一天才填
-    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、blank 整列空白、odd 數字看不懂
+    //   每一檔都要歸到一類，加起來等於 n：elig 要算的、lowVol 量不到 300 張、lowPx 股價不到 10 元、blank 整列空白、odd 缺漏或互相矛盾
     //   證交所的清單對整天沒成交的股票，價格、股數、金額整列留空白（12/22～24 每天 1～3 檔）。這是正常寫法，不算看不懂；
-    //   但空白不等於寫了 0，所以成交量還是「不知道」，不能拿來證明整天零成交。只空一部分的照樣算看不懂
+    //   但空白不等於寫了 0，所以成交量還是「不知道」，不能拿來證明整天零成交。只空一部分、少一格、股數和金額或價格互相矛盾的，都算 odd（分類見 rowKind）
     const M = { n: cnt.size, dup: R.length - cnt.size, bad, date: days.length === 1 ? days[0] : '', elig: 0, lowVol: 0, lowPx: 0, blank: 0, odd: 0 }, done = new Set();
     for (const { c, r } of R) {
       if (done.has(c)) continue;
       done.add(c);
-      const q = volNum(r[v]), p = cellNum(r[px]), both = vol.has(c);
+      const kind = rowKind(r, f), q = volNum(r[f.v]), p = cellNum(r[f.px[3]]), both = vol.has(c), known = kind !== 'blank' && kind !== 'odd';
       if (both) M.dup++;      // 同一個代號上市、上櫃都有
       // 重複的不知道哪一列才對，成交量當成不知道，不能拿第一列證明「整天零成交」
-      vol.set(c, { v: q == null || cnt.get(c) > 1 || both ? undefined : tradedOf(q), date: rocDay(r.Date), k: both ? vol.get(c).k : k });
-      if (all && all.every(f => typeof r[f] === 'string' && r[f].trim() === '')) M.blank++;
-      else if (q == null || (q >= 300e3 && !(p > 0))) M.odd++;
+      vol.set(c, { v: !known || cnt.get(c) > 1 || both ? undefined : kind !== 'zero', date: rocDay(r.Date), k: both ? vol.get(c).k : k });
+      if (!known) M[kind]++;
       else if (q < 300e3) M.lowVol++;
       else if (p < 10) M.lowPx++;
       else { M.elig++; if (!list.has(c)) list.set(c, { code: c, name: String(r[name] || c).trim(), mkt: k }); }
@@ -105,11 +123,11 @@ async function universe() {
   };
   try {
     const twse = await viaProxy('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
-    read('tse', twse, 'Code', 'Name', 'TradeVolume', 'ClosingPrice', ['TradeVolume', 'TradeValue', 'OpeningPrice', 'HighestPrice', 'LowestPrice', 'ClosingPrice']);
+    read('tse', twse, 'Code', 'Name', { v: 'TradeVolume', a: 'TradeValue', px: ['OpeningPrice', 'HighestPrice', 'LowestPrice', 'ClosingPrice'], blank: true });
   } catch (e) { mk.tse = { n: 0, err: errKind(e) }; console.log('證交所清單失敗', errKind(e)); }
   try {
     const tpex = await viaProxy('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
-    read('otc', tpex, 'SecuritiesCompanyCode', 'CompanyName', 'TradingShares', 'Close');
+    read('otc', tpex, 'SecuritiesCompanyCode', 'CompanyName', { v: 'TradingShares', a: 'TransactionAmount', px: ['Open', 'High', 'Low', 'Close'] });
   } catch (e) { mk.otc = { n: 0, err: errKind(e) }; console.log('櫃買清單失敗', errKind(e)); }
   return { list, mk, vol };
 }
@@ -253,7 +271,7 @@ async function pool(items, n, fn) {
 //   halt = 大盤最後一天，這檔是不是官方公告停牌（以前確認過的在 p.halts）
 //   exTrd = 交易所當天的清單說這檔有沒有成交（true／false／undefined 不知道）。只有 Yahoo 說零成交，不夠確定
 function updatePos(p, bars, mDays, halt, exTrd) {
-  const lastM = mDays && mDays[mDays.length - 1], halts = [...new Set([...(p.halts || []), ...(halt && lastM ? [ymd(lastM)] : [])])].filter(d => d >= p.date).sort().slice(-60), H = halts.length ? { halts } : {};
+  const lastM = mDays && mDays[mDays.length - 1], halts = [...new Set([...(p.halts || []).filter(d => !lastM || d !== ymd(lastM)), ...(halt && lastM ? [ymd(lastM)] : [])])].filter(d => d >= p.date).sort().slice(-60), H = halts.length ? { halts } : {};
   const d0 = Date.parse(p.date + 'T00:00:00+08:00');
   let k0 = bars.findIndex(b => b.t >= d0);
   if (k0 < 0) return { id: p.id, code: p.code, chk: 'data', err: '還沒有買進日之後的日線' };
@@ -293,17 +311,18 @@ function updatePos(p, bars, mDays, halt, exTrd) {
   // 持有天數只算真的有成交的日子（2026-12-23 決定：停牌不算進 60 天）。每次都從買進日重數，重跑或補資料不會多加
   //   每一天照共用狀態表：有成交算 1、確定零成交或官方停牌算 0、沒有資料或缺成交量是「待核」（unk），不能當成零成交
   const byDay = new Map(bars.slice(k0).map(b => [b.t, b])), idle = new Set(bars.idleDays || []), open = mDays ? mDays.filter(t => t >= bars[k0].t) : [...byDay.keys()];
-  const states = [...new Set([...open, ...byDay.keys()])].map(t => { const b = byDay.get(t); return dayState({ seen: !!b || idle.has(t), traded: idle.has(t) ? false : b && !b.noVol ? !b.idle : undefined, halt: halts.includes(ymd(t)), closed: true }); });
+  //   log = 每天算成什麼，送給 Worker 逐日核對（t 有成交、z 零成交、h 官方停牌、u 不知道）
+  const allDays = [...new Set([...open, ...byDay.keys()])].sort((a, b) => a - b), states = allDays.map(t => { const b = byDay.get(t); return dayState({ seen: !!b || idle.has(t), traded: idle.has(t) ? false : b && !b.noVol ? !b.idle : undefined, halt: halts.includes(ymd(t)), closed: true }); });
   const days = Math.max(1, states.filter(s => s.day === 1).length), unk = states.filter(s => s.day === null).length;
-  const skip = mDays ? open.length - days : 0;
+  const skip = mDays ? allDays.length - days : 0, log = allDays.map((t, i) => [ymd(t), states[i].day === 1 ? 't' : states[i].day === null ? 'u' : states[i].k === 'halt' ? 'h' : 'z']);
   // 今天整天零成交：今天沒有新的收盤價，不會有「今天跌破」。以前確認過、還沒處理的跌破照樣留著，寫原本的日期
   //   最後一次有成交的那天還沒被掃描過（例如那天掃描沒跑），才用那天的收盤判斷，日期也是那一天
   const lt1 = [...bars].reverse().find(b => !b.idle && !b.noVol), on1 = lt1 ? ymd(lt1.t) : '', kept = p.broke === true ? p.brokeOn || p.lastDate : '';
-  const seen1 = !!p.adj && p.lastDate >= on1, broke = last.idle ? (seen1 ? !!kept : !!lt1 && lt1.c * g < stop) : last.raw < stop;
+  const seen1 = !!p.adj && (p.lt || (p.zero !== true && p.lastDate) || '') >= on1, broke = last.idle ? (seen1 ? !!kept : !!lt1 && lt1.c * g < stop) : last.raw < stop;
   const brokeOn = !broke ? null : kept || (last.idle ? on1 : ymd(last.t));
   return {
     id: p.id, code: p.code, A, adj: Math.round(adj * 1e6) / 1e6, hiClose: r2(hi), stop, initStop: ceilTick(init), trailOn: trail > init,
-    last: r2(last.raw), lastDate: ymd(last.t), days, skip: Math.max(0, skip), unk, ...H, sf: splitAfter(bars[k0].t), broke, ...(broke ? { brokeOn } : {}), zero: !!last.idle, ...(lt1 ? { lt: on1, lp: r2(lt1 === last ? last.raw : lt1.c * g) } : {}), expire: dayCount({ days }, RULE.maxDays) === 'due', expireTomorrow: days === RULE.maxDays - 1,
+    last: r2(last.raw), lastDate: ymd(last.t), days, skip: Math.max(0, skip), unk, ...(mDays ? { log } : {}), ...H, sf: splitAfter(bars[k0].t), broke, ...(broke ? { brokeOn } : {}), zero: !!last.idle, ...(lt1 ? { lt: on1, lp: r2(lt1 === last ? last.raw : lt1.c * g) } : {}), expire: dayCount({ days }, RULE.maxDays) === 'due', expireTomorrow: days === RULE.maxDays - 1,
     pnlPct: r2((last.raw * splitAfter(bars[k0].t) / p.price - 1) * 100),
   };
 }

@@ -151,7 +151,7 @@ const BUY = /可以買|明天買進|買進（照|限價 ≤|照名單|照單買|
   log('── 四、已存好但沒送成功的報告');
   const retry = async hm => go(E, at(hm), () => W.X.reportRetry && W.X.reportRetry(E.env, at(hm)));
   E = mk({ swing: { closed: [], positions: [P()] } }); E.tg = 'fail';
-  r = await req(E, '/swing/ingest', { body: scan(D, [{ ...P(), last: 85, lastDate: D }]) }, at('15:00'));
+  r = await req(E, '/swing/ingest', { body: scan(D, [{ ...P(), last: 85, lastDate: D, days: 11 }]) }, at('15:00'));
   ok('推播失敗：名單已存、回報沒送成功', r.status === 502 && r.j.saved === true && E.kv.swing.scan.date === D && E.kv.swingPush.status === 'failed', [r, E.kv.swingPush]);
   await go(E, at('15:20'), () => W.swingKick(E.env, at('15:20')));
   ok('15:20 檢查：不重新掃描', !E.urls.some(u => /api\.github\.com/.test(u)), E.urls);

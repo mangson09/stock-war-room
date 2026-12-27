@@ -30,6 +30,8 @@ const idle = run({ edit: (a, q) => { q.volume[70] = 0; q.high[70] = q.low[70] = 
 const ev = (prev, ref, kind = 'ex') => ({ 1111: [[days[100], String(prev), String(ref), kind]] });
 ok('除息有官方參考價：換算後照常', !run({ edit: a => { a.data.ev = ev(px(99), px(99) - 2); } }).c.pending); ok('官方前收盤對不上：待核', run({ edit: a => { a.data.ev = ev(px(99) + 3, px(99) - 2); } }).c.pending);
 ok('一天差超過一成又沒有事件：待核', (() => { const r = run({ scale: { at: 80, k: 10 } }); return r.c.pending && r.r.jumps.length === 1; })());
+ok('生效日臨時休市：順延到下一個開市日', !run({ edit: a => { const i = days.findIndex(y => y > '2026-06-19'); a.data.ev = { 1111: [['2026-06-19', String(px(i - 1)), String(px(i - 1) - 2), 'ex']] }; } }).c.pending);
+const hole = (v, o) => run({ edit: (a, q) => { if (v) q.close[148] = null; a.data.off = { [days[148]]: { 1111: o } }; } }), p8 = px(148); ok('Yahoo 空值：用存好的官方收盤補', !hole(true, [p8 + 1, p8 - 1, p8]).c.pending); ok('Yahoo 有值：不蓋掉', hole(false, [p8 + 9, p8 + 7, p8 + 8]).c.raw.d.bars[148].c === Math.round(p8 * 1e8));
 const sp = { a: { date: T(days[97]) / 1000, numerator: 5, denominator: 10 } }; ok('減資：Yahoo 已先換股數，照官方參考價接得上', !run({ scale: { at: 100, k: 2 }, split: sp, edit: a => { a.data.ev = ev(px(99), px(99) * 2 - 1, 'red'); } }).c.pending);
 ok('盤中：今天那根不採用，仍用昨天', (() => { const r = run({ over: { now: T(next, 11) } }); return !r.c.pending && r.c.raw.d.last.day === D; })());
 ok('剛收盤、官方還沒公布：等更新，不改方向', (() => { const r = run({ over: { now: T(next, 15) } }); return !r.c.pending && /等更新/.test(r.c.time); })()); ok('當天 18 點後官方仍沒有：待核', run({ over: { now: T(next, 19) } }).c.pending);

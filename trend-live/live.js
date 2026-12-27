@@ -36,7 +36,7 @@
 
   /*
    * yahoo   個股的 Yahoo 日線回傳；list 官方每日收盤清單；ahead 官方除權息預告（readAhead 的結果，讀不到是 null）
-   * data    data.js：{from, to 核對到哪一天, closed 休市的平日, calTo 日曆到哪一天, ev 除權息和減資}
+   * data    data.js：{from, to 核對到哪一天, off 存好的官方收盤, closed 休市的平日, calTo 日曆到哪一天, ev 除權息和減資}
    */
   function assemble({ yahoo, list, ahead, code, mkt, data, now }) {
     const today = K.ymdOf(now), off = official(list, code, mkt), D = listDay(list);
@@ -58,6 +58,8 @@
       if (idle.has(y) && y <= D) { noTrade[k] = end; return; }
       bars.set(k, [].concat(v).map(b => ({ ...b, arr: end, src: y <= D ? end : null })));
     });
+    // Yahoo 那一天是空值時，用存好的官方收盤補。只補空值，不蓋掉有資料的
+    Object.entries(data.off || {}).forEach(([y, o]) => { const k = K.slotsOf(y, 'd1')[0].start, v = o[code], end = K.dayMs(y) + 810 * MIN; if (v && y >= first && y <= D && !noTrade[k] && !(p.bars.get(k))) bars.set(k, [{ h: v[0], l: v[1], c: v[2], arr: end, src: end, trusted: true }]); });
     const k0 = K.slotsOf(D, 'd1')[0].start;
     let match = null;
     if (off.c > 0) {
@@ -67,7 +69,9 @@
     } else { bars.delete(k0); noTrade[k0] = covered; }
     // 除權息：官方表裡的照公布的前收盤和參考價；公布時間表上沒寫；參考價是前一晚就公布的，所以從當天零點起算知道
     const splits = p.splits, events = {}, known = d => K.dayMs(d);
-    (data.ev[code] || []).filter(e => e[0] >= first && e[0] <= today).forEach(([d, prev, ref, kind]) => {
+    (data.ev[code] || []).filter(e => e[0] >= first && e[0] <= today).forEach(([on, prev, ref, kind]) => {
+      // 公告的生效日剛好臨時休市（例如颱風假），順延到下一個開市日；前收盤價對不上時引擎仍會停下來
+      const d = days.find(x => x >= on); if (!d) return;
       // Yahoo 會把減資、分割的股數變化先除進舊價格，日期寫在停牌第一天
       const s = kind === 'red' ? Object.entries(splits).find(([x]) => x <= d && Date.parse(d) - Date.parse(x) < 45 * DAY) : splits[d] && [d, splits[d]];
       events[d] = { prev, ref, known: known(d), ...(s ? { split: s[1] } : {}) };

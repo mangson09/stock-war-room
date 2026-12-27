@@ -65,6 +65,8 @@ export const SCHEMA = [
     WHEN s.mode = 'retired' AND NEW.kind <> 'import' THEN RAISE(ABORT, 'D1P:frozen')
     WHEN NEW.mode <> CASE WHEN NEW.kind IN ('freeze', 'import', 'restore', 'hush', 'stay') THEN 'frozen' WHEN NEW.kind = 'leave' THEN 'leaving' WHEN NEW.kind = 'retire' THEN 'retired' ELSE 'live' END THEN RAISE(ABORT, 'D1P:mode')
     WHEN NEW.kind IN ('freeze', 'open', 'leave', 'stay', 'retire', 'hush', 'settle') AND (NEW.data IS NOT s.data OR NEW.sum <> s.sum) THEN RAISE(ABORT, 'D1P:data')
+    WHEN NEW.kind NOT IN ('freeze', 'open', 'leave', 'stay', 'retire', 'hush', 'settle') AND json_valid(NEW.data) AND (json_type(NEW.data, '$.swing.positions') IS NOT 'array' OR json_type(NEW.data, '$.swing.closed') IS NOT 'array' OR json_type(NEW.data, '$.orders.rows') IS NOT 'array') THEN RAISE(ABORT, 'D1P:shape')
+    WHEN NEW.kind = 'retire' AND (json_type(NEW.res, '$.out.swing') IS NOT 'text' OR json_type(NEW.res, '$.out.orders') IS NOT 'text') THEN RAISE(ABORT, 'D1P:data')
     WHEN NEW.kind = 'settle' AND (s.quiet = 0 OR date(NEW.at / 1000 + 28800, 'unixepoch') <= s.bar) THEN RAISE(ABORT, 'D1P:quiet')
   END FROM state s WHERE NEW.past = 0;
 END`,

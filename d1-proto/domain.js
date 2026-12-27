@@ -1,18 +1,28 @@
 // 原型用的「內容」規則：只做得出儲存測試需要的樣子，不是正式的掃描規則。正式接線時換成 worker.js 裡的 applyScan、swingReport 等
 //   正式接線時要保留的重點：bar 以前就發生、或不能證明是之後才發生的跌破，只能寫「請先核對」
-//   內容 = { swing: { positions, closed, scan, scanAt }, orders, runs, runsOff }
-import { stop } from './store.js';
+//   內容 = { swing: { positions, closed, scan, scanAt }, orders, runs, runsOff, posRev }
+//   posRev = 持倉最後一次異動的版本號，由 seal 在每次存檔時統一蓋上，只會往前，各個動作自己不能碰
+import { stop, canon } from './store.js';
 export const posVer = p => [p.date, p.price, p.shares, p.A ?? '', p.split ? p.split.d + ':' + p.split.s : '', p.rs || ''].join('|');
 const no = m => stop('bad', '沒有存。' + m), day = x => /^\d{4}-\d\d-\d\d$/.test(x || ''), pos = x => Number.isFinite(x) && x > 0;
-export const okNow = d => { const c = d.swing.scan; return !!(c && c.okAt) && d.swing.positions.every(p => (c.pvs || {})[p.id] === posVer(p)); };
+const held = d => canon(Object.fromEntries(d.swing.positions.map(p => [p.id, posVer(p)])));
+// 現在合格：掃描完整，而且從掃描到現在，整份持倉（有哪幾筆、每筆的內容）一次都沒有動過。改掉再改回來也算動過
+export const okNow = d => { const c = d.swing.scan; return !!(c && c.okAt) && Number.isInteger(d.posRev) && c.posRev === d.posRev && canon(c.pvs || {}) === held(d); };
 export function shape(d) {      // 匯入、存檔、備份、復原前都要過。不合格就丟錯，不修、不猜。0 筆持倉可以，但結構要完整
   const s = d && d.swing;
-  if (!d || !d.orders || !Array.isArray(d.orders.rows)) throw no('掛單表格式不對');
+  if (!d || !d.orders || !pos(d.orders.at) || !Array.isArray(d.orders.rows) || d.orders.rows.some(x => !x || typeof x !== 'object' || Array.isArray(x))) throw no('掛單表格式不對');
   if (!s || !Array.isArray(s.positions) || !Array.isArray(s.closed)) throw no('持倉格式不對');
   for (const p of s.positions) if (!p || typeof p.id !== 'string' || typeof p.code !== 'string' || !pos(p.price) || !Number.isInteger(p.shares) || p.shares < 1 || !day(p.date)) throw no('有一筆持倉不完整');
+  if (s.closed.some(p => !p || typeof p.id !== 'string')) throw no('有一筆已賣紀錄不完整');
   const ids = [...s.positions, ...s.closed].map(p => p.id);
   if (new Set(ids).size !== ids.length) throw no('有兩筆用同一個編號');
   return d;
+}
+// 每一次改內容都要過的最後一關（commit 統一呼叫，漏不掉）：整份內容完整才放行，再判斷持倉有沒有動、蓋上版本號
+export function seal(d, was, { kind, rev }) {
+  shape(d);
+  const same = kind !== 'import' && kind !== 'restore' && was.swing && held(was) === held(d);
+  return { ...d, posRev: same ? was.posRev : rev };
 }
 const find = (d, id) => d.swing.positions.find(p => p.id === id) || (() => { throw no('找不到這筆持倉'); })();
 export const DO = {
@@ -56,7 +66,7 @@ export const DO = {
     }
     const good = n === s.positions.length && r.rows.length === n, had = s.scan && s.scan.date === r.date && okNow(d);
     if (had && !good) throw stop('old', '今天已經有合格的結果，這份缺資料，沒有存');
-    s.scan = { date: r.date, made: r.made, rid: op, okAt: good ? now : null, pvs: Object.fromEntries(s.positions.map(p => [p.id, posVer(p)])) };
+    s.scan = { date: r.date, made: r.made, rid: op, okAt: good ? now : null, posRev: d.posRev, pvs: Object.fromEntries(s.positions.map(p => [p.id, posVer(p)])) };
     d.runs = { ...(d.runs || {}), [r.date]: { got: now, q: good ? 1 : 0 } };
     return { data: shape(d), res: { did: 'scan', good }, notes: [{ id: 'close:' + r.date, kind: 'close', day: r.date, need: { date: r.date }, until: now + 6 * 3600000 }] };
   },

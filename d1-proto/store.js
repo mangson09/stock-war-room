@@ -13,6 +13,7 @@ const TXT = {
   run: '沒有做。這個要求是停用、恢復或復原之前的，已經作廢，請重新整理後再來一次',
   frozen: '沒有存。系統停用中，現在不能修改', leaving: '沒有做。正在退回舊的儲存方式，只能做完或放棄',
   none: '沒有存。資料庫裡沒有主要紀錄，不能當成空的', mode: '沒有存。現在的狀態不能做這個動作', data: '沒有存。這個動作不可以改到內容',
+  shape: '沒有存。內容缺欄位或格式不對',
   quiet: '沒有解除。通知要等復原的隔天以後、對過帳才能恢復',
   unknown: '不確定有沒有存進去。請用同一個動作再試一次，不會重複做', reused: '沒有存。這個動作編號已經用在別的內容上',
   lost: '現在讀不到資料，不能修改，也不發買賣提醒',
@@ -55,6 +56,7 @@ export const load = db => guardDb(async () => {
 //   head 網頁、管理動作看到的版本，一定要等於現在的版本
 //   run  掃描開始時的輪次。同一輪裡可以重新讀、重新審，最多 3 次；跨過停用就作廢
 //   兩個都沒有的，只准「停用」和「封鎖」：晚到也只會更安全
+//   seal(新內容, 舊內容, { kind, rev }) 檢查整份新內容並補上版本資訊。內容有變、或是匯入和復原，一定要給，沒給就不存
 //   apply(現在的內容, 現在的狀態, 當下時間) → { data 新內容, res 結果, notes 要一起排進去的通知 }
 const insOp = (db, o) => db.prepare('INSERT INTO ops (rev, op, base, baseOp, baseDb, baseRun, db, run, kind, ask, res, mode, data, sum, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   .bind(o.cur.rev + 1, o.op, o.cur.rev, o.cur.op, o.cur.db, o.cur.run, o.newDb || o.cur.db, o.cur.run + (isTurn(o.kind) ? 1 : 0), o.kind, o.ask, o.res, MODE[o.kind] || 'live', o.data, o.sum, o.at);
@@ -69,7 +71,7 @@ const insNote = (db, n, cur, rev, now) => {
     status = CASE WHEN status <> 'void' THEN status WHEN unsure IS NULL THEN 'wait' ELSE 'unknown' END
   WHERE status IN ('wait', 'failed') OR (status = 'void' AND extra = 0 AND excluded.made > voidAt)`).bind(...v);
 };
-export const commit = (db, { op, kind, req, head, run, apply, clock, newDb, tries = 3, hook = none }) => guardDb(async () => {
+export const commit = (db, { op, kind, req, head, run, apply, seal, clock, newDb, tries = 3, hook = none }) => guardDb(async () => {
   if (!/^[\w:.-]{8,120}$/.test(op || '')) throw stop('bad', '沒有存。缺少動作編號');
   if (head == null && run == null && !['freeze', 'hush'].includes(kind)) throw stop('bad', '沒有存。缺少看到的版本');
   const ask = await sha(canon({ kind, req, head: head ?? null, run: run ?? null }));
@@ -94,7 +96,12 @@ export const commit = (db, { op, kind, req, head, run, apply, clock, newDb, trie
     if (run != null && run !== cur.runId) throw stop('run', TXT.run);
     if (head != null && head !== cur.head) throw String(head).startsWith(cur.runId + '/') ? stop('stale', TXT.stale, { head: cur.head }) : stop('run', TXT.run);
     await hook('read');
-    const now = clock(), out = await apply(structuredClone(cur.data), cur, now), data = JSON.stringify(out.data), rev = cur.rev + 1;
+    const now = clock(), out = await apply(structuredClone(cur.data), cur, now), rev = cur.rev + 1;
+    let data = JSON.stringify(out.data);
+    if (data !== cur.text || kind === 'import' || kind === 'restore') {
+      if (!seal) throw stop('bad', '沒有存。這個動作沒有內容檢查');
+      data = JSON.stringify(seal(out.data, cur.data, { kind, rev }));
+    }
     const L = [insOp(db, { cur, op, kind, ask, newDb, res: JSON.stringify(out.res || {}), data, sum: await sha(data), at: now }),
       ...(out.notes || []).map(n => insNote(db, n, cur, rev, now)),
       // 恢復使用時，停用之前排的全部作廢。可能已經送到的先記下 unsure，以後最多只補一則核對
@@ -201,9 +208,9 @@ export const restorePlan = (db, b, { valid }) => guardDb(async () => {
   return { head: cur.head, mode: cur.mode, from: old.rev, lose: results.filter(o => o.rev > old.rev && !isTurn(o.kind)).map(o => ({ rev: o.rev, kind: o.kind, at: o.at })) };
 });
 // 第二步帶著看過的版本執行。舊內容當成一個「新動作」寫進去，版本號往前走。做完是停用、封鎖通知
-export async function restore(db, b, { op, head, clock, valid, hook }) {
+export async function restore(db, b, { op, head, clock, valid, seal, hook }) {
   const plan = await restorePlan(db, b, { valid }), old = JSON.parse(b.state.data);
-  return commit(db, { op, kind: 'restore', req: { sum: b.sum }, head: head ?? '', clock, hook, apply: () => ({ data: old, res: { from: plan.from, lose: plan.lose } }) });
+  return commit(db, { op, kind: 'restore', req: { sum: b.sum }, head: head ?? '', clock, hook, seal, apply: () => ({ data: old, res: { from: plan.from, lose: plan.lose } }) });
 }
 // 資料庫整個不見：在全新的資料庫重建。要明確帶上那份備份的檢查碼。動作紀錄和送出紀錄一起帶回來
 //   備份之後發生過什麼，新的資料庫不可能知道。所以同一筆交易裡就換新的身分、封鎖通知：舊網頁、舊掃描、舊重試全部對不上
@@ -223,9 +230,9 @@ export async function rebuild(db, b, { op, confirm, now, valid }) {
   return load(db);
 }
 // 停用、恢復、退回的各步。除了停用和封鎖，都要帶看過的版本和核對過的內容
-const hold = kind => (db, { op, clock, sum, head, hook }) => commit(db, { op, kind, req: { sum: sum ?? null }, head: ['freeze', 'hush'].includes(kind) ? undefined : head ?? '', clock, hook, newDb: kind === 'hush' ? crypto.randomUUID() : undefined, apply: (d, cur) => {
+const hold = kind => (db, { op, clock, sum, head, hook, res }) => commit(db, { op, kind, req: { sum: sum ?? null }, head: ['freeze', 'hush'].includes(kind) ? undefined : head ?? '', clock, hook, newDb: kind === 'hush' ? crypto.randomUUID() : undefined, apply: (d, cur) => {
   if (!['freeze', 'hush'].includes(kind) && sum !== cur.sum) throw stop('data', '核對過的內容跟現在的不一樣，沒有做');
-  return { data: d, res: { did: kind } };
+  return { data: d, res: { ...res, did: kind } };
 } });
 //   hush：資料庫被倒回舊時間點（Time Travel）之後一定要做的一步，換新身分、封鎖通知
 //   settle：隔天以後，持倉跟券商對過帳，才解除封鎖。界線以前的事件還是永遠不送

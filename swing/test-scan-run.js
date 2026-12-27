@@ -26,6 +26,8 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.startsWith('https://w.example')) { if (E.stateFail && u.endsWith('/swing/state')) return new Response('{}', { status: 500 }); return W.default.fetch(new Request(u, o), E.env, {}); }
       if (u.includes('api.telegram.org')) { E.calls++; if (E.tg === 'reset') throw new TypeError('reset'); if (E.tg === 'fail') return new Response('{}', { status: 400 }); E.sent.push(JSON.parse(o.body).text); return new Response('{}'); }
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
+      // E.zero = 哪一個市場的清單說 9999 今天零成交
+      if (E.zero && (E.zero === 'otc' ? /tpex_mainboard/ : /STOCK_DAY_ALL/).test(decodeURIComponent(u))) { const d0 = day(0), Date = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify([E.zero === 'otc' ? { SecuritiesCompanyCode: '9999', CompanyName: '甲', Date, Open: '---', High: '---', Low: '---', Close: '---', TradingShares: '0', TransactionAmount: '0' } : { Code: '9999', Name: '甲', Date, TradeVolume: '0', TradeValue: '0', OpeningPrice: '', HighestPrice: '', LowestPrice: '', ClosingPrice: '' }])); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));
@@ -41,6 +43,10 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   for (const [tg, word] of [['fail', /推播失敗/], ['reset', /不確定推播有沒有送到/]]) {
     E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.tg = tg; const a = await scan(E); E.tg = 'ok'; const b = await scan(E, true);
     ok(`名單存好但${tg === 'fail' ? '推播失敗' : '結果不明'}：紀錄不會寫「已經送過」`, /已存好/.test(a.log) && !/平台已接受/.test(a.log) && word.test(b.log) && !/已經送過|平台已接受/.test(b.log), [a, b]);
+  }
+  for (const [zero, bad] of [['tse', true], ['otc', false]]) {
+    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.zero = zero; const b = JSON.stringify(E.kv.swing.positions[0]); r = await scan(E); const { chk, err, ...a } = E.kv.swing.positions[0];
+    ok(bad ? '同一個市場的清單說零成交、日線有量：先核對，原本的持倉不動' : '另一個市場的清單說零成交：不是同一檔，不拿來比', bad ? chk === 'data' && /交易所的清單說今天沒有成交，日線卻有/.test(err) && JSON.stringify(a) === b : !chk, E.kv.swing.positions[0]);
   }
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
   ok('讀不到持倉：每筆標先核對，不會寫「都在停損線上」', E.kv.swing.positions[0].chk === 'stale' && /讀不到持倉/.test(E.kv.swing.positions[0].err) && !/都在停損線上面|正常/.test(E.sent[0]) && /先核對/.test(E.sent[0]), [r, E.kv.swing.positions, E.sent]);

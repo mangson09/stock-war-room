@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const FILE = process.env.WORKER_FILE || path.join(__dirname, '..', 'worker.js');
 const H = '減資或分割停牌中，復牌後再重算停損線', D = '2026-12-22', PREV = '2026-12-21', OLD = { lastDate: '2026-12-14' };
-const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, ...o });
+const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-12-08', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, ...o });
 // 行情：z 成交價、y 參考價、b 買價、v 成交量
 const Q = (z, y, o = {}) => ({ z: String(z), y: y == null ? '-' : String(y), b: '', v: '100', u: y == null ? '-' : String(y * 1.1), w: y == null ? '-' : String(y * 0.9), ...o });
 const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停損', EXP = '波段・今天滿 60 天', CHK = '波段・請先核對，再決定', BATCH = '波段・行情抓不到';
@@ -117,7 +117,7 @@ const NEAR = '波段・接近停損線', SELL = '波段・預估收盤跌破停�
   ok('掃描漏了這檔：標成先核對', env.kv.swing.positions[0].chk === 'stale' && /沒有更新到這檔/.test(cap[2]), cap[2]);
   env = env0({ closed: [], positions: [P({ last: 100, stop: 90 })] });
   const old = up({ days: 12 }); delete old.sf; delete old.skip;
-  await post(env, 'ingest', { ...scan([{ ...old, pv: ['2026-10-01', 100, 777, 4, '', ''].join('|') }]), fmt: 2, raw: true });
+  await post(env, 'ingest', { ...scan([{ ...old, pv: ['2026-12-08', 100, 777, 4, '', ''].join('|') }]), fmt: 3, raw: true });
   ok('少欄位的舊版掃描：不寫進持倉，標成先核對，原本的數字不動', env.kv.swing.positions[0].days === 10 && env.kv.swing.positions[0].chk === 'data', env.kv.swing);
   env = env0({ scan: scan([], PREV), closed: [], positions: [P({ last: 89, stop: 90, broke: true, chk: 'jump', err: '股價突然少了三成' })] });
   cap.length = 0; console.log = () => {};

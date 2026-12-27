@@ -249,6 +249,7 @@ function renderPos() {
     else if (lv && now < stop) { cls = 'alert'; badge = `<span class="tag red">盤中在停損線下（看 13:20）</span>`; }
     else if (dist != null && dist < 2) { cls = 'warnc'; badge = `<span class="tag yellow">接近停損</span>`; }
     else if (W.dueMaybe(p, lv)) { cls = 'warnc'; badge = `<span class="tag yellow">天數待核，可能已滿 60 天</span>`; }
+    else if (p.dchk) { cls = 'warnc'; badge = `<span class="tag yellow">持有天數待核</span>`; }
     else if (p.expireTomorrow) { cls = 'warnc'; badge = `<span class="tag yellow">下一個有成交的交易日滿 60 天</span>`; }
     return `<div class="card ${cls}">
       <div class="card-top"><div><span class="name">${W.esc(p.name)}</span><span class="code">${p.code}</span>${badge}</div>
@@ -258,6 +259,7 @@ function renderPos() {
         ${chk ? `<span class="k">先核對</span><span><b>${W.esc(chk)}</b>。請到券商 App 看參考價、股數和公司公告。${p.broke ? `${W.md(p.brokeOn || p.lastDate)} 收盤曾跌破當時的停損線 ${W.px(p.stop)}。` : ''}</span>` : ''}
         <span class="k">停損線</span><span>${chk && p.stop ? `上次是 ${W.px(p.stop)}<span class="muted">（可能還沒換算，不能直接比）</span>` : p.stop ? `收盤 &lt; <b>${W.px(stop)}</b>（距離 ${W.pct(dist)}）${exd ? `<span class="tag yellow">今天除權息，已從 ${W.px(p.stop)} 換算</span>` : ''}${p.trailOn ? '<span class="tag long">移動停利中</span>' : ''}` : '<span class="muted">下一次收盤掃描後算出</span>'}</span>
         <span class="k">持有</span><span>第 <b>${day}</b> / 60 天<span class="muted">（到 ${W.md(p.lastDate)}：${W.esc(W.daysText(p))}）${lv ? `今天：${st.name}` : '今天沒有行情可以看'}</span><div class="bar"><i style="width:${Math.min(100, day / 60 * 100)}%"></i></div></span>
+        ${p.dchk ? `<span class="k">天數待核</span><span>${W.esc(W.dayWait(p))}。停損線照常看，這裡不是叫你賣。${p.dprop && !p.chk ? `<br><button class="btn" style="margin-top:6px" onclick="doDays('${p.id}')">看過了，採用第 ${p.dprop.days} 天</button>` : ''}</span>` : p.dok ? `<span class="k">天數確認</span><span class="muted">${W.md(p.dok.at.slice(0, 10))} 你確認過：從第 ${p.dok.from} 天改成第 ${p.dok.to} 天</span>` : ''}
         <span class="k">最高收盤</span><span>${W.px(p.hiClose)}${p.A ? `｜移動停利線 = ${W.px(p.hiClose)} − ${W.px(3 * An)} = ${W.px(p.hiClose - 3 * An)}${p.trailOn ? '' : `（還低於起始停損，先用起始停損；收盤 > ${W.px(p.price * (p.adj || 1) + 0.5 * An)} 才開始上調）`}` : ''}${p.err && !chk ? `｜<span class="tag red">${W.esc(p.err)}</span>` : ''}</span>
       </div>
       <div class="actions">
@@ -289,6 +291,12 @@ async function doEdit(ev, id) {
   ev.preventDefault();
   const f = ev.target;
   try { S = await W.api('edit', { id, date: f.date.value.trim(), price: parseFloat(f.price.value), shares: parseInt(f.shares.value, 10), ...(f.splitS ? { splitS: f.splitS.value.trim(), splitD: f.splitD.value.trim() } : {}) }); render(); } catch (e) { alertBox(e.message); }
+}
+// 採用這次的天數：先把原本和這次的並排給你看，按確定才存
+async function doDays(id) {
+  const p = S.positions.find(x => x.id === id), x = p && p.dprop;
+  if (!x || !confirm(`${p.name} ${p.code}\n原因：${p.dchk}\n原本：第 ${p.days} 天${p.expire ? '（已滿 60 天）' : p.expireTomorrow ? '（下一個有成交的交易日滿 60 天）' : ''}\n這次：第 ${x.days} 天${x.days >= 60 ? '（已滿 60 天，之後會照規則提醒賣出）' : x.unk ? `，另有 ${x.unk} 天查不到` : ''}\n\n採用之後，原本的到期提醒會換成照這次的天數算。要採用嗎？`)) return;
+  try { S = await W.api('days', { id, sig: JSON.stringify(x) }); render(); } catch (e) { alertBox(e.message); }
 }
 async function doDel(id) {
   if (!confirm('確定要刪除這筆嗎？（不會留在交易紀錄裡）')) return;

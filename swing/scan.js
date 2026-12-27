@@ -68,12 +68,13 @@ const isStock = c => typeof c === 'string' && /^[1-9]\d{3}$/.test(c);
 const codeOf = v => (typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : null);
 const rocDay = v => { const m = /^(\d{3}|\d{4})([-/]?)(\d\d)\2(\d\d)$/.exec(typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : ''); return m ? `${m[1].length === 3 ? +m[1] + 1911 : m[1]}-${m[3]}-${m[4]}` : ''; };
 // 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
-const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s < Infinity ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null; };
-const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數一定是整數
+const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s <= Number.MAX_SAFE_INTEGER ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? cellNum(Number(s.replace(/,/g, ''))) : null; };      // 超過能精確計算的範圍也是看不懂（320 個 9 會變成無限大）
+const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數（股）、成交金額（元）一定是整數
 // 一檔在清單上的成交資料屬於哪一類。先看整列對不對得起來，再決定成交量能不能用，不能只看股數一格
 //   blank 六欄全空（證交所對整天沒成交的寫法，只有上市看過）：量不知道
 //   zero  明確零成交：股數 0、金額 0、四個價都沒有
-//   lot   只有零股成交：股數和金額都有、四個價都沒有（12/22～24 上市每天 5～8 檔、上櫃 14～29 檔）
+//   nopx  有量待辨：股數和金額都有、四個價都沒有（12/22～24 上市每天 5～8 檔、上櫃 14～29 檔，多半是零股，但清單沒有寫）
+//         算進低量、不當候選，也不讓整份清單待核；但不能拿來證明有成交或零成交。量到候選門檻、或每股金額離譜的，算 odd
 //   trade 一般成交：股數、金額都大於 0，四個價都有而且高低順序對，平均價（金額 ÷ 股數）沒有離譜
 //   odd   其他都是缺漏或互相矛盾：量不知道，整份清單也要待核
 //   四個價「沒有」只認空白文字和一串減號；少了那一格、寫 0、寫錯都不算「沒有」。平均價放寬到最低價八成、最高價 1.25 倍，因為零股和盤後不一定在高低價之間
@@ -81,11 +82,11 @@ const noPx = v => typeof v === 'string' && /^-*$/.test(v.trim());
 function rowKind(r, f) {
   const six = [f.v, f.a, ...f.px].map(k => r[k]);
   if (f.blank && six.every(x => typeof x === 'string' && x.trim() === '')) return 'blank';
-  const q = volNum(r[f.v]), a = cellNum(r[f.a]), P = f.px.map(k => cellNum(r[k])), none = f.px.every(k => noPx(r[k]));
+  const q = volNum(r[f.v]), a = volNum(r[f.a]), P = f.px.map(k => cellNum(r[k])), none = f.px.every(k => noPx(r[k]));
   if (q == null || a == null) return 'odd';
   if (q === 0) return a === 0 && none ? 'zero' : 'odd';
   if (!(a > 0)) return 'odd';
-  if (none) return q < 300e3 ? 'lot' : 'odd';
+  if (none) return q < 300e3 && a >= q * 0.01 && a <= q * 1e5 ? 'nopx' : 'odd';      // 每股 0.01 元到 10 萬元以外，一定是數字壞了
   const [o, h, l, c] = P;
   return P.every(x => x > 0) && l <= Math.min(o, c) && h >= Math.max(o, c) && a >= l * q * 0.8 - 1 && a <= h * q * 1.25 + 1 ? 'trade' : 'odd';
 }
@@ -110,10 +111,10 @@ async function universe() {
     for (const { c, r } of R) {
       if (done.has(c)) continue;
       done.add(c);
-      const kind = rowKind(r, f), q = volNum(r[f.v]), p = cellNum(r[f.px[3]]), both = vol.has(c), known = kind !== 'blank' && kind !== 'odd';
+      const kind = rowKind(r, f), q = volNum(r[f.v]), p = cellNum(r[f.px[3]]), both = vol.has(c), known = kind !== 'blank' && kind !== 'odd', sure = kind === 'zero' || kind === 'trade';
       if (both) M.dup++;      // 同一個代號上市、上櫃都有
       // 重複的不知道哪一列才對，成交量當成不知道，不能拿第一列證明「整天零成交」
-      vol.set(c, { v: !known || cnt.get(c) > 1 || both ? undefined : kind !== 'zero', date: rocDay(r.Date), k: both ? vol.get(c).k : k });
+      vol.set(c, { v: !sure || cnt.get(c) > 1 || both ? undefined : kind !== 'zero', date: rocDay(r.Date), k: both ? vol.get(c).k : k });
       if (!known) M[kind]++;
       else if (q < 300e3) M.lowVol++;
       else if (p < 10) M.lowPx++;
@@ -285,6 +286,8 @@ function updatePos(p, bars, mDays, halt, exTrd) {
   const L0 = bars[bars.length - 1], isLast = !mDays || L0.t >= lastM;
   if (halt && isLast && !L0.idle) return { id: p.id, code: p.code, chk: 'data', err: '證交所公告今天整天停牌，日線卻有成交，兩邊對不起來，停損線先不更新' };
   if (isLast && L0.idle && exTrd !== false) return { id: p.id, code: p.code, chk: 'data', err: exTrd ? '日線說今天沒有成交，交易所的清單卻有，兩邊對不起來，停損線先不更新' : '日線說今天沒有成交，但還沒有交易所當天的清單可以確認，停損線先不更新' };
+  // 反過來也一樣：交易所明確寫零成交，日線卻有量。不能用這一天算收盤、跌破或多算一天（交易所的資料「不知道」是另一回事，那份清單本身會標待核）
+  if (isLast && !L0.idle && !L0.noVol && exTrd === false) return { id: p.id, code: p.code, chk: 'data', err: '交易所的清單說今天沒有成交，日線卻有，兩邊對不起來，停損線先不更新', ...H };
   if (bars[bars.length - 1].noVol) return { id: p.id, code: p.code, chk: 'data', err: `${ymd(bars[bars.length - 1].t)} 的日線沒有成交量，不能確認有沒有成交，停損線先不更新`, ...H };
   if (mDays && bars[bars.length - 1].t < mDays[mDays.length - 1]) return { id: p.id, code: p.code, chk: 'stale', err: `日線只到 ${ymd(bars[bars.length - 1].t)}，可能停牌或資料還沒更新，停損線先不更新` };
   // 買進後股價一天少掉 35% 以上，真的跌不可能這麼多 = 分割還沒換算好：不硬算停損，請人工看（門檻放寬，免得擋掉真的大跌）
@@ -438,11 +441,11 @@ async function main() {
 
   // 6) 持倉更新
   const mDays = M.map(b => b.t), halts = positions.length ? await haltsOn(mDate) : new Set();
-  const exTrd = c => { const x = vol.get(c); return x && x.date === mDate ? x.v : undefined; };
+  const exTrd = (c, k) => { const x = vol.get(c); return x && x.date === mDate && x.k === k ? x.v : undefined; };      // 同一天、同一個市場、同一檔才能比。k = 日線實際用的市場
   const posUpd = positions.map(p => {
     const d = by.get(p.code);
     // pv = Worker 給的持倉版本，原樣送回：算的途中持倉改過或還原過，Worker 就不會用這次的結果
-    return { ...(d ? updatePos(p, d.bars, mDays, halts.has(p.code), exTrd(p.code)) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' }), ...(p.pv ? { pv: p.pv } : {}), day: mDate };
+    return { ...(d ? updatePos(p, d.bars, mDays, halts.has(p.code), exTrd(p.code, d.s.mkt)) : { id: p.id, code: p.code, chk: 'data', err: '抓不到日線' }), ...(p.pv ? { pv: p.pv } : {}), day: mDate };
   });
 
   // 7) 處理帳：日線 Target Trend 狀態（停損、減碼價由面板和 Worker 的 1 小時判斷另外處理）

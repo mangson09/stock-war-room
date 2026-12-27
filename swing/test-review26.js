@@ -80,7 +80,7 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     await report(['reset', 'ok', 'ok', 'ok']); ok('送到一半斷線：當成不確定，同一輪不馬上重送', E.calls === 2 && /可能/.test(E.sent[1]), [E.calls, E.sent]);
     E = mk({ swing: { closed: [], positions: [] } }); E.putFail = (k, i, v) => k === 'swingPush' && !/sending/.test(v); await req(E, '/swing/ingest', { body: scan() }); for (const t of ['15:07', '15:12', '15:17', '15:22']) await retry(E, t);
     ok('平台已接受、最後紀錄寫不進去：最多再送一次並標示', E.sent.length <= 2 && (E.sent.length < 2 || /可能/.test(E.sent[1])), E.sent);
-    E = mk({ swing: { closed: [], positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify({ fmt: 2, ...scan() }) }), E.env, {}))));
+    E = mk({ swing: { closed: [], positions: [] } }); await go(E, at('15:00'), () => Promise.all([1, 2, 3].map(() => W.default.fetch(new Request('https://w.example/swing/ingest', { method: 'POST', headers: { 'X-Key': 'k' }, body: JSON.stringify({ fmt: 3, ...scan() }) }), E.env, {}))));
     ok('同一份名單同時進來三次：只送一次', E.sent.length === 1, E.sent.length);
     E = mk({ swing: { closed: [], positions: [] } }); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('15:00')); E.tg = 'fail'; await req(E, '/swing/ingest', { body: scan() }, at('20:50')); E.tg = 'ok'; for (const t of ['21:07', '22:07', '23:07']) await retry(E, t);
     ok('晚點又收到同一份：期限不會重新起算', E.sent.length === 0, E.sent);

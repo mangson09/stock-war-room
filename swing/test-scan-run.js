@@ -16,7 +16,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
 (async () => {
   let n = 0, bad = 0;
   const ok = (name, c, x) => { n++; if (!c) bad++; log(c ? '✓' : '✗', name, c ? '' : '\n   ' + JSON.stringify(x).slice(0, 600)); };
-  const W = await load([]), C = chart(), pos = o => P({ date: day(10), lastDate: day(1), ...o });
+  const W = await load([]), C = chart(), pos = o => P({ lastDate: day(1), ...o });
   // E.stateFail = 讀持倉失敗；E.mid = 掃描抓行情的途中做什麼；E.tg = ok／fail／reset
   async function scan(E, sched) {
     const lines = []; let mid = E.mid; E.calls = 0; process.exitCode = 0; process.env.SCHEDULED = sched ? '1' : '';
@@ -28,6 +28,8 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
       if (u.includes('/v8/finance/chart/')) { if (mid && !u.includes('TWII')) { const f = mid; mid = null; await f(); } return new Response(JSON.stringify(C)); }
       // E.full = 兩個市場的清單都完整，結果才算合格；沒給就是清單抓不到內容
       if (E.full) { const otc = /tpex/.test(decodeURIComponent(u)), N = otc ? 650 : 750, d0 = day(0), tw = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify(Array.from({ length: N }, (_, i) => (otc ? { SecuritiesCompanyCode: String(5000 + i), CompanyName: '甲', Date: tw, TradingShares: i < 500 ? '5000000' : '1,000', TransactionAmount: i < 500 ? '500000000' : '100,000', Open: '100', High: '100', Low: '100', Close: '100' } : { Code: String(1101 + i), Name: '甲', Date: tw, TradeVolume: i < 600 ? '5000000' : '1,000', TradeValue: i < 600 ? '500000000' : '100,000', OpeningPrice: '100', HighestPrice: '100', LowestPrice: '100', ClosingPrice: '100' })))); }
+      // E.zero = 哪一個市場的清單說 9999 今天零成交
+      if (E.zero && (E.zero === 'otc' ? /tpex_mainboard/ : /STOCK_DAY_ALL/).test(decodeURIComponent(u))) { const d0 = day(0), Date = `${d0.slice(0, 4) - 1911}${d0.slice(5, 7)}${d0.slice(8)}`; return new Response(JSON.stringify([E.zero === 'otc' ? { SecuritiesCompanyCode: '9999', CompanyName: '甲', Date, Open: '---', High: '---', Low: '---', Close: '---', TradingShares: '0', TransactionAmount: '0' } : { Code: '9999', Name: '甲', Date, TradeVolume: '0', TradeValue: '0', OpeningPrice: '', HighestPrice: '', LowestPrice: '', ClosingPrice: '' }])); }
       return new Response('[]');
     };
     console.log = (...a) => lines.push(a.join(' '));
@@ -56,6 +58,10 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   const keep = E.kv.swing.scan.okAt; r = await scan(E, true); ok('已經合格：備援不再重跑、不再送', E.kv.swing.scan.okAt === keep && E.sent.length === 2 && /不重新計算/.test(r.log), r);
   E.full = false; r = await scan(E); ok('手動重跑剛好缺資料：不會蓋掉合格的結果', E.kv.swing.scan.okAt === keep && !E.kv.swing.scan.partial && /已經有合格的結果/.test(r.log) && E.sent.length === 2, [r, E.sent.length]);
   E.full = true; r = await scan(E); ok('手動重跑也合格：更新資料，但不重複送', E.kv.swing.scan.okAt === keep && E.sent.length === 2, [r, E.sent.length]);
+  for (const [zero, bad] of [['tse', true], ['otc', false]]) {
+    E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.zero = zero; const b = JSON.stringify(E.kv.swing.positions[0]); r = await scan(E); const { chk, err, ...a } = E.kv.swing.positions[0];
+    ok(bad ? '同一個市場的清單說零成交、日線有量：先核對，原本的持倉不動' : '另一個市場的清單說零成交：不是同一檔，不拿來比', bad ? chk === 'data' && /交易所的清單說今天沒有成交，日線卻有/.test(err) && JSON.stringify(a) === b : !chk, E.kv.swing.positions[0]);
+  }
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.stateFail = true; r = await scan(E);
   ok('讀不到持倉：每筆標先核對，不會寫「都在停損線上」', E.kv.swing.positions[0].chk === 'stale' && /讀不到持倉/.test(E.kv.swing.positions[0].err) && !/都在停損線上面|正常/.test(E.sent[0]) && /先核對/.test(E.sent[0]), [r, E.kv.swing.positions, E.sent]);
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } });
@@ -68,7 +74,7 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   ok('停用中：掃描不送，工作顯示失敗', r.code === 1 && /停用|恢復/.test(r.log) && !E.kv.swing.scan, r);
   // 版本對不上（一邊還沒更新、Worker 退回舊版）：掃描不算也不送；Worker 說的格式跟掃描不同就停
   { const f0 = W.default.fetch, as = v => async (q, e, c) => { const x = await f0(q, e, c); if (!new URL(q.url).pathname.endsWith('/state')) return x; const j = await x.json(); if (v === undefined) delete j.scanFmt; else j.scanFmt = v; return new Response(JSON.stringify(j)); }, no = [];
-    for (const v of [undefined, 1, 3, '2']) { E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.full = true; const b = JSON.stringify(E.kv.swing); W.default.fetch = as(v); r = await scan(E); W.default.fetch = f0; if (r.code !== 1 || !/版本對不上/.test(r.log) || JSON.stringify(E.kv.swing) !== b || E.sent.length) no.push([v, r]); } ok('新掃描遇到舊 Worker（沒寫格式、格式不同，4 種）：不掃描、不送、工作顯示失敗', !no.length, no); }
+    for (const v of [undefined, 1, 2, 4, '3']) { E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.full = true; const b = JSON.stringify(E.kv.swing); W.default.fetch = as(v); r = await scan(E); W.default.fetch = f0; if (r.code !== 1 || !/版本對不上/.test(r.log) || JSON.stringify(E.kv.swing) !== b || E.sent.length) no.push([v, r]); } ok('新掃描遇到舊 Worker（沒寫格式、格式不同，5 種）：不掃描、不送、工作顯示失敗', !no.length, no); }
   // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
   const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);

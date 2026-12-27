@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-26-d5';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-27-d6';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -137,7 +137,7 @@
   // 名單完不完整、持有天數的寫法：跟 worker.js 的 scanGaps、daysText 同一套，改這裡要一起改
   function scanGaps(sc) { return sc && Array.isArray(sc.partial) ? sc.partial.map(String) : []; }
   function daysText(p) {
-    if (p.days === 0) return '天數等下一次收盤掃描重算';
+    if (p.dchk) return `第 ${p.days || 1} 天${p.dayOn ? `（到 ${p.dayOn.slice(5).replace('-', '/')} 為止確認的）` : ''}，之後的天數待核`;
     const unk = p.unk || 0, no = Math.max(0, (p.skip || 0) - unk), cal = p.date && p.lastDate ? Math.round((Date.parse(p.lastDate) - Date.parse(p.date)) / 86400000) + 1 : 0;
     return `第 ${p.days} 天${no ? `，另有 ${no} 天停牌或沒成交，不算` : ''}${unk ? `，${unk} 天待核` : ''}${cal > 0 ? `，日曆 ${cal} 天` : ''}`;
   }
@@ -201,13 +201,16 @@
   // 滿 60 天：掃描已確認的（expire）照規則賣；今天盤中才剛滿的，要有可靠的成交價，收盤後改等收盤整理
   //   回傳 '' = 還沒滿、'sell' = 照規則賣、其他文字 = 先不要賣的原因
   function dueState(p, lv) {
+    if (p.dchk) return root.STATES && root.STATES.dueNow(p) ? 'sell' : '';      // 天數待核的，只留以前確認過的到期，不推出新的
     if (p.expire) return 'sell';
     if (heldDays(p, lv) < 60) return '';
     return quoteDoubt(lv) || (closedToday() ? '今天已收盤，等收盤整理確認' : 'sell');
   }
 
   // 確定有成交的天數還沒滿 60，加上待核的天數才滿：只能請人核對
-  function dueMaybe(p, lv) { return root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
+  function dueMaybe(p, lv) { return p.dchk ? '' : root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
+  // 持有天數待核：原因、原本的、這次算出來的（跟推播同一套文字）
+  function dayWait(p) { return p.dchk && root.STATES ? root.STATES.waitText(p) : ''; }
   // 收盤跌破的寫法，跟 worker.js 的 brokeTxt 同一個意思
   function brokeTxt(p) { return `收盤跌破停損線 ${px(p.stop)}${p.brokeOn && p.brokeOn !== p.lastDate ? `（${md(p.brokeOn)} 就跌破了，還沒處理${p.zero ? `；${md(p.lastDate)} 整天沒有成交${p.lt && p.lp ? `，最後成交 ${md(p.lt)} 收 ${px(p.lp)}` : ''}` : ''}）` : ''}`; }
 
@@ -277,10 +280,10 @@
       : s.locked ? '剛從停用恢復，正在清掉舊提醒，1～2 分鐘內不會有停損提醒。' : '';
     return t ? `<div class="notice err">⚠ ${t}</div>` : '';
   }
-  // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）
+  // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）。天數待核的停在上次確認的那一天
   function heldDays(p, lv) {
     const today = todayYmd(), live = lv && lv.traded && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
-    return (p.days || 1) + (live && p.lastDate && p.lastDate < today ? 1 : 0);
+    return (p.days || 1) + (!p.dchk && live && p.lastDate && p.lastDate < today ? 1 : 0);
   }
   // 現在該看的停損線（盤中遇到除權息先換算，14:45 收盤掃描後會正式更新）
   function liveStop(p, lv) {
@@ -304,6 +307,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, brokeTxt, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, dayWait, brokeTxt, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

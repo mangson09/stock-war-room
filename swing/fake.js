@@ -4,6 +4,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { weekdays } = require('../states.js');
 const D = '2026-12-22', PREV = '2026-12-21', NEXT = '2026-12-23', at = (hm, d = D) => Date.parse(`${d}T${hm}:00+08:00`);
 
 // 假的監控名單（代號、名稱都不是真的股票）
@@ -55,9 +56,19 @@ async function go(E, now, fn) {
   try { return await fn(); } finally { console.log = log; Date.now = RealNow; globalThis.setTimeout = realTimeout; }
 }
 // 收盤掃描每一列一定會送的欄位。測試裡省略沒寫的，照正式掃描（scan.js 的 updatePos）的算法補上；有寫的（包括故意寫錯的）一個字都不改。要測「真的少欄位」就加 raw: true
+//   raw: 'log' = 其他欄位照原樣送，只補逐日紀錄
+function fillLog(d, p, day) {
+  if ('log' in d || d.err || !p || !Number.isInteger(d.days) || !(day >= p.date)) return d;
+  const L = weekdays(p.date, day).map(x => [x, (d.halts || (p.halts || []).filter(h => h !== day)).includes(x) ? 'h' : 't']), e = L[L.length - 1];
+  if (e && d.zero && e[1] === 't') e[1] = 'z';
+  let z = (d.skip || 0) - (d.unk || 0) - L.filter(x => x[1] !== 't').length, k = d.unk || 0;
+  for (let i = L.length - 2; i > 0 && (z > 0 || k > 0); i--) if (L[i][1] === 't' && L[i][0] !== d.lt) L[i][1] = k-- > 0 ? 'u' : (z--, 'z');
+  return { ...d, log: L };
+}
 function fullScan(b, positions = []) {
+  if (b && b.raw === 'log' && Array.isArray(b.positions)) b.positions = b.positions.map(u => u && fillLog(u, positions.find(x => x.id === u.id), b.date));
   if (!b || !Array.isArray(b.positions) || b.raw) { if (b) delete b.raw; return b; }
-  return { ...('fmt' in b ? {} : { fmt: 2 }), ...b, positions: b.positions.map(u => {
+  return { ...('fmt' in b ? {} : { fmt: 3 }), ...b, positions: b.positions.map(u => {
     const p = u && positions.find(x => x.id === u.id);
     if (!p) return u;
     const r = { code: p.code, day: b.date, pv: [p.date, p.price, p.shares, p.A ?? '', p.split ? p.split.d + ':' + p.split.s : '', p.rs || ''].join('|'), ...u };
@@ -69,7 +80,7 @@ function fullScan(b, positions = []) {
     if (d.expire === undefined) d.expire = d.days >= 60;
     if (d.expireTomorrow === undefined) d.expireTomorrow = d.days === 59;
     if (d.pnlPct === undefined) d.pnlPct = Math.round((d.last * d.sf / p.price - 1) * 10000) / 100;
-    return d;
+    return fillLog(d, p, b.date);      // 逐日紀錄：照送來的天數、待核天數和停牌日排，兜不起來就照樣送出去，讓 Worker 擋
   }) };
 }
 const caller = W => (E, p, o = {}, now = at('15:00')) => go(E, now, async () => {
@@ -90,7 +101,9 @@ const plant = call => async (E, backup, now) => {
 const file = async data => ({ app: 'war-room-backup', v: 1, at: new Date(at('07:00')).toISOString(), data, sum: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)))).toString('hex') });
 // 某一天的自動備份有哪幾份（名稱是 bk:日期-時分-亂碼；舊的是 bk:日期），照名稱排
 const bks = (E, d = D) => Object.keys(E.kv).filter(k => k.startsWith('bk:' + d)).sort();
-const P = o => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: '2026-10-01', price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
+//   買進日沒有指定的話，照天數往回推：上次收盤那天剛好是第 days 天（中間 skip 天不算）
+const back = (d, n) => { let t = Date.parse(d); while (new Date(t).getUTCDay() % 6 === 0) t -= 86400e3; for (let i = 1; i < n;) { t -= 86400e3; if (new Date(t).getUTCDay() % 6) i++; } return new Date(t).toISOString().slice(0, 10); };
+const P = (o = {}) => ({ id: 'a', code: '9999', name: '測試', mkt: 'tse', date: back(o.lastDate || PREV, (o.days || 10) + (o.skip || 0)), price: 100, shares: 777, A: 4, adj: 1, days: 10, lastDate: PREV, last: 100, stop: 90, initStop: 90, hiClose: 105, ...o });
 const Q = (z, y = 100, o = {}) => [{ c: 't00', z: '30000', y: '30000' }, { c: '9999', z: String(z), y: String(y), b: '', v: '100', u: (y * 1.1).toFixed(4), w: (y * 0.9).toFixed(4), ...o }];
 // 富果 1 小時 K：bars = { '09:00': 收盤, ... }，只回傳已經開始的那幾根
 const F60 = (bars, d = D) => now => Object.entries(bars).filter(([hm]) => at(hm, d) <= now).map(([hm, c]) => ({ date: `${d}T${hm}:00.000+08:00`, open: c, high: c, low: c, close: c }));

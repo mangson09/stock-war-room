@@ -52,8 +52,22 @@ function closeOk(t, close) { return (t >= close && t < close + 60000) || (t >= c
 function inSession(t, close) { return t >= close - 270 * 60000 && t < close + 240000; }
 const SESSION_END = 5;      // 13:35 之後才算整個交易時段結束，才可以說「整天零成交」
 // 持有天數：滿 60 天只看確定有成交的日子。加上待核的天數才滿，就是「天數待核」，不能叫人賣
-function dayCount(p, max, extra = 0) { const d = (p.days || 1) + extra; return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : ''; }
-const SCAN_FMT = 2;      // 收盤掃描送給 Worker 的格式編號。欄位或規則一改就加 1；兩邊編號不一樣就不收、也不送，不靠「同一天換好」
+//   天數還在待核（dchk）的：不拿凍結的天數去推出新的到期。以前確認過的到期照樣留著；把凍結之後的平日、這次算出來的天數都算進去才可能滿的，就是「天數待核」
+const weekdays = (a, b) => { const L = []; for (let t = Date.parse(a); t <= Date.parse(b); t += 86400000) if (new Date(t).getUTCDay() % 6) L.push(new Date(t).toISOString().slice(0, 10)); return L; };      // a 到 b 的每個平日（含頭尾）
+const dueNow = p => p.expire === true && !p.dwas;      // 可以照規則賣的到期。買進日改過、還沒確認天數的不算（提醒留著，先核對）
+function dayCount(p, max, extra = 0) {
+  const d = (p.days || 1) + extra;
+  if (!p.dchk) return d >= max ? 'due' : (p.unk || 0) > 0 && d + p.unk >= max ? 'maybe' : '';
+  if (dueNow(p)) return 'due';
+  const most = Math.max(d + (p.unk || 0) + (p.dayOn && p.lastDate ? weekdays(p.dayOn, p.lastDate).length - 1 : 0), p.dwas || !p.dayOn ? weekdays(p.date, p.lastDate || p.date).length + extra : 0, ((p.dprop || {}).days || 0) + extra);
+  return p.expire || most >= max ? 'maybe' : '';
+}
+// 天數待核的寫法：原因、原本確認過的、這次算出來的，分開寫
+function waitText(p) {
+  const md = d => String(d || '').slice(5).replace('-', '/'), x = p.dprop;
+  return `${p.dchk}。原本確認的是第 ${p.days || 1} 天${p.dayOn ? `（到 ${md(p.dayOn)}）` : ''}${p.expire ? '，已經滿期的提醒還留著' : p.expireTomorrow ? '，下一個有成交的交易日就滿期的提醒還留著' : ''}；${x ? `${md(x.on)} 重算是第 ${x.days} 天${x.unk ? `，另有 ${x.unk} 天查不到` : ''}，沒有直接採用` : '這次沒有可以採用的天數'}`;
+}
+const SCAN_FMT = 3;      // 收盤掃描送給 Worker 的格式編號。欄位或規則一改就加 1；兩邊編號不一樣就不收、也不送，不靠「同一天換好」
 const MIN_LIST = { tse: 700, otc: 600 };      // 每天前三名用的同一個門檻：正常時上市約 1,000 檔、上櫃約 800 檔
 // 名單完不完整？回傳白話原因（空的 = 沒有發現問題）。上市、上櫃分開看，一邊的缺口不會被另一邊蓋掉
 //   mk = 兩個市場的清單 { n 不重複檔數, dup 重複列數, bad 代號寫法不對的列數, date 哪一天, elig 要算的, lowVol 量太少, lowPx 股價太低, blank 整列空白, odd 缺漏或互相矛盾, err }；day = 這次掃描的收盤日
@@ -126,6 +140,6 @@ function gapsOf(mk, day, cov) {
     return { n: days.length, open: n(x => x.st === 'open'), unk: n(x => x.st === 'unk'), gap: n(x => x.st === 'gap'), told: n(x => x.told), ok: n(x => x.ok), days };
   }
 
-  const api = { DAY_STATES, dayState, tradedOf, realPos, noVal, tradeAt, closeOk, inSession, SESSION_END, dayCount, SCAN_FMT, gapsOf, JOBS, beatJudge, runScore };
+  const api = { DAY_STATES, dayState, tradedOf, realPos, noVal, tradeAt, closeOk, inSession, SESSION_END, dayCount, dueNow, waitText, weekdays, SCAN_FMT, gapsOf, JOBS, beatJudge, runScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.STATES = api;
 })(typeof window !== 'undefined' ? window : globalThis);

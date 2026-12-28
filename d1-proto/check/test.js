@@ -8,7 +8,7 @@ import { shape } from '../domain.js';
 const want = process.env.ONLY, patch = process.env.PATCH ? JSON.parse(process.env.PATCH) : {}, T = [];
 // 每個斷言有自己的編號：第幾項測試#第幾個斷言。改壞測試用這個編號認，不看文字像不像
 const seen0 = [], broken = [], who = new AsyncLocalStorage();
-const is = (what, a, b = true) => { const s = who.getStore(); seen0.push({ id: `${s.n.split(' ')[0]}#${++s.k}`, test: s.n, what, ok: JSON.stringify(a) === JSON.stringify(b), got: JSON.stringify(a), need: JSON.stringify(b) }); };
+const is = (what, a, b = true) => { const s = who.getStore(); seen0.push({ id: `${s.n.split(' ')[0]}#${++s.k}`, test: s.n, what, ok: JSON.stringify(a) === JSON.stringify(b), got: JSON.stringify(a), need: JSON.stringify(b), ms: Date.now() - s.t }); };
 const test = (n, f, o = {}) => T.push([n, f, o]);
 const sell = (st, p, x = {}) => ({ kind: 'sell', op: id('web'), head: st.head, now: T0, req: { id: p, price: 100, date: D }, ...x });
 const edit = (st, p, shares, x = {}) => ({ kind: 'edit', op: id('web'), head: st.head, now: T0, req: { id: p, shares }, ...x });
@@ -485,7 +485,8 @@ test('9.11 60a-4：退回寫到一半，插入恢復、改股數、復原、匯�
     is(g + '：看過舊版本的恢復', (await L.B('open', { op: id('open'), head: s.head, sum: s.sum })).code, 'run'); is(g + '：看過新版本的恢復、復原、匯入、封鎖、另一次退回', [(await adm(L, 'open')).code, (await adm(L, 'restore', { backup: b })).code, (await adm(L, 'in')).s !== 200, (await adm(L, 'hush')).code, (await adm(L, 'back')).code], ['leaving', 'leaving', true, 'leaving', 'leaving']);
     is(g + '：改股數', [(await L.B('do', edit(e, 'h1', 555))).code, (await L.B('do', edit(await L.A('state'), 'h1', 555))).code], ['run', 'leaving']); is(g + '：D1 沒有動', await seen(L), h); L.slow = [...(L.slow || []), slow]; if (i === 3) for (const [j, x] of ['leave', 'put:swing', 'put:orders', 'retire'].entries()) await L.go(x + '#' + j);
   }
-  await Promise.all(L.slow); const z = await L.A('state'); is('最後退回版和 D1 都是 444，已退役', [z.mode, z.data.swing.positions[0].shares, ...await shown(L)], ['retired', 444, true, [444, 1000, 1000]]);
+  const R = await Promise.all(L.slow), z = await L.A('state'); is('最後退回版和 D1 都是 444，已退役', [z.mode, z.data.swing.positions[0].shares, ...await shown(L)], ['retired', 444, true, [444, 1000, 1000]]);
+  is('四個停住的退回請求（同一個編號）各自的回答', R.map(r => [r.s, r.code || '']), Array(4).fill([200, '']));
 });
 test('9.12 放棄之後：恢復、修改、再退回一次', async (L, st) => {
   await L.A('do', edit(st, 'h1', 444)); await adm(L, 'freeze'); const s = await L.A('state'), slow = L.A('back', { op: 'back-000001', head: s.head, now: T0 }, '', { gate: 'put:orders' }); await L.hold('put:orders'); is('已經寫出一份', (await L.kv.list({ prefix: 'out:' })).keys.length, 1);
@@ -747,13 +748,13 @@ const dry = async (L, ...Q) => { try { await L.db.batch([...Q, `SELECT json('退
 const clear = (one, fixed = NOWFIX, seen = `json_insert(seen, '$[#]', json(${one}))`) => `UPDATE fence SET alarm = NULL, fixed = ${fixed}, seen = ${seen}`;
 const CLEAR = [['空物件（68a 的原句）', clear(`'{}'`)], ['空值', clear(`'null'`)], ['空陣列', clear(`'[]'`)], ['文字', clear(`'"x"'`)], ['數字', clear(`'1'`)],
   ...['now', 'was', 'list', 'at'].map(k => [`缺 ${k}`, clear(`json_remove(${LEGAL}, '$.${k}')`)]), ...['now', 'was', 'list', 'at'].map(k => [`${k} 是空值`, clear(`json_set(${LEGAL}, '$.${k}', json('null'))`)]),
-  ['now 是別的摘要', clear(`json_set(${LEGAL}, '$.now.swing', 'x')`)], ['now 和 fixed 一起換成別的', clear(`json_set(${LEGAL}, '$.now', json('{"swing":"x"}'))`, `'{"swing":"x"}'`)], ['was 是別的摘要', clear(`json_set(${LEGAL}, '$.was.swing', 'x')`)], ['list 是別的名稱', clear(`json_set(${LEGAL}, '$.list', json('["orders"]'))`)], ['list 是空的', clear(`json_set(${LEGAL}, '$.list', json('[]'))`)],
+  ['now 是別的摘要', clear(`json_set(${LEGAL}, '$.now.swing', '${'ab'.repeat(32)}')`)], ['now 和 fixed 一起換成別的', clear(`json_set(${LEGAL}, '$.now', json('{"swing":"x"}'))`, `'{"swing":"x"}'`)], ['was 是別的摘要', clear(`json_set(${LEGAL}, '$.was.swing', '${'ab'.repeat(32)}')`)], ['list 是別的名稱', clear(`json_set(${LEGAL}, '$.list', json('["orders"]'))`)], ['list 是空的', clear(`json_set(${LEGAL}, '$.list', json('[]'))`)],
   ['時間是文字', clear(`json_set(${LEGAL}, '$.at', 'x')`)], ['時間比分歧還早', clear(`json_set(${LEGAL}, '$.at', 1)`)], ['多一個欄位', clear(`json_set(${LEGAL}, '$.more', 1)`)],
   ['沒有加紀錄', `UPDATE fence SET alarm = NULL`], ['沒有加紀錄，只換掉 fixed', `UPDATE fence SET alarm = NULL, fixed = ${NOWFIX}`], ['加了紀錄，沒換 fixed', clear(LEGAL, 'fixed')], ['fixed 變成空值', clear(LEGAL, 'NULL')], ['一次加兩筆', clear('', NOWFIX, `json_insert(json_insert(seen, '$[#]', json(${LEGAL})), '$[#]', json(${LEGAL}))`)], ['紀錄整個換成物件', clear('', NOWFIX, `'{}'`)], ['紀錄整個清空', clear('', NOWFIX, `'[]'`)],
   ['沒有清掉分歧，先加紀錄', `UPDATE fence SET seen = json_insert(seen, '$[#]', json(${LEGAL}))`]];
 const PAST = [['改掉以前那一筆的時間', clear('', NOWFIX, `json_insert(json_set(seen, '$[0].at', 1), '$[#]', json(${LEGAL}))`)], ['拿掉以前那一筆', clear('', NOWFIX, `json_array(json(${LEGAL}))`)], ['加在最前面', clear('', NOWFIX, `json_array(json(${LEGAL}), json_extract(seen, '$[0]'))`)]];
 // 分歧本身也不能被換成別的樣子，不然下一步就能照假的分歧確認
-const ALARM = [['空物件', `'{}'`], ['空陣列', `'[]'`], ['缺 now', `json_remove(alarm, '$.now')`], ['缺 was', `json_remove(alarm, '$.was')`], ['缺 at', `json_remove(alarm, '$.at')`], ['now 是空物件', `json_set(alarm, '$.now', json('{}'))`], ['now 的摘要不是文字', `json_set(alarm, '$.now.swing', 1)`], ['was 不是確認過的樣子', `json_set(alarm, '$.was.swing', 'x')`], ['拿掉變過的名稱', `json_set(alarm, '$.list', json('["orders"]'))`], ['list 是空的', `json_set(alarm, '$.list', json('[]'))`], ['list 有不認得的名稱', `json_insert(alarm, '$.list[#]', 'x')`], ['掛單也變了卻沒列出來', `json_set(alarm, '$.now.orders', 'x')`], ['說成變回原本的，順便拿掉變過的名稱', `json_set(alarm, '$.now', json(json_extract(alarm, '$.was')), '$.list', json('["orders"]'))`]].map(([n, x]) => [n, `UPDATE fence SET alarm = ${x}`]);
+const ALARM = [['空物件', `'{}'`], ['空陣列', `'[]'`], ['缺 now', `json_remove(alarm, '$.now')`], ['缺 was', `json_remove(alarm, '$.was')`], ['缺 at', `json_remove(alarm, '$.at')`], ['now 是空物件', `json_set(alarm, '$.now', json('{}'))`], ['now 的摘要不是文字', `json_set(alarm, '$.now.swing', 1)`], ['was 不是確認過的樣子', `json_set(alarm, '$.was.swing', '${'ab'.repeat(32)}')`], ['拿掉變過的名稱', `json_set(alarm, '$.list', json('["orders"]'))`], ['list 是空的', `json_set(alarm, '$.list', json('[]'))`], ['list 有不認得的名稱', `json_insert(alarm, '$.list[#]', 'x')`], ['掛單也變了卻沒列出來', `json_set(alarm, '$.now.orders', '${'ab'.repeat(32)}')`], ['說成變回原本的，順便拿掉變過的名稱', `json_set(alarm, '$.now', json(json_extract(alarm, '$.was')), '$.list', json('["orders"]'))`]].map(([n, x]) => [n, `UPDATE fence SET alarm = ${x}`]);
 const shares = async L => [(await L.A('state')).data.swing.positions[0].shares, (await L.kv.get('swing', 'json')).positions[0].shares];
 for (const [i, again] of [false, true].entries()) test(`14.${1 + i} 固定 KV 變 880，用不合格的確認紀錄清掉分歧${again ? '（之前有過一筆合法的確認）' : ''}：全部擋下`, async (L, st) => {
   await adm(L, 'freeze'); if (again) { await put(L, 870); await ok(L); } await put(L, 880); is('列出分歧', (await L.A('touched')).list, ['swing']); const was = await fence(L);
@@ -762,7 +763,7 @@ for (const [i, again] of [false, true].entries()) test(`14.${1 + i} 固定 KV �
   is('合法的一筆：收', await raw(L, clear(LEGAL)), 'ok'); const F = (await fence(L))[0]; is('分歧清掉，歷史多一筆', [F.alarm, JSON.parse(F.seen).length, (await L.A('touched')).list], [null, again ? 2 : 1, []]); is('沒有分歧時不能再加、再改', [await raw(L, `UPDATE fence SET seen = json_insert(seen, '$[#]', json('{}'))`), await raw(L, `UPDATE fence SET seen = '[]'`), await raw(L, `UPDATE fence SET fixed = '{}'`)], ['D1P:keep', 'D1P:keep', 'D1P:keep']);
 });
 test('14.3 正常的確認：看到之後又變要重看，變回原本的也要確認，確認後才能啟用', async L => {
-  await adm(L, 'freeze'); is('匯入沒帶核對過的固定內容', await op(L, { kind: 'import', mode: 'frozen' }), 'D1P:fixed'); is('匯入帶的固定內容跟確認過的不同', await op(L, { kind: 'import', mode: 'frozen', res: '{"fixed":{"swing":"x","orders":"y"}}' }), 'D1P:fixed'); await put(L, 880); const a = await L.A('touched'); await put(L, 870); is('看過之後又變：不收', (await L.A('seen', { sum: a.sum })).code, 'data'); const b = await L.A('touched'); is('分歧更新成新的樣子，原本的不變', [b.was.swing === a.was.swing, b.now.swing !== a.now.swing], [true, true]);
+  await adm(L, 'freeze'); is('匯入沒帶核對過的固定內容', await op(L, { kind: 'import', mode: 'frozen' }), 'D1P:fixed'); is('匯入帶的固定內容跟確認過的不同', await op(L, { kind: 'import', mode: 'frozen', res: JSON.stringify({ fixed: { swing: 'ab'.repeat(32), orders: 'cd'.repeat(32), runs: null, runsOff: null } }) }), 'D1P:fixed'); await put(L, 880); const a = await L.A('touched'); await put(L, 870); is('看過之後又變：不收', (await L.A('seen', { sum: a.sum })).code, 'data'); const b = await L.A('touched'); is('分歧更新成新的樣子，原本的不變', [b.was.swing === a.was.swing, b.now.swing !== a.now.swing], [true, true]);
   await put(L, 1000); const c = await L.A('touched'); is('變回原本的，仍然列出來', [c.list, c.was.swing === c.now.swing], [['swing'], true]); is('不能啟用', (await adm(L, 'golive')).code, 'kv'); is('確認', (await L.A('seen', { sum: c.sum })).s, 200); is('可以啟用', [(await adm(L, 'golive')).s, await shares(L)], [200, [1000, 1000]]);
 });
 test('14.4 帶著確認紀錄重建：合法的照原樣帶過去，不合格的不收', async L => {
@@ -834,11 +835,98 @@ test('14.12 清理：通知還在，它的送出紀錄就不能先刪', async (L
   is('直接刪送出紀錄', await raw(L, 'DELETE FROM tries'), 'D1P:keep'); is('清理有做完', (await L.A('prune', { now: late })).s, 200); is('通知的期限還沒過 60 天：兩張都留', [(await snap(L)).outbox.length, (await snap(L)).tries.length], [1, 1]); await L.A('prune', { now: T0 + 91 * day }); is('都過了：兩張一起刪', [(await snap(L)).outbox.length, (await snap(L)).tries.length], [0, 0]);
 });
 
+// ── 15 ── 70a-1、70a-2：現場寫入、備份檢查、空庫直接寫、重建，四個入口用同一套規則
+// 每一種只壞一個地方。給一筆紀錄，回壞掉的那一筆；回文字就照原字放進去
+const S15 = JSON.stringify, HEX = 'ab'.repeat(32), without = (x, k) => { const y = { ...x }; delete y[k]; return y; };
+const BAD15 = [['list 是長得像陣列的文字（70a 原例）', r => ({ ...r, list: S15(r.list) })], ['was 是長得像物件的文字（70a 原例）', r => ({ ...r, was: S15(r.was) })], ['now 是長得像物件的文字（70a 原例）', r => ({ ...r, now: S15(r.now) })],
+  ['list 多一個空值（70a 原例）', r => ({ ...r, list: [...r.list, null] })], ['list 是空的（70a 原例）', r => ({ ...r, list: [] })], ['list 有重複', r => ({ ...r, list: [...r.list, r.list[0]] })], ['list 有不認得的名稱', r => ({ ...r, list: [...r.list, 'x'] })], ['list 有數字', r => ({ ...r, list: [...r.list, 1] })], ['list 裡包一層陣列', r => ({ ...r, list: [r.list] })], ['list 是物件', r => ({ ...r, list: { 0: 'swing' } })],
+  ['was 少一個名稱', r => ({ ...r, was: without(r.was, 'runs') })], ['now 少一個名稱', r => ({ ...r, now: without(r.now, 'runs') })], ['now 多一個名稱', r => ({ ...r, now: { ...r.now, x: null } })], ['now 有一個名稱換掉', r => ({ ...r, now: { ...without(r.now, 'runs'), x: null } })], ['now 的檢查碼不是檢查碼', r => ({ ...r, now: { ...r.now, runs: 'x' }, list: [...r.list, 'runs'] })], ['now 的檢查碼太短', r => ({ ...r, now: { ...r.now, runs: 'ab' }, list: [...r.list, 'runs'] })], ['now 的檢查碼有大寫', r => ({ ...r, now: { ...r.now, runs: HEX.toUpperCase() }, list: [...r.list, 'runs'] })], ['now 少一個名稱，另一個寫兩次', r => S15({ ...r, now: without(r.now, 'runs') }).replace('"now":{', '"now":{"runsOff":null,')], ['now 的檢查碼是數字', r => ({ ...r, now: { ...r.now, runs: 1 }, list: [...r.list, 'runs'] })], ['was 的檢查碼是真假值', r => ({ ...r, was: { ...r.was, runs: false }, list: [...r.list, 'runs'] })],
+  ['掛單也變了卻沒列', r => ({ ...r, now: { ...r.now, orders: HEX } })], ['at 是文字', r => ({ ...r, at: String(r.at) })], ['at 有小數', r => ({ ...r, at: r.at + 0.5 })], ['at 是空值', r => ({ ...r, at: null })], ['at 換成別的欄名', r => ({ ...without(r, 'at'), when: r.at })], ['多一欄', r => ({ ...r, more: 1 })], ['整筆是文字', r => S15(S15(r))], ['整筆包一層陣列', r => [r]], ['同一欄寫兩次', r => S15(r).replace('{', '{"list":["swing"],')], ['now 裡同一個名稱寫兩次', r => S15(r).replace('"now":{', '"now":{"runs":null,')], ['欄名沒有引號（不是標準格式）', r => S15(r).replace('"at"', 'at')]];
+const txt = x => (typeof x === 'string' ? x : S15(x)), Fn = async L => (await fence(L))[0], wipe15 = seen => [`UPDATE fence SET alarm = NULL, fixed = json_extract(alarm, '$.now'), seen = ?`, seen];
+const dry1 = async (L, [q, v]) => { try { await L.db.batch([L.db.prepare(q).bind(v), L.db.prepare(`SELECT json('退回')`)]); return 'ok'; } catch (e) { return /D1P:keep|constraint/i.test(e.message) ? '擋' : /malformed JSON/.test(e.message) ? 'ok' : e.message; } };
+// 三種走法：880；880 再改回 1000；之前已經確認過 870，這次是 880
+const WAYS = [['固定 KV 變 880', [880], 880], ['固定 KV 變 880 又變回 1000', [880, 1000], 1000], ['之前確認過 870，現在變 880', [880], 880, 1]];
+for (const [i, [n, steps, now, again]] of WAYS.entries()) test(`15.${1 + i} ${n}：確認紀錄或分歧型別不對，全部擋下，合法的照走`, async L => {
+  await adm(L, 'freeze'); if (again) { await put(L, 870); await ok(L); } for (const x of steps) { await put(L, x); await L.A('touched'); } const was = await Fn(L), a = JSON.parse(was.alarm), old = JSON.parse(was.seen), r = { ...a, at: a.at + 1 }; is('列出 swing', a.list, ['swing']);
+  for (const [w, f] of BAD15) { is(`確認：${w}`, await dry1(L, wipe15(`[${[...old.map(S15), txt(f(r))].join(',')}]`)), '擋'); is(`分歧：${w}`, await dry1(L, ['UPDATE fence SET alarm = ?', txt(f(a))]), '擋'); }
+  is('一個字都沒變', await Fn(L), was); is('確認之前：匯入、啟用都不行，備份可以', [(await adm(L, 'in')).code, (await adm(L, 'golive')).code, (await L.A('state')).mode, (await L.A('backup')).s, await shares(L)], ['kv', 'kv', 'frozen', 200, [1000, now]]);
+  is('合法的一筆：收', await dry1(L, wipe15(S15([...old, r]))), 'ok'); is('走正常入口確認', (await ok(L)).s, 200); is('多一筆、分歧清掉', [JSON.parse((await Fn(L)).seen).length, (await Fn(L)).alarm], [again ? 2 : 1, null]);
+  const b = clean(await L.A('backup')), M = await lab({ patch }); try { await sameKv(L, M); await M.A('install', { empty: true }); is('備份、重建，逐字相同', [(await M.A('rebuild', { backup: b, op: 'rebuild-0001', confirm: b.sum, now: T0 })).s, await fence(M)], [200, await fence(L)]); } finally { await M.end(); }
+  is('兩邊一樣就能啟用；不一樣要重新匯入', now === 1000 ? [(await adm(L, 'golive')).s] : [(await adm(L, 'golive')).code, (await adm(L, 'in')).s, (await adm(L, 'golive')).s], now === 1000 ? [200] : ['kv', 200, 200]); is('啟用後可以備份', [(await L.A('backup')).s, await shares(L)], [200, [now, now]]);
+});
+// 直接放進空的資料庫，跟重建同樣的順序，但不經過程式的檢查
+const plant = async (M, b) => { const V = (tb, r) => { const K = Object.keys(r); return M.db.prepare(`INSERT INTO ${tb} (${K}) VALUES (${K.map(() => '?')})`).bind(...Object.values(r)); }; try { await M.db.batch([V('fence', b.fence), ...b.ops.map(o => V('ops', { ...o, past: 1 })), ...b.outbox.map(o => V('outbox', { ...o, past: 1 })), ...b.tries.map(x => V('tries', x)), V('state', { ...b.state, mode: 'frozen' }), M.db.prepare(`SELECT json('退回')`)]); return 'ok'; } catch (e) { return /D1P:|constraint/i.test(e.message) ? '擋' : /malformed JSON/.test(e.message) ? 'ok' : e.message; } };
+const rows15 = async M => (await Promise.all(['fence', 'ops', 'outbox', 'tries', 'state'].map(t => M.db.prepare(`SELECT COUNT(*) n FROM ${t}`).first('n')))).join(), re15 = async (M, b) => { const y = await seal(b), c = (await M.A('plan', { backup: y })).code, x = (await M.A('rebuild', { backup: y, op: 'rebuild-0001', confirm: y.sum, now: T0 })).code || 200; return x === 'backup' && c !== 'backup' ? '程式沒擋，只有資料庫擋' : x; };
+for (const [i, two] of [false, true].entries()) test(`15.${4 + i} 重建時的確認紀錄${two ? '（兩筆，壞在第一筆）' : '（只有一筆：改掉又改回來）'}：備份檢查和資料庫各自擋，空庫不留東西`, async L => {
+  await adm(L, 'freeze'); await put(L, 880); if (two) await ok(L); else await L.A('touched'); await put(L, two ? 870 : 1000); await ok(L); const b = clean(await L.A('backup')), S = JSON.parse(b.fence.seen), M = await lab({ patch }), mk = x => ({ ...b, fence: { ...b.fence, ...x } });
+  try {
+    await sameKv(L, M); await M.A('install', { empty: true }); is('有幾筆', S.length, two ? 2 : 1);
+    for (const [w, f] of BAD15) { const y = mk({ seen: `[${[txt(f(S[0])), ...S.slice(1).map(S15)].join(',')}]` }); is(`重建：${w}`, await re15(M, y), 'backup'); is(`直接放：${w}`, await plant(M, y), '擋'); }
+    for (const [w, x] of [['整段紀錄不見', { seen: '[]' }], ...(two ? [['少掉第一筆', { seen: S15([S[1]]) }]] : []), ['固定摘要不是檢查碼', { fixed: '{"swing":"x"}' }], ['固定摘要是文字', { fixed: S15(b.fence.fixed) }]]) { if (two || w !== '整段紀錄不見') { is(`重建：${w}`, await re15(M, mk(x)), 'backup'); is(`直接放：${w}`, await plant(M, mk(x)), '擋'); } }
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('合法的', [await plant(M, b), await re15(M, b)], ['ok', 200]);
+  } finally { await M.end(); }
+});
+test('15.6 帶著還沒確認的分歧重建：型別不對不收，合法的照原樣帶過去，仍然不能啟用', async L => {
+  await adm(L, 'freeze'); await put(L, 880); await L.A('touched'); const b = clean(await L.A('backup')), a = JSON.parse(b.fence.alarm), M = await lab({ patch });
+  try {
+    await sameKv(L, M); await M.A('install', { empty: true }); for (const [w, f] of [...BAD15, ['原本的樣子不是確認過的', r => ({ ...r, was: { ...r.was, swing: HEX } })]]) { const y = { ...b, fence: { ...b.fence, alarm: txt(f(a)) } }; is(`重建：${w}`, await re15(M, y), 'backup'); is(`直接放：${w}`, await plant(M, y), '擋'); }
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('合法的', await re15(M, b), 200); is('分歧還在，不能啟用', [(await Fn(M)).alarm, (await adm(M, 'golive')).code], [b.fence.alarm, 'kv']);
+  } finally { await M.end(); }
+});
+test('15.7 拿以前一模一樣的那一筆充當這次的確認：不收', async L => {
+  await adm(L, 'freeze'); for (const last of [false, true]) { await put(L, 880); await L.A('touched', { now: T0 }); await put(L, 1000); const s = await L.A('touched', { now: T0 }); if (!last) await L.A('seen', { sum: s.sum, now: T0 + MIN }); }
+  const f = await Fn(L), a = JSON.parse(f.alarm), z = JSON.parse(f.seen); is('兩次的內容一樣，以前那筆的時間還比較晚', [z.length, z[0].at > a.at, canon({ ...z[0], at: 0 }) === canon({ ...a, at: 0 })], [1, true, true]);
+  is('不留紀錄，只清掉分歧', await dry1(L, ['UPDATE fence SET alarm = ?', null]), '擋'); is('合法的', (await ok(L)).s, 200); is('兩筆', JSON.parse((await Fn(L)).seen).length, 2);
+});
+test('15.8 只有新的摘要對不上（其他全對）：不收', async L => {
+  await adm(L, 'freeze'); await put(L, 880); await L.A('touched'); const a = JSON.parse((await Fn(L)).alarm), r = { ...a, at: a.at + 1 }, X = { ...a.now, swing: HEX }; const go = (now, fixed) => dry(L, `UPDATE fence SET alarm = NULL, fixed = '${S15(fixed)}', seen = '${S15([{ ...r, now }])}'`);
+  is('只有紀錄的 now 不對', await go(X, a.now), 'D1P:keep'); is('只有新的摘要不對', await go(a.now, X), 'D1P:keep'); is('兩個一起不對', await go(X, X), 'D1P:keep'); is('多列一個沒變的名稱', await dry(L, `UPDATE fence SET alarm = NULL, fixed = '${S15(a.now)}', seen = '${S15([{ ...r, list: [...a.list, 'orders'] }])}'`), 'D1P:keep'); is('都對', await go(a.now, a.now), 'ok');
+});
+// 送出過的一則（先沒送到、再送到），和補核對的一則（不知道、再補一則）
+const K15 = 'exit:h2:15', both15 = async (L, st) => { await L.A('notify', ev(st)); await L.A('sweep', { now: T0 }, 'send-no'); await L.A('sweep', { now: T0 + 5 * MIN }); await L.A('notify', note(st, K15, 'h2')); await L.A('sweep', { now: T0 + 6 * MIN }, 'send-lost'); await L.A('sweep', { now: T0 + 11 * MIN }); return clean(await L.A('backup')); };
+test('15.9 重建：已送和已核對，通知或送出紀錄只改一格，兩層都擋，空庫不留東西', async (L, st) => {
+  const b = await both15(L, st), M = await lab({ patch }); is('一則已送、一則已核對，各兩次', [b.outbox.map(o => [o.status, o.tries, o.extra]).sort(), b.tries.map(t => t.result).sort()], [[['checked', 2, 1], ['sent', 2, 0]], ['failed', 'sent', 'sent', 'unknown']]);
+  try {
+    await sameKv(L, M); await M.A('install', { empty: true });
+    for (const s of ['sent', 'checked']) {
+      const o = b.outbox.find(o => o.status === s), side = { 通知: x => ({ ...b, outbox: b.outbox.map(y => (y.id === o.id ? { ...y, ...x } : y)) }), 送出紀錄: x => ({ ...b, tries: b.tries.map(y => (y.owner === o.owner ? { ...y, ...x } : y)) }) };
+      for (const [k, f] of Object.entries(side)) { const at = k === '通知' ? ['sentRev', 'okAt'] : ['rev', 'doneAt']; for (const [w, x] of [['q', { q: 137 }], ['q 變空值', { q: null }], ['ver', { ver: 'different' }], ['ver 空值和有值互換', { ver: o.ver === null ? '' : null }], ['extra', { extra: 1 - o.extra }], ['owner', { owner: 'x' }], ['at', { at: o.at - 1 }], ['run', { run: o.run + 1 }], [at[0], { [at[0]]: 0 }], [at[1], { [at[1]]: o.okAt + 1 }]]) { is(`${s}：只改${k}的 ${w}：重建`, await re15(M, f(x)), 'backup'); is(`${s}：只改${k}的 ${w}：直接放`, await plant(M, f(x)), '擋'); } }
+      is(`${s}：狀態換成另一種`, [await re15(M, side['通知']({ status: s === 'sent' ? 'checked' : 'sent' })), await plant(M, side['通知']({ status: s === 'sent' ? 'checked' : 'sent' }))], ['backup', '擋']); is(`${s}：改成對到同一則的前一次`, await (async () => { const p = b.tries.find(t => t.id === o.id && t.owner !== o.owner), y = side['通知']({ owner: p.owner, at: p.at }); return [await re15(M, y), await plant(M, y)]; })(), ['backup', '擋']);
+    }
+    for (const s of ['sent', 'checked']) { const o = b.outbox.find(o => o.status === s), y = { ...b, tries: b.tries.filter(t => t.id !== o.id || t.owner === o.owner) }; is(`${s}：領了兩次，少掉前一次的送出紀錄`, [await re15(M, y), await plant(M, y)], ['backup', '擋']); }
+    const more = { ...b, tries: [...b.tries, { ...b.tries[0], owner: 'x', id: 'exit:h9:x' }] }; is('多一筆不屬於任何通知的送出紀錄', [await re15(M, more), await plant(M, more)], ['backup', '擋']);
+    const two = { ...b, tries: [...b.tries, b.tries[0]] }; is('同一筆送出紀錄放兩次', [await re15(M, two), await plant(M, two)], ['backup', '擋']);
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('合法的', [await plant(M, b), await re15(M, b)], ['ok', 200]); is('逐字相同，沒有再送', [(await snap(M)).tries, (await snap(M)).outbox.map(o => ({ ...o, past: 0 })), (await inbox(M)).length], [b.tries, b.outbox, 0]);
+  } finally { await M.end(); }
+});
+test('15.10 重建：還沒送完的各種狀態也要配得上，合法的都收', async (L, st) => {
+  const N = n => note(st, `exit:h${n}:s`, 'h' + n), M = await lab({ patch }), id1 = n => `exit:h${n}:s`; await L.A('notify', N(1)); await L.A('sweep', { now: T0 }, 'send-no'); await L.A('notify', N(2)); await L.A('sweep', { now: T0 }, 'send-lost'); await L.A('notify', N(3)); const a = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); await L.A('notify', note(st, 'exit:h1:w', 'h1'));
+  const b = clean(await L.A('backup')), of = i => b.outbox.find(o => o.id === i), up = (i, x) => ({ ...b, outbox: b.outbox.map(o => (o.id === i ? { ...o, ...x } : o)) }), T1 = (i, x) => ({ ...b, tries: b.tries.map(t => (t.owner === of(i).owner ? { ...t, ...x } : t)) }); is('四種狀態', ['1', '2', '3'].map(n => of(id1(n)).status).concat(of('exit:h1:w').status), ['failed', 'unknown', 'sending', 'wait']);
+  try {
+    await sameKv(L, M); await M.A('install', { empty: true });
+    for (const [w, y] of [['沒送到，紀錄卻是已送', T1(id1(1), { result: 'sent' })], ['沒送到，數量不同', up(id1(1), { q: 137 })], ['沒送到，自帶送達時間', up(id1(1), { okAt: 1 })], ['不知道，數量不同', up(id1(2), { q: 137 })], ['不知道，內容版本不同', up(id1(2), { ver: 'x' })], ['送出中，紀錄卻有結果', T1(id1(3), { result: 'sent', doneAt: T0 + MIN })], ['送出中，沒有紀錄', { ...b, tries: b.tries.filter(t => t.owner !== of(id1(3)).owner) }], ['還沒送，自帶次數', up('exit:h1:w', { tries: 1 })], ['還沒送，自帶數量', up('exit:h1:w', { q: 1 })], ['沒領取過卻說沒送到', up('exit:h1:w', { status: 'failed' })]]) { is(`重建：${w}`, await re15(M, y), 'backup'); is(`直接放：${w}`, await plant(M, y), '擋'); }
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('合法的', [await plant(M, b), await re15(M, b)], ['ok', 200]);
+  } finally { await M.end(); }
+  await L.go('claimed'); await a;
+});
+test('15.11 送到一半停用，結果晚回來：還是可以備份、重建', async (L, st) => {
+  await L.A('notify', ev(st)); const a = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); await adm(L, 'freeze'); await L.go('claimed'); await a; const b = await L.A('backup'), M = await lab({ patch }); is('可以備份', b.s, 200); is('通知停在送出中，結果記在送出紀錄', [(await out(L, E)).status, (await tries(L, E))[0].result], ['sending', 'failed']);
+  try { await sameKv(L, M); await M.A('install', { empty: true }); is('重建', b.s === 200 ? await re15(M, clean(b)) : '沒有備份可以用', 200); is('通知封鎖中，沒有送', [(await M.A('state')).quiet, (await inbox(M)).length], [1, 0]); } finally { await M.end(); }
+});
+test('15.12 再匯入時的固定摘要也要是完整的物件', async L => {
+  await L.kv.put('swing', JSON.stringify(SWING(3))); await L.kv.put('orders', ORD); await L.A('install', { now: T0 }); await L.A('close', { now: T0 }); const go = f => op(L, { kind: 'import', mode: 'frozen', data: JSON.stringify({ swing: SWING(3), orders: JSON.parse(ORD) }), res: S15({ fixed: f }) }), g = { swing: HEX, orders: HEX, runs: null, runsOff: null };
+  is('文字', await go(S15(g)), 'D1P:fixed'); is('少一個名稱', await go(without(g, 'runs')), 'D1P:fixed'); is('不是檢查碼', await go({ ...g, swing: 'x' }), 'D1P:fixed'); is('持倉是空值', await go({ ...g, swing: null }), 'D1P:fixed'); is('還沒有匯入', [(await L.A('state')).rev, (await Fn(L)).fixed], [0, null]); is('正常匯入', (await adm(L, 'in')).s, 200);
+}, { empty: true });
+
 const ran = [], Q = T.filter(([n]) => !want || want.split(',').includes(n.split(' ')[0]));
 await Promise.all(Array.from({ length: +process.env.JOBS || 3 }, async () => {
-  for (let x; (x = Q.shift());) await who.run({ n: x[0], k: 0 }, async () => {
-    const [n, f, o] = x, L = await lab({ patch }), me = { test: n, done: false }; ran.push(me);
-    try { await f(L, o.empty ? null : await fill(L)); is('沒有任何對外連線', L.net.n, 0); me.done = true; } catch (e) { broken.push({ test: n, error: String(e.message).slice(0, 300) }); } finally { await L.end(); }
+  for (let x; (x = Q.shift());) await who.run({ n: x[0], k: 0, t: Date.now() }, async () => {
+    const t = Date.now(), [n, f, o] = x, L = await lab({ patch }), me = { test: n, done: false }; ran.push(me);
+    try { await f(L, o.empty ? null : await fill(L)); is('沒有任何對外連線', L.net.n, 0); me.done = true; } catch (e) { broken.push({ test: n, error: String(e.message).slice(0, 300) }); }
+    // 停在哪一步、有沒有等太久：0 = 還停著，1 = 已放行，-1 = 等太久自己走掉
+    try { me.gates = (await L.db.prepare("SELECT tag, go FROM gate WHERE go <> 1").all()).results; } catch (e) { me.gates = []; }      // 還沒建表就出錯的測試沒有這張表
+    if (me.gates.some(g => g.go === -1)) broken.push({ test: n, error: '測具：等太久沒有放行 ' + me.gates.filter(g => g.go === -1).map(g => g.tag).join('、') });
+    me.ms = Date.now() - t; await L.end();
   });
 }));
 const red = seen0.filter(x => !x.ok), twice = seen0.length - new Set(seen0.map(x => x.id)).size;
@@ -849,6 +937,6 @@ const list = JSON.parse(readFileSync(LIST, 'utf8')), names = want ? T.map(([n]) 
 if (!process.env.PATCH || process.env.PATCH === '{}') for (const n of names) if (!broken.some(x => x.test === n) && JSON.stringify(list[n]) !== JSON.stringify(got[n])) broken.push({ test: n, error: '斷言跟固定的基準清單不一樣' });
 // 結束代碼：0 全過、1 有斷言沒過、2 測具自己出錯（例外、編號重複、跟基準清單不一樣、一項都沒跑到）
 const code = broken.length || twice || !seen0.length ? 2 : red.length ? 1 : 0;
-if (process.env.OUT) process.stdout.write(JSON.stringify({ all: seen0.map(({ id, what, ok, got, need }) => ({ id, what, ok, ...(ok ? {} : { got, need }) })), ran, broken, code, end: `共 ${seen0.length}` }) + '\n');
+if (process.env.OUT) process.stdout.write(JSON.stringify({ all: seen0.map(({ id, what, ok, got, need, ms }) => ({ id, what, ok, ms, ...(ok ? {} : { got, need }) })), ran, broken, code, end: `共 ${seen0.length}` }) + '\n');
 else { console.log(`通過 ${seen0.length - red.length}，失敗 ${red.length}，測具例外 ${broken.length}`); for (const x of red) console.log(`✗ ${x.id} ${x.test}｜${x.what}：得到 ${x.got}，應該是 ${x.need}`.slice(0, 500)); for (const x of broken) console.log(`✗ ${x.test}｜測具例外：${x.error}`); }
 process.exitCode = code;

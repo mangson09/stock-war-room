@@ -8,7 +8,8 @@
 //   匯入的順序：關上登記 → 等在途的寫完 → 匯入 → 核對固定名稱還是一樣、逐項比對 → 才切換
 import { commit, open, freeze, leave, stay, retire, load, sha, stop, canon } from './store.js';
 import { shape, seal } from './domain.js';
-const KEYS = ['swing', 'orders', 'runs', 'runsOff'], MUST = ['swing', 'orders'], none = async () => {};
+import { FIX as KEYS } from './schema.js';
+const MUST = ['swing', 'orders'], none = async () => {};
 const hashOf = async t => (t == null ? null : sha(t));
 async function readKv(kv, at = k => k) {
   const text = {}, hash = {};

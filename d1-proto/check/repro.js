@@ -1,7 +1,7 @@
-// 60a、62a、64a、66a、68a 的反例，同一套步驟分別跑在六個版本上，列出對照。五個舊版要先放在別的資料夾，並裝好同一份套件：
-//   git worktree add /tmp/v1 cd77688 ；git worktree add /tmp/v2 c3131c4 ；git worktree add /tmp/v3 209b568 ；git worktree add /tmp/v4 b7b3ea6 ；git worktree add /tmp/v5 711ff37
-//   然後 V1=/tmp/v1/d1-proto V2=/tmp/v2/d1-proto V3=/tmp/v3/d1-proto V4=/tmp/v4/d1-proto V5=/tmp/v5/d1-proto node check/repro.js
-//   62a 的反例從第二版開始跑（第一版連暫停點都沒有），64a 的從第三版開始，66a 的從第四版開始，68a 的從第五版開始
+// 60a、62a、64a、66a、68a、70a 的反例，同一套步驟分別跑在七個版本上，列出對照。六個舊版要先放在別的資料夾，並裝好同一份套件：
+//   git worktree add /tmp/v1 cd77688 ；git worktree add /tmp/v2 c3131c4 ；git worktree add /tmp/v3 209b568 ；git worktree add /tmp/v4 b7b3ea6 ；git worktree add /tmp/v5 711ff37 ；git worktree add /tmp/v6 a2f2ae4
+//   然後 V1=/tmp/v1/d1-proto V2=/tmp/v2/d1-proto V3=/tmp/v3/d1-proto V4=/tmp/v4/d1-proto V5=/tmp/v5/d1-proto V6=/tmp/v6/d1-proto node check/repro.js
+//   62a 的反例從第二版開始跑（第一版連暫停點都沒有），64a 的從第三版開始，66a 的從第四版開始，68a 的從第五版開始，70a 的從第六版開始
 // 每個動作同時帶舊版和新版要的欄位，所以兩邊收到的是同一個要求
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +66,7 @@ C('62a-2 準時送達後改成 1001 股，再改回 1000 股', after([['改成 1
 C('62a-3 掛單只帶時間、沒有 rows', async L => { const r = await L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 7 } }), b = await L.A('backup'), e = await L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 8, rows: [] } }); return [`存檔${say(r)}（${r.s}）；之後備份 ${b.s}；空的 rows ${e.s}`, await end(L)]; }, { v: 2 });
 
 // ── 64a ── 三條路徑，插入同樣的異動。第一筆跌破
-const NOW3 = code('schema.js').includes('CREATE TABLE fence'), LEVEL = code('schema.js').includes('CREATE TRIGGER outbox_moves') ? 6 : code('schema.js').includes('CREATE TRIGGER fence_first') ? 5 : NOW3 ? 4 : NOW ? 3 : GATED ? 2 : 1, V3 = { v: 3 }, X1 = 'exit:h1:v';
+const NOW3 = code('schema.js').includes('CREATE TABLE fence'), LEVEL = code('schema.js').includes('export const PAIR') ? 7 : code('schema.js').includes('CREATE TRIGGER outbox_moves') ? 6 : code('schema.js').includes('CREATE TRIGGER fence_first') ? 5 : NOW3 ? 4 : NOW ? 3 : GATED ? 2 : 1, V3 = { v: 3 }, X1 = 'exit:h1:v';
 const VARY = [['第一筆 1,000 → 777 → 1,000', [['h1', 777], ['h1', 1000]]], ['第一筆改成 777，不改回', [['h1', 777]]], ['第二筆改掉又改回來', [['h2', 777], ['h2', 1000]]], ['只改掛單', null]];
 const vary = async (L, x) => { if (!x) return L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 2, rows: [{ code: '9001' }] } }); for (const [p, n] of x) { const s = await L.A('state'); await L.A('do', { kind: 'edit', op: id('web'), head: s.head, now: T0, req: { id: p, shares: n } }); } };
 const nt = (st, x) => ({ run: st.run, now: T0, notes: [{ id: x, kind: 'exit', day: D, need: { id: 'h1', pv: st.pv.h1 }, until: T0 + 60 * MIN }] });
@@ -117,16 +117,43 @@ for (const [n, more, v] of [['沒有結果、完成比開始早（68a 原例）'
 C('68a-2 送到一半（平台還沒回應）就改成已送，之後真正的回應是「沒送到」', async (L, st) => { await ask5(L, st); const a = L.A('sweep', { now: T0 }, 'send-no', { gate: 'claimed' }); await L.hold('claimed'); const x = await sql(L, `UPDATE outbox SET status = 'sent', okAt = ${T0}`); await L.go('claimed'); await a; const mid = await box5(L); await L.A('sweep', { now: T0 + 5 * MIN }); return [`動手：${x}；晚到的回應之後：${mid}；5 分鐘後：${await box5(L)}；${await pen5(L)}；${await both5(L)}`, await end(L, E5)]; }, V5);
 C('68a-2 只補送出紀錄的結果，不給完成時間', async (L, st) => { await ask5(L, st); const a = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); const x = await sql(L, `UPDATE tries SET result = 'sent'`), y = await sql(L, `UPDATE tries SET result = 'sent', doneAt = at - 1`); await L.go('claimed'); await a; return [`沒有時間：${x}；比開始早：${y}；放行之後：${await box5(L)}；${await pen5(L)}；${await both5(L)}`, await end(L, E5)]; }, V5);
 
+// ── 70a ── 確認紀錄的型別；重建時通知和送出紀錄逐欄核對
+const V6 = { v: 6 }, kv6 = async (L, n) => { const s = SWING(3); s.positions[0].shares = n; await L.kv.put('swing', JSON.stringify(s)); };
+const step6 = async L => { const f = await L.db.prepare('SELECT * FROM fence').first(), S = JSON.parse(f.seen); return `登記關閉 ${f.closed}、${await pen5(L)}、分歧${f.alarm ? '還在' : '無'}、確認 ${S.length} 筆`; };
+const tail6 = async L => { const a = []; for (const [w, p] of [['啟用', 'golive'], ['備份', 'backup'], ['匯入', 'in'], ['再啟用', 'golive'], ['再備份', 'backup']]) a.push(`${w} ${say4(p === 'backup' ? await L.A(p) : await go(L, p))}`); return a.join('、'); };
+const S6 = JSON.stringify, KIND6 = [['list 變成同內容的文字', x => ({ ...x, list: S6(x.list) })], ['was 變成同內容的文字', x => ({ ...x, was: S6(x.was) })], ['now 變成同內容的文字', x => ({ ...x, now: S6(x.now) })], ['list 多一個空值', x => ({ ...x, list: [...x.list, null] })], ['對照：合法的', x => x]];
+for (const [w, steps, past] of [['1000→880', [880]], ['1000→880→1000', [880, 1000]], ['已有一筆確認（870），再變 880', [880], 1]]) for (const [n, f] of KIND6) C(`70a-1 ${w}，把分歧整筆抄過來當確認：${n}`, async L => {
+  await go(L, 'freeze'); if (past) { await kv6(L, 870); await L.A('seen', { sum: (await L.A('touched')).sum }); } for (const x of steps) { await kv6(L, x); await L.A('touched'); }
+  const was = await step6(L), h = await L.db.prepare('SELECT alarm, seen FROM fence').first(); let x; try { await L.db.prepare(`UPDATE fence SET alarm = NULL, fixed = json_extract(alarm, '$.now'), seen = ?`).bind(S6([...JSON.parse(h.seen), f(JSON.parse(h.alarm))])).run(); x = '收下'; } catch (e) { x = '擋下（' + ((e.message.match(/D1P:\w+/) || ['欄位限制'])[0]) + '）'; }
+  return [`動手前：${was}；動手：${x}；之後：${await step6(L)}；${await tail6(L)}；${await both5(L)}`, await end(L)];
+}, V6);
+C('70a-1 1000→880，把分歧本身的 list 改成多一個空值（70a 原例），再走正常的確認', async L => {
+  await go(L, 'freeze'); await kv6(L, 880); await L.A('touched'); const was = await step6(L), x = await sql(L, `UPDATE fence SET alarm = json_insert(alarm, '$.list[#]', NULL)`), f = await L.db.prepare("SELECT json_extract(alarm, '$.list') l FROM fence").first('l'), b = await L.A('backup'), s = await L.A('seen', { sum: (await L.A('touched')).sum });
+  return [`動手前：${was}；動手：${x}，list 是 ${f}；備份 ${say4(b)}；確認 ${say4(s)}；之後：${await step6(L)}；${await tail6(L)}；${await both5(L)}`, await end(L)];
+}, V6);
+const reb6 = async (M, b) => { const { sum, ...x } = b, y = { ...x, sum: await sha6(x) }, r = await M.A('rebuild', { backup: y, op: 'rebuild-0001', confirm: y.sum, now: T0 }); return say4(r); };
+const canon6 = v => (Array.isArray(v) ? '[' + v.map(canon6).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => S6(k) + ':' + canon6(v[k])).join(',') + '}' : S6(v === undefined ? null : v)), sha6 = async x => Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(canon6(x)))).toString('hex');
+const new6 = async (L, X) => { const M = await X(); for (const k of ['swing', 'orders']) await M.kv.put(k, await L.kv.get(k)); await M.A('install', { empty: true }); return M; }, left6 = async M => (await M.db.prepare('SELECT (SELECT COUNT(*) FROM fence) + (SELECT COUNT(*) FROM ops) + (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM tries) + (SELECT COUNT(*) FROM state) n').first('n'));
+for (const [n, f] of [['第一筆的 list 是空的（70a 原例）', S => S6([{ ...S[0], list: [] }, ...S.slice(1)])], ['第一筆的 list 變成同內容的文字', S => S6([{ ...S[0], list: S6(S[0].list) }, ...S.slice(1)])], ['少掉第一筆', S => S6(S.slice(1))], ['第一筆的 list 寫了兩次', S => S6(S).replace('{', '{"list":["swing"],')], ['對照：不動', S => S6(S)]]) C(`70a-1 變成 880 再變回 1000，各確認一次，備份後拿去全新的資料庫重建：${n}`, async (L, st, X) => {
+  await go(L, 'freeze'); for (const x of [880, 1000]) { await kv6(L, x); await L.A('seen', { sum: (await L.A('touched')).sum }); } const b = clean(await L.A('backup')), M = await new6(L, X), r = await reb6(M, { ...b, fence: { ...b.fence, seen: f(JSON.parse(b.fence.seen)) } });
+  return [`重建：${r}；新資料庫有 ${await left6(M) ? '資料' : '0 列'}${r.startsWith('收下') ? `，${await step6(M)}，${await both5(M)}` : ''}`, await end(L)];
+}, V6);
+for (const st6 of ['sent', 'checked']) for (const side of ['通知', '送出紀錄', '對照：不動']) C(`70a-2 ${st6 === 'sent' ? '先沒送到、5 分鐘後送到' : '先不知道、5 分鐘後補一則請核對'}，${side[0] === '對' ? '備份不動，直接重建（對照）' : `備份只改${side}的一格再重建`}`, async (L, st, X) => {
+  await ask5(L, st); await L.A('sweep', { now: T0 }, st6 === 'sent' ? 'send-no' : 'send-lost'); await L.A('sweep', { now: T0 + 5 * MIN }); const b = clean(await L.A('backup')), o = b.outbox.find(x => x.id === E5), a = [];
+  for (const [w, x] of side[0] === '對' ? [['不動', {}]] : [['q=137', { q: 137 }], ['ver=different', { ver: 'different' }], [`extra=${1 - o.extra}`, { extra: 1 - o.extra }]]) { const M = await new6(L, X), r = await reb6(M, { ...b, [side === '通知' ? 'outbox' : 'tries']: b[side === '通知' ? 'outbox' : 'tries'].map(y => (y.owner === o.owner ? { ...y, ...x } : y)) }); a.push(`${w}：${r}，新資料庫 ${await left6(M)} 列`); }
+  return [`${await box5(L)}；${a.join('；')}`, await end(L, E5)];
+}, V6);
+
 if (process.env.ONE) {
   const Q = CASES.map((c, i) => [i, c]), R = [];
   await Promise.all(Array.from({ length: 4 }, async () => { for (let x; (x = Q.shift());) { const [i, [n, f, o]] = x; if ((o.v || 1) > LEVEL) { R[i] = [n, '不適用', {}]; continue; }
     const all = [], X = async () => { const M = await lab(); all.push(M); return M; }, L = await lab(o); all.push(L); try { const st = await fill(L); R[i] = [n, ...await f(L, st, X)]; } catch (e) { R[i] = [n, '測具例外：' + e.message, {}, 1]; } finally { for (const M of all) await M.end(); } } }));
   console.log(JSON.stringify({ R, end: R.length })); process.exitCode = R.some(x => x[3]) ? 2 : 0;
 } else {
-  const OLD = [process.env.V1, process.env.V2, process.env.V3, process.env.V4, process.env.V5]; if (OLD.some(x => !x)) { console.log('要用 V1=、V2=、V3=、V4=、V5= 指定五個舊版資料夾'); process.exit(2); }
+  const OLD = [process.env.V1, process.env.V2, process.env.V3, process.env.V4, process.env.V5, process.env.V6]; if (OLD.some(x => !x)) { console.log('要用 V1= 到 V6= 指定六個舊版資料夾'); process.exit(2); }
   const run = SRC => new Promise(f => { let t = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, ONE: '1', SRC } }); c.stdout.on('data', d => (t += d)); c.stderr.pipe(process.stderr); c.on('close', (code, signal) => { let j = null; try { j = JSON.parse(t); } catch (e) {} f({ code, signal, ok: !!j && j.end === CASES.length && j.R.every((x, i) => x && x[0] === CASES[i][0]), R: j ? j.R : [] }); }); });
-  const T = await Promise.all([...OLD, ''].map(run)), name = ['cd77688（60a 審的）', 'c3131c4（62a 審的）', '209b568（64a 審的）', 'b7b3ea6（66a 審的）', '711ff37（68a 審的）', '現在'];
+  const T = await Promise.all([...OLD, ''].map(run)), name = ['cd77688（60a 審的）', 'c3131c4（62a 審的）', '209b568（64a 審的）', 'b7b3ea6（66a 審的）', '711ff37（68a 審的）', 'a2f2ae4（70a 審的）', '現在'];
   console.log(`# 反例對照\n\n共 ${CASES.length} 種。${T.map((x, i) => `${name[i]}：結束代碼 ${x.code}、中斷 ${x.signal || '無'}、輸出${x.ok ? '完整' : '不完整'}、測具例外 ${x.R.filter(r => r[3]).length}`).join('；')}。`);
-  if (T.some(x => !x.ok)) { process.exitCode = 1; } else CASES.forEach(([n, , o], i) => { const k = [0, 1, 2, 3, 4, 5].slice((o.v || 1) - 1); console.log(`\n### ${n}\n\n| | ${k.map(j => name[j]).join(' | ')} |\n|---|${k.map(() => '---|').join('')}\n| 結果 | ${k.map(j => T[j].R[i][1]).join(' | ')} |`); for (const f of Object.keys(T[5].R[i][2])) console.log(`| ${f} | ${k.map(j => T[j].R[i][2][f]).join(' | ')} |`); });
+  if (T.some(x => !x.ok)) { process.exitCode = 1; } else CASES.forEach(([n, , o], i) => { const k = [0, 1, 2, 3, 4, 5, 6].slice((o.v || 1) - 1); console.log(`\n### ${n}\n\n| | ${k.map(j => name[j]).join(' | ')} |\n|---|${k.map(() => '---|').join('')}\n| 結果 | ${k.map(j => T[j].R[i][1]).join(' | ')} |`); for (const f of Object.keys(T[6].R[i][2])) console.log(`| ${f} | ${k.map(j => T[j].R[i][2][f]).join(' | ')} |`); });
   process.exitCode = T.every(x => x.code === 0 && x.ok) ? 0 : 1;
 }

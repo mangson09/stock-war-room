@@ -1,6 +1,6 @@
 // D1 隔離原型：讀、寫、送通知、備份、復原。資料內容長什麼樣在 domain.js，這裡不管
 //   clock 一律是「問一次、回答當下時間」的函式，不是固定的數字。hook(步驟) 只有測試會給，用來停在指定的地方
-import { SCHEMA, NAMES, MODE, isTurn } from './schema.js';
+import { SCHEMA, NAMES, MODE, isTurn, FIX, PAIR } from './schema.js';
 
 export const LEASE = 3 * 60000, GAP = 50000, MAX_TRY = 6, KEEP = 30 * 86400000, KEEP_OUT = 60 * 86400000;
 const te = new TextEncoder(), none = async () => {};
@@ -195,6 +195,21 @@ export const backup = (db, { now, valid }) => guardDb(async () => {
   await checkBackup(full, valid);
   return full;
 });
+// 跟 schema.js 的 hashes、record、state_first 是同一套規則，要一起改：資料庫擋直接寫入的，這裡擋備份檔
+const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), names = x => obj(x) && Object.keys(x).length === FIX.length && FIX.every(k => x[k] === null || (typeof x[k] === 'string' && /^[0-9a-f]{64}$/.test(x[k])));
+export const record = x => obj(x) && Object.keys(x).length === 4 && Number.isInteger(x.at) && Array.isArray(x.list) && x.list.length > 0 && new Set(x.list).size === x.list.length && x.list.every(k => FIX.includes(k)) && names(x.was) && names(x.now) && FIX.every(k => x.was[k] === x.now[k] || x.list.includes(k));
+// 同一個名稱寫了兩次，JSON.parse 只留後面那個，看不出來；所以拿原文裡的名稱數量，跟讀出來的比
+const count = y => (y && typeof y === 'object' ? Object.values(y).reduce((n, v) => n + count(v), Array.isArray(y) ? 0 : Object.keys(y).length) : 0);
+const once = (x, y) => [...String(x).matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter(m => m[1]).length === count(y);
+// 通知 o 跟它最後那一次的送出紀錄 t 對不對得上。run 是現在的輪次：停用之後才回來的結果只補記在送出紀錄，通知留在「送出中」，等恢復時作廢
+export const proven = (o, t, run) => {
+  if (!['sending', 'unknown', 'void'].includes(o.status) && o.extra !== (o.status === 'checked' ? 1 : 0)) return false;
+  if (o.owner === null) return ['wait', 'void'].includes(o.status) && o.tries === 0 && o.extra === 0 && [o.at, o.sentRev, o.q, o.ver, o.okAt, o.unsure].every(x => x === null);
+  if (!t || !PAIR.every(([a, b]) => t[a] === o[b])) return false;
+  if (['sent', 'checked'].includes(o.status)) return t.run === o.run && t.result === 'sent' && t.doneAt === o.okAt;
+  if (o.okAt !== null) return false;
+  return o.status === 'sending' ? t.run === o.run && (t.result === null || o.run !== run) : o.status === 'failed' ? t.run === o.run && t.result === 'failed' : true;
+};
 export async function checkBackup(b, valid) {
   const bad = m => { throw stop('backup', '這份備份不能用：' + m); };
   if (!b || b.v !== 3 || !b.state || !b.fence || b.fence.closed !== 1 || !b.fence.fixed || !['ops', 'outbox', 'tries'].every(k => Array.isArray(b[k]))) bad('不完整');
@@ -203,11 +218,13 @@ export async function checkBackup(b, valid) {
   const cur = await parse(b.state).catch(() => bad('主要紀錄壞掉')), z = b.ops.at(-1);
   if (!b.ops.some(o => o.kind === 'import')) bad('還沒有匯入過資料');
   if (cur.head !== b.head || cur.rev !== b.ops.length || b.ops.some((o, i) => o.rev !== i + 1 || (i && (o.baseOp !== b.ops[i - 1].op || o.baseDb !== b.ops[i - 1].db || o.baseRun !== b.ops[i - 1].run))) || headOf(z) !== cur.head || z.sum !== cur.sum) bad('動作紀錄不連續');
-  // 已送的要有送出證據；停寫的確認紀錄要一筆接一筆，最後一筆就是現在確認過的樣子
-  const T = new Map(b.tries.map(t => [t.owner, t])), J = x => { try { return JSON.parse(x); } catch (e) { return null; } };
-  if (b.outbox.some(o => { const t = T.get(o.owner); return !['sent', 'checked'].includes(o.status) ? false : !(t && t.id === o.id && t.run === o.run && t.rev === o.sentRev && t.at === o.at && t.extra === (o.status === 'checked' ? 1 : 0) && t.result === 'sent' && t.doneAt === o.okAt); })) bad('有通知說已送，但沒有送出紀錄');
-  const S = J(b.fence.seen), obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
-  if (!Array.isArray(S) || S.some((x, i) => !obj(x) || !Number.isInteger(x.at) || !Array.isArray(x.list) || !obj(x.was) || !obj(x.now) || (i && canon(x.was) !== canon(S[i - 1].now))) || (S.length && canon(S.at(-1).now) !== canon(J(b.fence.fixed)))) bad('停寫的確認紀錄不完整');
+  // 每一則通知要有對得上的送出紀錄；停寫的確認紀錄從第一次匯入接起，一筆接一筆，最後一筆就是現在確認過的樣子
+  const T = new Map(b.tries.map(t => [t.owner, t]));
+  //   領取幾次就要有幾筆送出紀錄（作廢重排會把次數歸零，紀錄還留著，所以可以比較多），也不能有不屬於任何通知的紀錄
+  const n = new Map(b.outbox.map(o => [o.id, 0])); let stray = false; for (const t of b.tries) if (n.has(t.id)) n.set(t.id, n.get(t.id) + 1); else stray = true;
+  if (T.size !== b.tries.length || stray || !b.outbox.every(o => n.get(o.id) >= o.tries && proven(o, T.get(o.owner), cur.run))) bad('有通知跟送出紀錄對不起來');
+  const J = x => { try { const y = JSON.parse(x); return once(x, y) ? y : null; } catch (e) { return null; } }, S = J(b.fence.seen), F = J(b.fence.fixed), A = b.fence.alarm == null ? null : J(b.fence.alarm) || {}, eq = (x, y) => canon(x) === canon(y);
+  if (!names(F) || !Array.isArray(S) || !S.every((x, i) => record(x) && (!i || eq(x.was, S[i - 1].now))) || (S.length && !eq(S.at(-1).now, F)) || (A && !(record(A) && eq(A.was, F))) || !eq(S.length ? S[0].was : F, (J(b.ops.find(o => o.kind === 'import').res) || {}).fixed)) bad('停寫的確認紀錄不完整');
   try { valid(cur.data); } catch (e) { bad('持倉或掛單表的結構不完整'); }
   return cur;
 }

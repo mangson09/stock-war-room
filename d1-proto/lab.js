@@ -45,6 +45,8 @@ const gates = (env, want) => async step => {
   const k = `${want}|${crypto.randomUUID()}`;
   await env.DB.prepare('INSERT INTO gate (k, tag, go) VALUES (?, ?, 0)').bind(k, want).run();
   for (let i = 0; i < 6000; i++) { if ((await env.DB.prepare('SELECT go FROM gate WHERE k = ?').bind(k).first('go')) === 1) return; await new Promise(r => setTimeout(r, 10)); }
+  // 等太久就自己走掉。留一筆 -1，測試跑完時會查：就算那個請求的結果沒有人看，也算測具出錯，不會被當成「保護沒擋住」
+  await env.DB.prepare('UPDATE gate SET go = -1 WHERE k = ? AND go = 0').bind(k).run();
   throw new Error('測試沒有放行：' + want);
 };
 // 假 KV 的延遲：請求已經送進去、還沒真的落筆，停在 kv:<名稱>（退回版的名稱去掉檢查碼）

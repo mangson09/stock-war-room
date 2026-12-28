@@ -59,11 +59,19 @@ async function loadRadar() {
   } catch (e) { RD = null; }
   renderRadar();
 }
+// 雷達是幾點算好的、台股用哪一天的收盤。只寫資料日期的話，盤前那次看起來會像沒更新（台股本來就只到上一個交易日）
+function radarWhen(b, now = Date.now()) {
+  const tw = t => new Date(t + 8 * 3600e3), day = t => tw(t).toISOString().slice(0, 10), made = Date.parse(b.made), today = day(now), n = tw(now), m = n.getUTCHours() * 60 + n.getUTCMinutes();
+  const at = made ? `${day(made) === today ? '今天' : W.md(day(made))} ${tw(made).toISOString().slice(11, 16)} 算好・` : '';
+  // 平日 08:15 以後還沒有今天的盤前雷達，要講出來（GitHub 的排程常晚 3～4 小時）
+  const late = n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && m >= 495 && m < 1300 && !(b.mode === 'morn' && made && day(made) === today);
+  return `${at}台股用 ${W.md(b.date)} 收盤${b.mode === 'morn' ? '＋最新美股' : ''}${late ? '・⚠ 今天的盤前雷達還沒到' : ''}`;
+}
 function renderRadar() {
   const el = $('radar');
   if (!RD) { el.innerHTML = '<div class="muted" style="padding:8px 0">還沒有雷達資料（每天 21:40 盤後、07:40 盤前自動更新）</div>'; return; }
   const b = W.radarSafe(RD.radar, W.canBuy(S)), s = b.state;
-  $('radar-sub').textContent = `${W.md(b.date)} ${b.mode === 'morn' ? '盤前（含美股）' : '盤後'}・分數 ${b.score > 0 ? '+' : ''}${b.score}`;
+  $('radar-sub').textContent = `${radarWhen(b)}・分數 ${b.score > 0 ? '+' : ''}${b.score}`;
   const cls = s.lvl === 'green' ? 'go' : s.lvl === 'red' || s.lvl === 'orange' ? 'stop' : '';
   const groups = ['資金', '籌碼', '價量', '趨勢'];
   const dot = v => v > 0 ? '🟢' : v < 0 ? '🔴' : '⚪';

@@ -75,7 +75,7 @@ export async function handle(request, env) {
     if (p === 'rebuild') { const c = await S.rebuild(db, b.backup, { op: b.op, confirm: b.confirm, now, valid }); return J({ head: c.head, mode: c.mode, quiet: c.quiet }); }
     if (p === 'open') return J(await M.enable(db, KV, adm));
     if (p === 'close') return J(await M.closeFixed(db, { clock }));
-    if (p === 'put') return J(await M.putFixed(db, KV, { id: b.id, name: b.name, text: b.text, clock }));
+    if (p === 'put') return J(await M.putFixed(db, KV, { id: b.id, name: b.name, text: b.text, clock, hook }));
     if (p === 'seen') return J(await M.seen(db, KV, { sum: b.sum, clock }));
     if (['freeze', 'hush', 'settle'].includes(p)) return J(await S[p](db, adm));
     if (p === 'prune') return J(await S.prune(db, now));

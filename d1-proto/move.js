@@ -120,11 +120,22 @@ export async function seen(db, kv, { sum, clock }) {
   return { list: a.list };
 }
 // 舊系統這一邊：寫固定名稱前先登記，KV 回答寫好了才註銷。沒有回答就一直掛著，因為不知道有沒有、什麼時候會落筆
-export async function putFixed(db, kv, { id, name, text, clock }) {
+export async function putFixed(db, kv, { id, name, text, clock, hook = none }) {
   if (!KEYS.includes(name)) throw stop('bad', '不支援這個名稱');
-  try { await db.prepare('INSERT INTO pens (id, name, hash, at) VALUES (?, ?, ?, ?)').bind(id, name, await sha(text), clock()).run(); } catch (e) { const c = (String(e.message).match(/D1P:(\w+)/) || [])[1]; throw c ? stop(c, c === 'closed' ? '沒有寫。KV 固定名稱已經停寫' : '沒有寫。同一個名稱上一次的寫入還沒有下文') : e; }
+  const hash = await sha(text);
+  try { await db.prepare('INSERT INTO pens (id, name, hash, at) VALUES (?, ?, ?, ?)').bind(id, name, hash, clock()).run(); }
+  catch (e) {
+    const c = (String(e.message).match(/D1P:(\w+)/) || [])[1];
+    // 同一個編號重送：寫完的回「做過了」；還沒有下文的不能再寫一次，因為兩個都可能晚到
+    if (c === 'dup') { const o = await db.prepare('SELECT name, hash, doneAt FROM pens WHERE id = ?').bind(id).first(); if (o && o.name === name && o.hash === hash) { if (o.doneAt !== null) return { ok: true, again: true }; throw stop('busy', '沒有寫。同一次寫入還沒有下文'); } throw stop('reused', '沒有寫。這個編號已經用在別的內容上'); }
+    throw c ? stop(c, c === 'closed' ? '沒有寫。KV 固定名稱已經停寫' : '沒有寫。同一個名稱上一次的寫入還沒有下文') : e;
+  }
   await kv.put(name, text);
-  await db.prepare('UPDATE pens SET doneAt = ? WHERE id = ?').bind(clock(), id).run();
+  await hook('put-done');
+  // 讀回來跟登記的一樣才註銷。讀到別的（可能是延遲，也可能有人沒登記就寫），就讓它一直掛著
+  const got = await hashOf(await kv.get(name));
+  if (got !== hash) throw stop('unknown', 'KV 讀回來的不是剛寫的那一份，這次寫入先掛著，不能當成完成');
+  await db.prepare('UPDATE pens SET doneAt = ?, got = ? WHERE id = ? AND name = ? AND hash = ?').bind(clock(), got, id, name, hash).run();
   return { ok: true };
 }
 // 關上登記。只能關、不能再開。回傳還沒有下文的寫入

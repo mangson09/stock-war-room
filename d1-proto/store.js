@@ -67,13 +67,14 @@ const insOp = (db, o) => db.prepare('INSERT INTO ops (rev, op, base, baseOp, bas
 const insNote = (db, n, cur, rev, now) => {
   const v = [n.id, n.kind, JSON.stringify(n.need || {}), n.day, cur.run, rev, now, n.until];
   // 封鎖中、或在界線以前的事件：只留一筆作廢的紀錄，不會送，也不影響持倉存檔
-  if (cur.quiet || n.day <= cur.bar) return db.prepare(`INSERT INTO outbox (id, kind, need, day, run, rev, made, until, status, voidAt, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'void', ?7, '復原後封鎖') ON CONFLICT (id) DO NOTHING`).bind(...v);
-  return db.prepare(`INSERT INTO outbox (id, kind, need, day, run, rev, made, until, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'wait')
-  ON CONFLICT (id) DO UPDATE SET need = excluded.need, run = excluded.run, rev = excluded.rev, made = excluded.made,
-    until = CASE WHEN status = 'void' THEN excluded.until ELSE until END,
+  if (cur.quiet || n.day <= cur.bar) return [db.prepare(`INSERT INTO outbox (id, kind, need, day, run, rev, made, until, status, voidAt, why) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'void', ?7, '復原後封鎖' WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE id = ?1)`).bind(...v)];
+  // 有這一則就更新，沒有才新增。分成兩句，因為資料庫不准「新增已經存在的編號」
+  return [db.prepare(`UPDATE outbox SET need = ?2, run = ?3, rev = ?4, made = ?5,
+    until = CASE WHEN status = 'void' THEN ?6 ELSE until END,
     tries = CASE WHEN status = 'void' THEN 0 ELSE tries END,
     status = CASE WHEN status <> 'void' THEN status WHEN unsure IS NULL THEN 'wait' ELSE 'unknown' END
-  WHERE status IN ('wait', 'failed') OR (status = 'void' AND extra = 0 AND excluded.made > voidAt)`).bind(...v);
+  WHERE id = ?1 AND (status IN ('wait', 'failed') OR (status = 'void' AND extra = 0 AND ?5 > voidAt))`).bind(n.id, v[2], cur.run, rev, now, n.until),
+  db.prepare(`INSERT INTO outbox (id, kind, need, day, run, rev, made, until, status) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'wait' WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE id = ?1)`).bind(...v)];
 };
 export const commit = (db, { op, kind, req, head, run, apply, seal, clock, newDb, tries = 3, hook = none }) => guardDb(async () => {
   if (!/^[\w:.-]{8,120}$/.test(op || '')) throw stop('bad', '沒有存。缺少動作編號');
@@ -107,7 +108,7 @@ export const commit = (db, { op, kind, req, head, run, apply, seal, clock, newDb
       data = JSON.stringify(seal(out.data, cur.data, { kind, rev }));
     }
     const L = [insOp(db, { cur, op, kind, ask, newDb, res: JSON.stringify(out.res || {}), data, sum: await sha(data), at: now }),
-      ...(out.notes || []).map(n => insNote(db, n, cur, rev, now)),
+      ...(out.notes || []).flatMap(n => insNote(db, n, cur, rev, now)),
       // 恢復使用時，停用之前排的全部作廢。可能已經送到的先記下 unsure，以後最多只補一則核對
       ...(kind === 'open' ? [db.prepare(`UPDATE outbox SET unsure = CASE WHEN status IN ('sending', 'unknown') THEN COALESCE(unsure, at) ELSE unsure END, status = 'void', voidAt = ?, why = '停用之前排的' WHERE status IN ('wait', 'failed', 'sending', 'unknown')`).bind(now)] : [])];
     await hook('write');
@@ -130,7 +131,7 @@ export const commit = (db, { op, kind, req, head, run, apply, seal, clock, newDb
 export const enqueue = (db, notes, { run, clock }) => guardDb(async () => {
   const cur = await load(db);
   if (run !== cur.runId) throw stop('run', TXT.run);
-  try { await db.batch(notes.map(n => insNote(db, n, cur, cur.rev, clock()))); } catch (e) { const c = codeOf(e); if (c) throw stop(c, TXT[c]); throw e; }
+  try { await db.batch(notes.flatMap(n => insNote(db, n, cur, cur.rev, clock()))); } catch (e) { const c = codeOf(e); if (c) throw stop(c, TXT[c]); throw e; }
   return { blocked: notes.filter(n => cur.quiet || n.day <= cur.bar).length };
 });
 
@@ -243,9 +244,9 @@ const hold = kind => (db, { op, clock, sum, head, hook, res }) => commit(db, { o
 //   hush：資料庫被倒回舊時間點（Time Travel）之後一定要做的一步，換新身分、封鎖通知
 //   settle：隔天以後，持倉跟券商對過帳，才解除封鎖。界線以前的事件還是永遠不送
 export const freeze = hold('freeze'), open = hold('open'), leave = hold('leave'), stay = hold('stay'), retire = hold('retire'), hush = hold('hush'), settle = hold('settle');
-// 清理：30 天前的舊版本內容、60 天前的通知。動作紀錄本身不刪
+// 清理：30 天前的舊版本內容、60 天前的通知（從現在、或最後一次存檔往回算，取比較早的）。動作紀錄本身不刪
 export async function prune(db, now) {
   const r = await db.batch([db.prepare('UPDATE ops SET data = NULL WHERE data IS NOT NULL AND at < ? AND rev < (SELECT rev FROM state)').bind(now - KEEP),
-    db.prepare('DELETE FROM tries WHERE at < ?').bind(now - KEEP_OUT), db.prepare('DELETE FROM outbox WHERE made < ?1 AND until < ?1').bind(now - KEEP_OUT)]);
+    db.prepare('DELETE FROM tries WHERE at < MIN(?1, (SELECT at FROM state)) - ?2').bind(now, KEEP_OUT), db.prepare('DELETE FROM outbox WHERE made < MIN(?1, (SELECT at FROM state)) - ?2 AND until < ?1 - ?2').bind(now, KEEP_OUT)]);
   return r.map(x => x.meta.changes);
 }

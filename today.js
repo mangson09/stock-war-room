@@ -303,6 +303,47 @@
   }
 
   // 整塊畫面。d = { S, err, orders, live 掛單表股票的價格, price 波段帳股票的價格, radar, DB, HIS, now, merged, wait 讀取中, keep 你說還不想賣的代號 }
+  // ── 整個股市的五塊：加權關鍵價、資金面、籌碼面、量價面、趨勢面 ──
+  //   燈號、關鍵價都是 radar/rules.js 算好的，這裡只數好壞、換成白話，不重算、不加新規則
+  //   FACE = 每一面該有哪幾項（跟 radar/rules.js 一樣，測試會比對）。少一項就不下結論，免得看起來像沒事
+  const FACE = [
+    ['資金', '💰 資金面', '看錢有沒有往股市流', ['美元指數', '新台幣', '外資現貨', '美股攻防', '費城半導體', '美債 10 年殖利率', '信用利差'], ['錢比較願意往股市流', '錢比較往股市外面跑', '錢沒有明顯往哪一邊跑']],
+    ['籌碼', '👥 籌碼面', '看大戶和借錢買股票的人穩不穩', ['融資減不夠', '融資追價', '融資大減（去槓桿）', '融資維持率（估計）', '外資台指期'], ['大戶和借錢買股票的人，狀況比較穩', '大戶或借錢買股票的人，狀況比較不穩', '沒有特別穩，也沒有特別亂']],
+    ['價量', '📊 量價面', '看漲跌有沒有很多人一起買賣', ['指數與個股背離', '紅 K / 黑 K 家數', '破底的量', '量能'], ['撐住股市的力道比較強', '撐住股市的力道比較弱', '買賣的熱度沒有特別的訊號']],
+    ['趨勢', '🧭 趨勢面', '看整個股市的大方向', ['大盤日線＋季線'], ['整個股市最近往上走', '整個股市最近往下走', '方向還不明顯，有的指標好、有的不好']],
+  ];
+  // 這份資料是不是最新的：level ok = 正常、warn = 還有更新的沒到、bad / unknown = 不能當成現在的狀況
+  function radarAge(b, S, now) {
+    const today = twDay(now), m = twMin(now), work = wk(Date.parse(today)), made = Date.parse(b.made), day = realDay(b.date) ? md(b.date) : '', prev = (S && S.prevDay) || '';
+    const when = made > 0 ? `${twDay(made) === today ? '今天' : md(twDay(made))} ${hhmm(twMin(made))} 算好的` : '沒有寫是幾點算好的', base = `台股用 ${day} 收盤${b.mode === 'morn' ? '，加上最新的美股' : ''}，${when}`;
+    if (!day) return { level: 'unknown', text: '沒有寫是哪一天的資料，不能當成現在的狀況' };
+    if (b.date > today || made > now + 10 * 60000) return { level: 'bad', text: `日期不正常（寫的是 ${day}），先不要看` };
+    if (prev && b.date < prev) return { level: 'bad', text: `這是 ${day} 的舊資料，${md(prev)} 收盤的還沒算進來，不能當成現在的狀況` };
+    if (!prev && b.date !== today) return { level: 'unknown', text: `這是 ${day} 的資料，現在不能確定是不是最新的` };
+    if (work && b.date < today && m >= 1335) return { level: 'warn', text: `${base}。今天收盤的還沒算好（今天沒開盤的話就是正常）` };
+    if (work && b.date < today && m >= 495 && !(b.mode === 'morn' && made > 0 && twDay(made) === today)) return { level: 'warn', text: `${base}。今天早上的更新還沒到，昨晚的美股可能沒算進去` };
+    return { level: 'ok', text: base };
+  }
+  function market5(b, S, now, W, wait) {
+    const e = W.esc, box = (t, ask, big, raw, off) => `<div class="td-face${off ? ' off' : ''}"><h4>${t} <small>${ask}</small></h4><div class="td-say">${big}</div>${raw ? `<ul class="td-raw">${raw}</ul>` : ''}</div>`;
+    const out = (level, text, L) => `<div class="td-market"><h3>整個股市現在怎麼樣？</h3><div class="td-age ${level}">${level === 'ok' ? '🕒' : level === 'warn' ? '🟠' : '⛔'} ${e(text)}。</div>${L.join('')}<div class="td-note">這五塊只看整個股市，不是叫你買賣哪一檔。要做什麼，照最上面寫的做。</div></div>`;
+    const KEY = ['📍 加權關鍵價', '整個股市的分數，走到哪裡算變強、變弱'];
+    if (!b || typeof b !== 'object') return out(wait ? 'warn' : 'bad', wait ? '讀取中，等一下' : '這五塊的資料現在讀不到，不知道整個股市的狀況。等 5 分鐘再按「↻ 更新」', [KEY, ...FACE.map(f => [f[1], f[2]])].map(([t, a]) => box(t, a, wait ? '⏳ 讀取中' : '⚪ 讀不到', '', true)));
+    const A = radarAge(b, S, now), off = ['bad', 'unknown'].includes(A.level), day = realDay(b.date) ? md(b.date) : '', num = v => typeof v === 'number' && v > 0 && isFinite(v), old = off ? `舊資料，只能參考：` : '';
+    const v = b.levels, ok = v && num(v.close), side = k => (ok && Array.isArray(v[k]) ? v[k].filter(x => x && num(x.p) && (k === 'up' ? x.p > v.close : x.p < v.close)) : []), up = side('up'), dn = side('down'), $ = p => `<b>${Math.round(p).toLocaleString('en-US')}</b>`;
+    const price = !ok || !(up.length || dn.length) ? box(...KEY, '⚪ 這次沒有算出關鍵價，不要自己猜', '', true) : box(...KEY, `${off ? '⚪ ' + old : ''}${day ? day + ' ' : ''}收在 ${$(v.close)} 點。${up.length ? `漲過 ${$(up[0].p)} 算變強` : '上面沒有算出關鍵價'}；${dn.length ? `跌破 ${$(dn[0].p)} 算變弱` : '下面沒有算出關鍵價'}。這是收盤的點數，不是現在的。`,
+      [...[...up].reverse().map(x => ['⬆ 上面', x]), ...dn.map(x => ['⬇ 下面', x])].map(([t, x]) => `<li>${t} ${$(x.p)}${x.why ? `（${e(x.why)}）` : ''}</li>`).join(''), off);
+    const L = (Array.isArray(b.lights) ? b.lights : []).filter(x => x && [1, 0, -1].includes(x.v)), faces = FACE.map(([g, t, ask, want, say]) => {
+      const M = L.filter((x, i) => x.g === g && L.findIndex(y => y.g === g && y.name === x.name) === i), miss = want.filter(k => !M.some(x => x.name === k)), n = k => M.filter(x => x.v === k).length, d = n(1) - n(-1), i = d > 0 ? 0 : d < 0 ? 1 : 2;
+      // 「可以做」「先做」是買進的建議，現在不買新的，這裡只留數字
+      const raw = M.map(x => `<li>${x.v > 0 ? '🟢' : x.v < 0 ? '🔴' : '⚪'} <b>${e(x.name)}</b>：${e(String(x.why || '沒有寫原因').replace(/，(中小型股可以做|先做大型股)/, ''))}</li>`).join('') + (miss.length ? `<li>❓ 沒有資料：${miss.map(e).join('、')}</li>` : '');
+      if (!M.length) return box(t, ask, '⚪ 這一塊這次沒有資料，不知道好不好', '', true);
+      const cnt = want.length > 1 ? `（${M.length} 項裡，${n(1)} 項好、${n(-1)} 項不好、${n(0)} 項普通）` : '';
+      return miss.length ? box(t, ask, `⚪ ${old}少了 ${miss.length} 項資料，先不下結論${cnt}`, raw, true) : box(t, ask, `${off ? '⚪ ' + old : ['🟢 ', '🔴 ', '🟡 '][i]}${i < 2 && want.length > 1 && Math.abs(d) === 1 ? '稍微' : ''}${['偏好：', '偏不好：', '普通：'][i]}${say[i]}${cnt}`, raw, off);
+    });
+    return out(A.level, A.text, [price, ...faces]);
+  }
+
   function html(d, W) {
     const e = W.esc, { S, now } = d, today = twDay(now), DOT = { ok: '🟢', warn: '🟠', bad: '🔴', unknown: '⚪' }, li = L => L.map(x => `<li>${x}</li>`).join('');
     const head = (cls, big, sub) => `<div class="td-head ${cls}"><div class="td-big">${big}</div>${sub ? `<div class="td-sub">${sub}</div>` : ''}</div>`;
@@ -353,6 +394,7 @@
     ${D.level === 'warn' ? '<div class="td-line">🕒 今天收盤後的整理還沒好，晚一點再打開看一次。今天沒開盤的話就是正常。</div>' : ''}
     ${way}
     ${showStop ? '<div class="td-note">停損價＝事先訂好的「認賠價」。跌破不是馬上賣，要等上面寫的時間到了、還低於它才賣。</div>' : ''}
+    ${market5(d.radar, S, now, W, d.radarWait)}
     <div class="td-way"><h3>✋ 想做別的事？先點這裡</h3>${stops({ go: E.go, past: K.past }).map(x => box(...x)).join('')}</div>
     <div class="td-note">以上是 Claude 照事先訂好的規則整理的，不是有執照的投顧，也不保證賺錢。僅供參考，最後由你決定。</div>
     <details class="td-more" data-k="more"><summary>想看更多（不看也沒關係）</summary>
@@ -364,6 +406,6 @@
       ${more('通知和資料正常嗎？', [`${DOT[A.level]} ${alarm ? 'Telegram 通知正常' : A.list.map(e).join('；')}`, `${DOT[T.level]} ${e(T.text)}`, `${DOT[D.level]} ${e(D.text)}`, d.quoteAt ? `股票價格是 ${md(twDay(d.quoteAt))} ${hhmm(twMin(d.quoteAt))} 的` : '現在沒有即時價格'])}
     </details>`;
   }
-  const api = { MAX_AGE, lastDay, tableState, tableBanner, entry, dataState, orderItems, posItems, priceDoubt, keepTrade, crossBook, score, risk, watch3, alertState, guide, stops, html };
+  const api = { MAX_AGE, lastDay, tableState, tableBanner, entry, dataState, orderItems, posItems, priceDoubt, keepTrade, crossBook, score, risk, watch3, alertState, guide, stops, FACE, radarAge, market5, html };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TODAY = api;
 })(typeof window !== 'undefined' ? window : globalThis);

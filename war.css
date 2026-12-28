@@ -110,4 +110,9 @@ th:first-child, td:first-child { text-align: left; }
 #today.busy { position: relative; } #today.busy > * { visibility: hidden; } #today.busy::before { content: '⏳ 正在更新，等一下'; position: absolute; top: 12px; left: 4px; font-size: 22px; font-weight: 700; }
 .td-way { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: 10px; font-size: 16px; line-height: 1.7; } .td-way h3 { margin: 0 0 6px; font-size: 17px; }
 .td-step { padding: 8px 10px; border-left: 3px solid var(--border2); } .td-step small { color: var(--text3); } .td-step.now { border-color: var(--long); background: var(--card); } .td-step.past { opacity: .55; }
+.td-market { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: 10px; font-size: 16px; line-height: 1.7; } .td-market h3 { margin: 0 0 4px; font-size: 17px; }
+.td-age { font-size: 14px; color: var(--text2); } .td-age.warn { color: #fcd34d; } .td-age.bad, .td-age.unknown { padding: 8px 12px; border: 2px solid var(--red); border-radius: 8px; font-size: 16px; color: #fecaca; }
+.td-face { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border2); } .td-face h4 { margin: 0; font-size: 17px; } .td-face h4 small { font-weight: 400; font-size: 13px; color: var(--text3); } .td-face.off .td-say { color: var(--text2); }
+.td-raw { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.7; color: var(--text2); } .td-raw b { color: var(--text); font-weight: 600; }
+.td-raw li { padding-left: 22px; text-indent: -22px; } .td-face.off .td-raw { opacity: .6; }
 .td-ask summary { cursor: pointer; padding: 8px 0; } .td-ask > div { padding: 0 0 8px 16px; color: var(--text2); } .td-ask b { color: #fcd34d; }

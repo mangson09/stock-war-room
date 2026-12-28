@@ -78,14 +78,33 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   ok('風險：達到 10% 紅燈、5% 橘燈、沒設總資金未確認、要核對的不算進去', rk([po()], [], 80000).level === 'bad' && rk([po()], [], 150000).level === 'warn' && rk([po()], [], 0).level === 'unknown' && /沒有算進去/.test(rk([po({ chk: 'split', err: '減資' })], []).lines.join()));
   delete Date.now; Date.now = () => new Date().getTime();
 
+  // ── 首頁的五塊：加權關鍵價、資金面、籌碼面、量價面、趨勢面（假的雷達資料） ──
+  const LEVELS = () => ({ close: 30000, up: [{ p: 30420, why: '5 日高點' }, { p: 31180, why: '20 日高點' }], down: [{ p: 29650, why: '月線' }, { p: 28800, why: '季線／12-10 跳空缺口下緣' }] });
+  const LIGHTS = () => [['資金', '美元指數', 0, '98.2，月線附近（月線 98.4）'], ['資金', '新台幣', 1, '31.2，升值、在月線下（月線 31.5）'], ['資金', '外資現貨', -1, '5 日賣超 820 億（占成交 -3.6%）'], ['資金', '美股攻防', 1, '資金在攻擊型（科技領先 +4.1%）'], ['資金', '費城半導體', 1, '7,850，站上月線和季線（月線 7,600、季線 7,300）'], ['資金', '美債 10 年殖利率', 0, '4.1%，20 日降 6 bp'], ['資金', '信用利差', 0, '平穩'],
+    ['籌碼', '融資減不夠', 0, '大盤 5 日 +1.2%、融資 +0.6%'], ['籌碼', '融資追價', 0, '沒有追價'], ['籌碼', '融資大減（去槓桿）', 0, '融資 10 日 +0.9%'], ['籌碼', '融資維持率（估計）', 0, '約 158%（上市，估計值）：160% 以下，先做大型股'], ['籌碼', '外資台指期', -1, '淨空單 42,000 口（5 日加空 16,500）'],
+    ['價量', '指數與個股背離', 0, '站上月線的股票 52%'], ['價量', '紅 K / 黑 K 家數', 0, '紅 K 480、黑 K 510'], ['價量', '破底的量', 0, '近 3 天沒有破 20 日低點'], ['價量', '量能', 0, '5 日均量 6,100 億（60 日均 5,900 億）'], ['趨勢', '大盤日線＋季線', 1, '日線多、站上季線 28,800']].map(([g, name, v, why]) => ({ g, name, v, w: 1, why }));
+  const rb = o => ({ mode: 'eve', date: PREV, made: `${PREV}T13:50:00.000Z`, lights: LIGHTS(), levels: LEVELS(), ...o }), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), m5 = (b, hm = '08:00', s = { prevDay: PREV }, wait, d) => txt(T.market5(b, s, at(hm, d), W, wait)), age = (o, hm = '08:00', s = { prevDay: PREV }, d) => T.radarAge(rb(o), s, at(hm, d)).level;
+  { const src = fs.readFileSync(path.join(ROOT, 'radar/rules.js'), 'utf8'), real = [...src.matchAll(/add\('\w+', '([^']+)', '([^']+)'/g)].map(m => m[1] + m[2]).sort();
+    ok('五塊：每一面該有哪幾項，跟雷達程式一樣', real.length === 17 && JSON.stringify(real) === JSON.stringify(T.FACE.flatMap(f => f[3].map(x => f[0] + x)).sort()), real); }
+  t = m5(rb()); ok('五塊都有，順序對，各有一句白話和原本的數字', /加權關鍵價.*資金面.*籌碼面.*量價面.*趨勢面/.test(t) && /收在 30,000 點。漲過 30,420 算變強；跌破 29,650 算變弱。這是收盤的點數，不是現在的/.test(t) && /🟢 偏好：錢比較願意往股市流（7 項裡，3 項好、1 項不好、3 項普通）/.test(t) && /🔴 稍微偏不好：大戶或借錢/.test(t) && /🟡 普通：/.test(t) && /整個股市最近往上走/.test(t) && /31,180 （20 日高點）/.test(t) && /5 日賣超 820 億/.test(t), t);
+  ok('五塊：不留「先做大型股、可以做」這種買進建議', !/先做大型股|可以做/.test(t + m5(rb({ lights: LIGHTS().map(x => ({ ...x, why: x.why.replace('160% 以下，先做大型股', '160% 以上，中小型股可以做') })) }))), t);
+  ok('資料時間：最新的正常、舊的紅、不能確定就說不確定、日期怪的紅', age({}) === 'ok' && age({ date: '2026-12-18' }) === 'bad' && age({}, '08:00', { prevDay: '' }) === 'unknown' && age({ date: '2026-12-25' }) === 'bad' && age({ date: undefined }) === 'unknown' && age({ made: `${D}T05:00:00.000Z` }) === 'bad' && age({ date: D, made: `${D}T13:50:00.000Z` }, '22:00') === 'ok');
+  ok('資料時間：08:15 還沒有今早的、22:15 還沒有今天收盤的，要講；星期六不講', age({}, '08:14') === 'ok' && age({}, '08:15') === 'warn' && age({ mode: 'morn', made: `${PREV}T23:50:00.000Z` }, '10:00') === 'ok' && age({ mode: 'morn', made: `${PREV}T23:50:00.000Z` }, '22:15') === 'warn' && age({ date: '2026-12-25' }, '10:00', { prevDay: '2026-12-25' }, '2026-12-26') === 'ok');
+  t = m5(rb({ date: '2026-12-18' }), '10:00'); ok('舊資料：紅框，五塊都標舊，沒有綠燈黃燈的結論', /⛔ 這是 12\/18 的舊資料，12\/21 收盤的還沒算進來/.test(t) && (t.match(/舊資料，只能參考/g) || []).length === 5 && !/🟢 (稍微)?偏好|🔴 (稍微)?偏不好|🟡 普通/.test(t), t);
+  t = m5(null); ok('讀不到：五塊都寫讀不到，不寫好壞', (t.match(/⚪ 讀不到/g) || []).length === 5 && /不知道整個股市的狀況/.test(t) && !/偏好|普通/.test(t), t); t = m5(null, '10:00', {}, true); ok('還在讀：寫讀取中，不說壞掉', /讀取中/.test(t) && !/讀不到/.test(t), t);
+  t = m5(rb({ lights: LIGHTS().filter(x => x.name !== '外資台指期' && x.g !== '趨勢') })); ok('少一項：那一面不下結論、寫缺什麼；整面沒有就寫沒有資料；其他照常', /少了 1 項資料，先不下結論（4 項裡/.test(t) && /沒有資料：外資台指期/.test(t) && /這一塊這次沒有資料/.test(t) && /🟢 偏好：錢/.test(t), t);
+  for (const [name, o, re] of [['沒有關鍵價', { levels: null }, /沒有算出關鍵價，不要自己猜/], ['上面沒有價', { levels: { ...LEVELS(), up: [] } }, /上面沒有算出關鍵價；跌破 29,650/], ['價格壞掉', { levels: { close: 'x', up: 1 } }, /不要自己猜/], ['上下放反', { levels: { close: 30000, up: [{ p: 29000 }], down: [{ p: 'x' }, null] } }, /不要自己猜/], ['燈號壞掉', { lights: [null, { g: '資金', name: '新台幣', v: 'x' }] }, /資金面.*這一塊這次沒有資料/]]) { t = m5(rb(o)); ok('五塊 ' + name, re.test(t) && !/NaN|undefined|null/.test(t), t); }
+  t = T.market5(rb({ lights: [{ g: '資金', name: '<img src=x>', v: 1, why: '<script>' }], levels: { close: 30000, up: [{ p: 30100, why: '<b onclick=1>' }], down: [] } }), { prevDay: PREV }, at('08:00'), W); ok('五塊：外來文字不會變成程式', !/<img|<script|<b onclick/.test(t), t);
+
   // ── 首頁和處理帳頁畫面 ──
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0])); if (q.url.startsWith('/picks/')) { const j = PK[path.basename(f)]; r.writeHead(j ? 200 : 404, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify(j || {})); } if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': f.endsWith('.html') ? 'text/html' : f.endsWith('.css') ? 'text/css' : 'text/javascript' }); r.end(fs.readFileSync(f)); });
   let PK = {}; await new Promise(f => srv.listen(0, '127.0.0.1', f));
   const base = `http://127.0.0.1:${srv.address().port}/`, b = await chromium.launch();
   const picks = { 'latest.json': { updated: 'x', days: [{ date: PREV, picks: ['甲', '乙', '丙'].map((x, i) => ({ group: 'a', code: `800${i + 1}`, name: `觀察${x}`, pct: 5.2 - i, volX: 3.4 - i / 2 })) }] }, 'history.json': { a: { year: { days: [0, 0, 0, 0, { win: 41.9, avg: -0.11 }] } } } };
-  const radar = { v: 1, mode: 'eve', date: PREV, score: 1, state: { icon: '🟡', label: '觀望', lvl: 'yellow' }, tt: { trend: 1 }, head: 'x', A: { swing: 'x', swingMult: 1, swingHeld: '看收盤。', hold: '照掛單表。' }, lights: [], levels: null, cover: { total: 17, n: 17, miss: [], missW: 0, weak: false } };
+  const radar = { v: 1, mode: 'eve', date: PREV, score: 1, state: { icon: '🟡', label: '觀望', lvl: 'yellow' }, tt: { trend: 1 }, head: 'x', A: { swing: 'x', swingMult: 1, swingHeld: '看收盤。', hold: '照掛單表。' }, made: `${PREV}T13:50:00.000Z`, lights: LIGHTS(), levels: LEVELS(), cover: { total: 17, n: 17, miss: [], missW: 0, weak: false } };
   const book = { '9001': [94, 100], '9002': [104, 100], '9003': [100, 100], '9997': [98, 98] }, names = { 9001: '範例甲', 9002: '範例乙', 9003: '範例丁' };
   const orders = date => ({ ...tbl(date, [{ code: '9001', name: '範例甲', b1: 108, stop: 95 }, { code: '9002', name: '範例乙', b1: 104, b2: 109, stop: 92 }, { code: '9003', name: '範例丁', b1: 109, stop: 91 }]), seen: { day: D, from: 0, told: [], base: {}, bar: { end: 600, c: { 9001: 96 } }, mon: [] } });
+  let RAW = [];      // 五塊下面的原始數字，保留原本的名稱，不算在白話檢查裡
   async function page(file, d, shot, w = 390, all = false) {
     PK = d.picks || {}; const now = d.now || NOW, ctx = await b.newContext({ viewport: { width: w, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1 });
     await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
@@ -94,20 +113,21 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
       const u = new URL(r.request().url()), J = (x, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(x) });
       if (!d.st) return r.abort();
       const ask = [...(u.searchParams.get('url') || '').matchAll(/tse_(\w+)\.tw/g)].map(m => m[1]);
-      return u.pathname === '/swing/state' ? J(d.st) : u.pathname === '/radar/state' ? J({ radar }) : u.pathname === '/orders' ? (d.orders ? J(d.orders) : J({ error: '讀不到' }, 503)) : ask.length ? J({ msgArray: ask.filter(c => book[c]).map(c => Q('10:00', D, [[c, ...book[c]]])[0]).map(m => ({ ...m, tlong: String(now - 30000) })) }) : J({ error: 'x' }, 501);
+      return u.pathname === '/swing/state' ? J(d.st) : u.pathname === '/radar/state' ? (d.radarFail ? r.abort() : J({ radar: { ...radar, ...d.radar } })) : u.pathname === '/orders' ? (d.orders ? J(d.orders) : J({ error: '讀不到' }, 503)) : ask.length ? J({ msgArray: ask.filter(c => book[c]).map(c => Q('10:00', D, [[c, ...book[c]]])[0]).map(m => ({ ...m, tlong: String(now - 30000) })) }) : J({ error: 'x' }, 501);
     });
     await p.goto(base + file); await p.clock.runFor(400); await p.waitForTimeout(600); if (d.act) await d.act(p);
-    if (SHOT) await p.evaluate(() => scrollTo(0, 0));
+    if (SHOT) await p.evaluate(() => { document.querySelector('header').style.position = 'static'; scrollTo(0, 0); });
+    if (SHOT && d.face) await p.locator('.td-market').screenshot({ path: `${SHOT}/${d.face}.png` });
     if (SHOT && shot) await (file === 'index.html' && !d.full ? p.screenshot({ path: `${SHOT}/${shot}.png`, clip: await p.evaluate(() => { const r = document.querySelector('.td-more').getBoundingClientRect(); return { x: 0, y: 0, width: innerWidth, height: r.bottom + scrollY + 16 }; }), fullPage: true }) : p.screenshot({ path: `${SHOT}/${shot}.png` }));
     if (all) await p.evaluate(() => { document.querySelector('.td-more').open = true; });
     if (all && SHOT) await p.locator('.td-more').screenshot({ path: `${SHOT}/${all}.png` });
     if (all) { await p.clock.runFor(61000); await p.waitForTimeout(300); if (!await p.evaluate(() => document.querySelector('.td-more').open)) errs.push('重畫之後自己收起來了'); }
-    const t = await p.evaluate(() => (document.getElementById('today') || document.getElementById('orders-top')).innerText); const over = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+    RAW = await p.evaluate(() => [...document.querySelectorAll('.td-raw li')].map(x => x.innerText)); const t = await p.evaluate(() => (document.getElementById('today') || document.getElementById('orders-top')).innerText); const over = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     await ctx.close(); return t + (errs.length ? '【頁面錯誤】' + errs.join() : '') + (over ? '【超出螢幕】' : '');
   }
   const no = { newBuys: false }, live = o => st({ cfg: no, positions: [po()], closed: tr(6, i => (i % 2 ? 6 : -3)).map((x, i) => ({ ...x, id: i, code: '9990', name: '舊', pnl: i % 2 ? 9000 : -4000 })), scan: sc({ hold: Object.keys(names).map(c => ({ code: c, name: names[c], close: 100, trend: 1, upper: 110, lower: 90, flip: PREV })) }), ...o });
   // 沒解釋的術語不能出現在不用點開的地方（「」裡的是頁面和按鈕的名字，照畫面寫）
-  const JARGON = /波段帳|處理帳|Worker|日線|K 棒|K 線|減碼|續抱|參考價|翻多|翻空|掃描|雷達|多方|空方|停損線|第一批|第二批|保留線|除權息|推播|排程|心跳/, plain = t => { const m = t.replace(/「[^」]*」/g, '').match(JARGON); return m ? m[0] : ''; }, clean = t => !/頁面錯誤|超出螢幕/.test(t) && !plain(t);
+  const JARGON = /波段帳|處理帳|Worker|日線|K 棒|K 線|減碼|續抱|參考價|翻多|翻空|掃描|雷達|多方|空方|停損線|第一批|第二批|保留線|除權息|推播|排程|心跳/, plain = t => { for (const x of RAW) t = t.replace(x, ''); const m = t.replace(/「[^」]*」/g, '').match(JARGON); return m ? m[0] : ''; }, clean = t => !/頁面錯誤|超出螢幕/.test(t) && !plain(t);
   const calm = { '9001': [100, 100], '9002': [100, 100], '9003': [100, 100] }, keep = { ...book }, set = b => { for (const k of Object.keys(names)) book[k] = b[k]; };
   const quiet = { ...orders('2026-12-21'), rows: orders('2026-12-21').rows.map(r => ({ ...r, b1: 109, b2: null, stop: 90 })) };
   set(calm); t = await page('index.html', { st: live(), orders: quiet, picks }, '1_沒事的一天'); ok('沒事：第一句就是不用做任何事，也寫不要買', /12\/22（二）10:00\s+✅ 今天不用做任何事/.test(t) && /用到 12\/25/.test(t) && /不用動：.*範例丙.*範例甲/.test(t) && /不要買新的股票/.test(t) && !/⛔/.test(t) && clean(t), plain(t) + t);
@@ -121,6 +141,12 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   t = await page('index.html', { st: live(), orders: orders('2026-12-18'), picks }); ok('最後一天：叫你今天換表，其他照樣判斷', /今天之內換一份新的掛單表/.test(t) && /範例乙 股票代號 9002/.test(t) && clean(t), plain(t) + t);
   t = await page('index.html', { st: live(), orders: { rows: [] }, picks }); ok('沒有表：也算一件事', /存一份掛單表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
   t = await page('index.html', { st: live(), picks: {} }); ok('掛單表讀不到：講出來，不說沒事', /讀不到這張表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
+  // 五塊在畫面上：不用點開就看得到，在「今天要做什麼」下面、「想做別的事」上面
+  set(calm); { const five = /加權關鍵價[^]*資金面[^]*籌碼面[^]*量價面[^]*趨勢面/, pos = (t, a, b) => t.indexOf(a) >= 0 && t.indexOf(a) < t.indexOf(b);
+    t = await page('index.html', { st: live(), orders: quiet, picks, radar: { mode: 'morn', made: `${PREV}T23:50:00.000Z` }, face: '8_五塊' }, '8_首頁有五塊'); ok('五塊：不用點「想看更多」就在，位置在要做的事下面', five.test(t) && pos(t, '今天不用做任何事', '整個股市現在怎麼樣') && pos(t, '今天這樣走', '加權關鍵價') && pos(t, '趨勢面', '想做別的事') && /加上最新的美股，今天 7:50 算好的/.test(t) && clean(t), plain(t) + t);
+    t = await page('index.html', { st: live(), orders: quiet, picks, radar: { date: '2026-12-18' }, face: '9_五塊_舊資料' }); ok('五塊舊了：畫面有紅字，其他照常', /⛔ 這是 12\/18 的舊資料/.test(t) && five.test(t) && clean(t), plain(t) + t);
+    t = await page('index.html', { st: live(), orders: quiet, picks, radarFail: true, face: '10_五塊_讀不到' }); ok('五塊讀不到：照實寫，要做的事照常', /這五塊的資料現在讀不到/.test(t) && /今天不用做任何事/.test(t) && five.test(t) && clean(t), plain(t) + t);
+    t = await page('index.html', { st: live(), orders: quiet, picks }, null, 320); ok('最窄的手機也沒有超出螢幕', five.test(t) && clean(t), plain(t) + t); }
   // 帶你走、先攔一下、還不想賣
   { const g = (hm, k = 'ok', alarm = true, n = 0, d) => T.guide({ now: at(hm, d), k, alarm, n }), x = (hm, i, ...a) => g(hm, ...a).list[i][2];
     ok('帶你走：開盤前、盤中、收盤後照時間切', g('08:59').at === 0 && g('09:00').at === 1 && g('13:29').at === 1 && g('13:30').at === 2 && !!g('10:00', 'ok', true, 0, '2026-12-26').rest);

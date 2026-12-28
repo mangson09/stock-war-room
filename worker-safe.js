@@ -6,7 +6,7 @@
  * 這一版不做的：不發任何停損、減碼、開盤、雷達提醒；不收掃描結果；不能改持倉、掛單表，也不能還原。原本的資料完全不動，只寫自己的兩個紀錄（safeMode、safeNotice）。
  * 不開新倉、不加碼的限制寫死在這裡，任何設定都不能解除。
  */
-const VERSION = 'safe-2026-12-27a';
+const VERSION = 'safe-2026-12-28b';
 const NOTE = '戰情室在安全模式：自動提醒全部停用，資料只能看和下載備份，不能修改';
 
 // 只轉抓這些網站的這些路徑
@@ -236,10 +236,10 @@ function cleanData(D) {
     for (const k of ['trailOn', 'broke', 'expire', 'expireTomorrow', 'zero']) if (typeof x[k] === 'boolean') o[k] = x[k];
     if (x.split && x.split.s > 0 && day.test(x.split.d || '')) o.split = { d: x.split.d, s: Number(x.split.s) };
     // 逐日紀錄、天數待核、你確認過的紀錄
-    if (/^\d{4}-\d\d-\d\d:[tzhu-]{1,2000}$/.test(x.dl || '')) o.dl = x.dl;
+    if (/^\d{4}-\d\d-\d\d:[tzhux-]{1,2000}$/.test(x.dl || '')) o.dl = x.dl;
     if (typeof x.dchk === 'string' && x.dchk) o.dchk = x.dchk.slice(0, 100);
     const W = x.dprop, K = x.dok, whole = (...L) => L.every(v => Number.isInteger(v) && v >= 0);
-    if (W && day.test(W.on || '') && whole(W.days, W.skip, W.unk)) o.dprop = { on: W.on, days: W.days, skip: W.skip, unk: W.unk, dl: String(W.dl || '').slice(0, 2020) };
+    if (W && day.test(W.on || '') && whole(W.days, W.skip, W.unk)) o.dprop = { on: W.on, days: W.days, skip: W.skip, unk: W.unk, dl: String(W.dl || '').slice(0, 2020), ...Object.fromEntries(['v', 'pv', 'b', 'ev'].filter(k => typeof W[k] === 'string').map(k => [k, W[k].slice(0, 2000)])) };
     if (K && whole(K.from, K.to)) o.dok = { at: String(K.at || '').slice(0, 30), why: String(K.why || '').slice(0, 100), from: K.from, was: String(K.was || '').slice(0, 10), to: K.to };
     if (sold) { if (!day.test(x.sellDate || '')) bad('賣出日期格式不對'); o.sellDate = x.sellDate; o.why = String(x.why || '').slice(0, 20); }
     return o;

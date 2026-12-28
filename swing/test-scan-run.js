@@ -75,6 +75,10 @@ const chart = () => { const ts = [], q = { open: [], high: [], low: [], close: [
   // 版本對不上（一邊還沒更新、Worker 退回舊版）：掃描不算也不送；Worker 說的格式跟掃描不同就停
   { const f0 = W.default.fetch, as = v => async (q, e, c) => { const x = await f0(q, e, c); if (!new URL(q.url).pathname.endsWith('/state')) return x; const j = await x.json(); if (v === undefined) delete j.scanFmt; else j.scanFmt = v; return new Response(JSON.stringify(j)); }, no = [];
     for (const v of [undefined, 1, 2, 4, '3']) { E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.full = true; const b = JSON.stringify(E.kv.swing); W.default.fetch = as(v); r = await scan(E); W.default.fetch = f0; if (r.code !== 1 || !/版本對不上/.test(r.log) || JSON.stringify(E.kv.swing) !== b || E.sent.length) no.push([v, r]); } ok('新掃描遇到舊 Worker（沒寫格式、格式不同，5 種）：不掃描、不送、工作顯示失敗', !no.length, no); }
+  // 掃描途中換掉 Worker（預檢時還是同一版）：舊版不認得帶編號的網址，整份退回；新掃描送出的網址一定帶編號
+  { const f0 = W.default.fetch; let seen = []; E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [pos()], closed: [], rev: 'r' } }); E.full = true; const b = JSON.stringify(E.kv.swing);
+    W.default.fetch = async (q, e, c) => { const p = new URL(q.url).pathname; if (!/ingest/.test(p)) return f0(q, e, c); seen.push(p); return p === '/swing/ingest' ? f0(q, e, c) : new Response(JSON.stringify({ error: '不支援' }), { status: 404 }); };
+    r = await scan(E); W.default.fetch = f0; ok('掃描途中換回舊 Worker：退回 404，持倉不動、不送，工作顯示失敗，寫明版本對不上', r.code === 1 && /版本對不上，沒有存/.test(r.log) && JSON.stringify(E.kv.swing) === b && !E.sent.length && seen.join() === '/swing/ingest/3', [r, seen]); }
   // 處理帳名單：跟 Worker 拿，照樣算；公開的執行紀錄不印；沒設定、讀不到、舊 Worker 都要講出來
   const NAMES = /900\d|範例/, hold = () => E.kv.swing.scan.hold || [];
   E = mk({ beat: { at: FIX - 60000 }, swing: { positions: [], closed: [], rev: 'r' } }); r = await scan(E);

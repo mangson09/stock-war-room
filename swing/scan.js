@@ -484,9 +484,10 @@ async function main() {
     fs.writeFileSync(process.env.OUT, JSON.stringify(pub, null, 1));
   }
   if (KEY) {
-    const r = await fetch(WORKER + '/swing/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
+    // 網址帶格式編號：掃描途中 Worker 換回舊版的話，舊版不認得這個網址，會回 404，整份不存
+    const r = await fetch(WORKER + '/swing/ingest/' + SCAN_FMT, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(out) });
     const a = await r.json().catch(() => ({}));
-    console.log('送到 Worker：HTTP', r.status, a.kept ? '已經有合格的結果，這份缺資料，沒有存' : a.old ? '版本對不上，沒有存' : a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
+    console.log('送到 Worker：HTTP', r.status, a.kept ? '已經有合格的結果，這份缺資料，沒有存' : a.old || r.status === 404 ? '版本對不上，沒有存' : a.stale ? '這份比較舊，沒有存' : a.locked ? 'Worker 停用中，沒有存' : a.saved ? `已存好；${a.sent ? '推播平台已接受' : a.note || a.push || '沒有推播'}` : a.sent ? '已存好，已推播' : a.ok ? '已存好，沒有推播' : '沒有存');
     if (!r.ok) process.exitCode = 1;
   }
 }

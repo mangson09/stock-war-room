@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-28-d7';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-28-d8';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -160,9 +160,10 @@
       add(!merged ? 'unknown' : !s.ver ? 'unknown' : merged === s.ver ? 'ok' : 'bad', 'Worker 版本', !s.ver ? '線上是舊版，沒有版本號' : `線上 ${s.ver}${!merged ? '，查不到已合併的版本，未確認是不是同一版' : merged === s.ver ? '，跟已合併的一樣' : `，已合併的是 ${merged}，還沒貼到 Cloudflare`}`);
       const sc = s.scan, g = scanGaps(sc);
       add(!sc ? 'unknown' : g.length ? 'bad' : sc.universe && sc.universe.want ? 'ok' : 'unknown', '收盤掃描', !sc ? '還沒有掃描結果' : `${md(sc.date)} 的資料${sc.made ? `，${hm(Date.parse(sc.made))} 算好` : ''}，${g.length ? '不完整：' + g.join('；') : sc.universe && sc.universe.want ? `${sc.universe.fresh} / ${sc.universe.want} 檔有當天資料` : '沒有完整度紀錄，未確認'}`);
+      if (s.runsBad) add('unknown', '開市和休市的紀錄', '讀不到，不能確認最近每一天的結果，持有天數也會先待核');
       if (s.runs) {
         const day = new Date(now + 8 * 3600e3).toISOString().slice(0, 10), r = s.runs.find(x => x.d === day), due = Date.parse(day + 'T15:15:00+08:00'), q = root.STATES.runScore(s.runs, now), t = x => hm(x).slice(6);
-        const wd = new Date(now + 8 * 3600e3).getUTCDay() % 6, today = !wd || now < due - 35 * 60000 ? ['info', '今天的掃描 14:40 開始'] : !r ? [now >= due ? 'bad' : 'unknown', '今天沒有觸發紀錄'] : r.man && r.day !== 'open' ? ['ok', '你確認過今天休市'] : r.ok ? [r.ok < due ? 'ok' : 'bad', `今天 ${t(r.ok)} 推播平台接受合格的收盤整理${r.ok < due ? '' : '，比 15:15 晚'}`] : r.calc ? [now >= due ? 'bad' : 'unknown', `今天 ${t(r.calc)} 算好合格的結果，但還不能確認有送到`] : r.miss ? ['bad', '今天的結果缺資料'] : now >= due ? ['bad', '今天還沒有結果'] : ['info', '今天的掃描進行中'];
+        const wd = new Date(now + 8 * 3600e3).getUTCDay() % 6, today = !wd || now < due - 35 * 60000 ? ['info', '今天的掃描 14:40 開始'] : !r ? [now >= due ? 'bad' : 'unknown', '今天沒有觸發紀錄'] : r.man && r.day !== 'open' ? ['ok', '你確認過今天休市'] : r.ok ? [r.ok < due ? 'ok' : 'bad', `今天 ${t(r.ok)} 推播平台接受合格的收盤整理${r.ok < due ? '' : '，比 15:15 晚'}`] : r.okWas && !r.calc ? ['bad', `今天 ${t(r.okWas)} 送到的那一份，後來開市或休市的依據改過，不再算合格，要重新掃描`] : r.calc ? [now >= due ? 'bad' : 'unknown', `今天 ${t(r.calc)} 算好合格的結果，但還不能確認有送到`] : r.miss ? ['bad', '今天的結果缺資料'] : now >= due ? ['bad', '今天還沒有結果'] : ['info', '今天的掃描進行中'];
         // 準時成績記的是「那時候送到的那一版」；現在存的不是那一版、或持倉後來改過，要分開講
         const sent = r && r.ok && r.okv, now2 = sc && sc.date === day ? (s.okNow === false && sc.okAt ? '。送出之後持倉有改過，現在的結果不能再當成合格，要重新算' : s.okNow === false ? '。現在存的那一份缺資料，要重新算' : sent && sc.rid && sc.rid !== r.okv ? '。送出之後結果又更新過，現在的內容以波段帳頁為準' : '') : '';
         if (now2 && s.okNow === false && today[0] === 'ok') today[0] = 'bad';
@@ -172,8 +173,13 @@
         add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個平日（確認有開盤 ${q.open} 天${q.unk ? `、不能確認是不是休市 ${q.unk} 天` : ''}${q.gap ? `、沒有紀錄 ${q.gap} 天` : ''}）：15:15 前有明確通知 ${q.told} 天（包含延遲和缺資料的警告），15:15 前送到合格結果 ${q.ok} 天` : ''}`);
         if (r && r.over) add('info', md(day), `你在 ${t(r.over.man)} 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤，提醒和掃描照常`);
         if (r && r.old) add('bad', '收盤掃描的版本', '掃描程式和 Worker 的版本對不上，今天送來的結果沒有收。兩邊要更新到同一版');
-        for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day).slice(-5)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消', off: x.d, undo: true });
-        for (const x of q.days.filter(x => x.st !== 'open')) L.push({ level: 'unknown', name: md(x.d), text: x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市', off: x.d });
+        for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消（取消之後，靠它算的天數會變成待核）', off: x.d, undo: true });
+        const hurt = d => { const n = (s.positions || []).filter(p => p.dchk && p.dchk.includes(md(d))).map(p => p.name); return n.length ? `。等這一天的依據：${n.join('、')}的持有天數` : ''; };
+        for (const x of q.days.filter(x => x.st !== 'open')) L.push({ level: 'unknown', name: md(x.d), text: (x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市') + hurt(x.d), off: x.d });
+        // 持倉在等某個平日的依據，那天卻不在上面（比較久以前，或沒有觸發紀錄）：一樣給按鈕，不然沒有地方可以確認
+        const full = m => { const y = +day.slice(0, 4), k = `${m[1]}-${m[2]}`; return `${`${y}-${k}` > day ? y - 1 : y}-${k}`; }, near = d => Date.parse(day) - Date.parse(d) <= 45 * 864e5;
+        const wait = (s.positions || []).map(p => String(p.dchk || '').match(/^(\d\d)\/(\d\d) .*(也沒有確認過休市|休市確認取消了|那次確認已經取消)/)).filter(m => m && (near(full(m)) || !m[3].startsWith('也'))).map(full);      // 取消過的，超過 45 天也能重新確認
+        for (const d of [...new Set(wait)].sort()) if (!L.some(x => x.off === d)) L.push({ level: 'unknown', name: md(d), text: '不能確認這一天是不是休市' + hurt(d), off: d });
       }
       if ('canAsk' in s && !s.canAsk) add('bad', '主動觸發', 'Cloudflare 沒有設定 GH_TOKEN，Worker 不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程（可能晚好幾個小時）');
       if (s.editLost && s.editLost.length) add('bad', '波段帳的修改', `${s.editLost.map(x => `${hm(x.at)} 的${{ buy: '已買', sell: '已賣', edit: '修改', delete: '刪除' }[x.do] || '修改'}（${x.name} ${x.code}）`).join('、')}可能沒有存進去，請到波段帳頁看一次，沒有的話重新按`);

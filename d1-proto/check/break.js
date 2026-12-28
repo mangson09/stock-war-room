@@ -1,6 +1,7 @@
 // 改壞測試：故意拿掉一條保護，測試一定要變紅。沒變紅 = 那條保護沒有被測到
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 const B = [      // [拿掉什麼, 檔案, 原本, 改成, 跑哪幾項, [預期變紅的斷言編號, 名稱]]
   // 版本、輪次、狀態
   ['不檢查版本', 'schema.js', "WHEN s.rev <> NEW.base OR s.op <> NEW.baseOp THEN RAISE(ABORT, 'D1P:stale')", '', '2.2', ['2.2#1', '拿舊版本插入']],
@@ -214,7 +215,7 @@ const B = [      // [拿掉什麼, 檔案, 原本, 改成, 跑哪幾項, [預期
   ["重建時可以有時間沒有結果", 'schema.js', "  CHECK ((result IS NULL) = (doneAt IS NULL)),\n", "", '14.10', ["14.10#11", "不靠程式，直接放：有時間沒有結果"]],
   ["領到資格卻沒有自動寫送出紀錄", 'schema.js', "AFTER UPDATE ON outbox WHEN NEW.status = 'sending' AND OLD.status <> 'sending'", "AFTER UPDATE ON outbox WHEN 0", '14.9', ["14.9#1", "搶著送：一次"]],
   ["備份不查送出證據", 'store.js', "bad('有通知跟送出紀錄對不起來')", "0", '14.10', ["14.10#1", "備份裡已送的沒有送出紀錄"]],
-  ["重建時資料庫不查送出證據", 'schema.js', "OR EXISTS (SELECT 1 FROM outbox o WHERE NOT COALESCE(CASE", "OR EXISTS (SELECT 1 FROM outbox o WHERE 0 AND NOT COALESCE(CASE", '14.10', ["14.10#8", "不靠程式，直接放：沒有送出紀錄"]],
+  ["重建時資料庫不查送出證據", 'schema.js', "OR EXISTS (SELECT 1 FROM outbox o WHERE NOT COALESCE(CASE", "OR EXISTS (SELECT 1 FROM outbox o WHERE 0 AND NOT COALESCE(CASE", '14.10', ["14.10#9", "不靠程式，直接放：時間不同"]],
   ["全新的資料庫可以先塞歷史", 'schema.js', "    OR (NEW.rev = 0 AND (EXISTS (SELECT 1 FROM outbox) OR EXISTS (SELECT 1 FROM tries)))\n", "", '14.11', ["14.11#2", "主要紀錄建不起來"]],
   ["通知還在，送出紀錄就能刪", 'schema.js', " OR EXISTS (SELECT 1 FROM outbox WHERE id = OLD.id) THEN", " THEN", '14.12', ["14.12#1", "直接刪送出紀錄"]],
   ["清理時先刪送出紀錄", 'store.js', " AND NOT EXISTS (SELECT 1 FROM outbox WHERE id = tries.id)", "", '14.12', ["14.12#2", "清理有做完"]],
@@ -281,7 +282,7 @@ const B = [      // [拿掉什麼, 檔案, 原本, 改成, 跑哪幾項, [預期
 //   而且指定編號的那一個斷言沒過。別的斷言變紅、只有例外、輸出斷掉，都不算
 //   每個欄位的型別也要對：斷言的 ok 一定是 true 或 false，跑完一定是 true。缺欄位、空值、文字都算輸出不完整，不能當成「沒過」
 //   正常對照還要跟固定的基準清單（list.json）一樣，免得兩邊一起少一條、互相比也看不出來
-const child = (only, p) => new Promise(f => { let t = '', err = ''; const c = spawn(process.execPath, [new URL('test.js', import.meta.url).pathname], { env: { ...process.env, ONLY: only, JOBS: '1', OUT: '1', PATCH: JSON.stringify(p) } }); c.stdout.on('data', d => (t += d)); c.stderr.on('data', d => (err += d)); c.on('close', (code, signal) => { let j = null; try { j = JSON.parse(t); } catch (e) {} f({ code, signal, j, err: err.slice(0, 200) }); }); });
+const child = (only, p) => new Promise(f => { const t0 = Date.now(); let t = '', err = ''; const c = spawn(process.execPath, [new URL('test.js', import.meta.url).pathname], { env: { ...process.env, ONLY: only, JOBS: '1', OUT: '1', PATCH: JSON.stringify(p) } }); c.stdout.on('data', d => (t += d)); c.stderr.on('data', d => (err += d)); c.on('close', (code, signal) => { let j = null; try { j = JSON.parse(t); } catch (e) {} f({ code, signal, j, err, out: t, ms: Date.now() - t0 }); }); });
 // 一份輸出自己的毛病：缺欄位、型別不對、沒跑完、重複、數目或代碼跟自己說的不合
 const text = x => typeof x === 'string' && x !== '';
 const flaw = r => {
@@ -317,6 +318,11 @@ const FIXED = JSON.parse(readFileSync(new URL('list.json', import.meta.url), 'ut
 const want = process.env.ONLY && process.env.ONLY.split(',').map(Number), job = async (L, f, n = 4) => { const Q = [...L]; await Promise.all(Array.from({ length: n }, async () => { for (let x; (x = Q.shift());) await f(x); })); };
 const rows = B.map((b, i) => [i, b]).filter(([i]) => !want || want.includes(i)), base = new Map(), out = [];
 await job([...new Set(rows.map(([, b]) => b[4]))], async o => base.set(o, await child(o, {})));
+// 正常對照失敗：這一輪就是不通過，不會重跑一次把它蓋掉。原始輸出整份存檔，並列出是哪幾條斷言、停在哪一步、結束代碼、錯誤輸出
+//   另外單獨再跑一次，只用來診斷是不是忙碌造成的，不影響判定
+const sick = [...base].filter(([, r]) => r.code !== 0 || r.signal || !r.j || flaw(r) || r.j.broken.length || r.j.all.some(x => x.ok !== true)), KEEP = process.env.KEEP || tmpdir() + '/d1-break-' + process.pid;
+for (const [only, r] of sick) { mkdirSync(KEEP, { recursive: true }); r.solo = await child(only, {}); for (const [w, x] of [['full', r], ['solo', r.solo]]) writeFileSync(`${KEEP}/${only.replace(/,/g, '+')}-${w}.json`, JSON.stringify({ only, code: x.code, signal: x.signal, ms: x.ms, stdout: x.out, stderr: x.err }, null, 1)); }
+const tell = ([only, r]) => [`對照失敗 ${only}：結束代碼 ${r.code}，中斷 ${r.signal || '無'}，${r.ms} 毫秒；單獨再跑一次：結束代碼 ${r.solo.code}，${r.solo.ms} 毫秒`, ...((r.j && r.j.all) || []).filter(x => !x.ok).map(x => `  沒過 ${x.id} ${x.what}（開始後 ${x.ms} 毫秒）：得到 ${x.got}，應該是 ${x.need}`), ...((r.j && r.j.broken) || []).map(x => `  例外 ${x.test}：${x.error}`), ...((r.j && r.j.ran) || []).filter(x => (x.gates || []).length).map(x => `  還停著或等太久：${x.test} ${JSON.stringify(x.gates)}`), ...(r.j ? [] : ['  輸出不完整：' + r.out.slice(-300)]), ...(r.err ? ['  錯誤輸出：' + r.err.slice(0, 1000)] : []), `  原始輸出：${KEEP}/${only.replace(/,/g, '+')}-full.json`].join('\n');
 await job(rows, async ([i, [n, file, a, b, only, hit]]) => {
   const F = [].concat(file), P = {}; [].concat(a).forEach((x, k) => (P[F[k] || F[0]] ||= []).push([x, [].concat(b)[k]]));      // 檔案也可以是一串：兩層防線要一起拿掉才看得出來
   const r = await child(only, P), g = base.get(only);
@@ -340,6 +346,10 @@ const SELF = [['真的抓到', R([a1, a2]), G0, H, true], ['順序不同也算',
   ['對照代碼 1', R([a1, a2]), G([up(a1), a2], { code: 1 }, { code: 1 }), H], ['對照被砍掉', R([a1, a2]), { ...G0, signal: 'SIGKILL' }, H], ['對照有紅的但代碼寫 0', R([a1, a2]), G([a1, a2]), H], ['對照缺 ok', R([a1, a2]), G([up(a1), cut(a2, 'ok')]), H], ['對照 ok 是文字', R([a1, a2]), G([{ ...a1, ok: 'true' }, a2]), H], ['對照重複', R([a1, a2]), G([up(a1), a2, a2]), H], ['對照沒跑完', R([a1, a2]), G([up(a1), a2], ran('false')), H], ['對照有例外', R([a1, a2]), G([up(a1), a2], { broken: bad }), H], ['沒有對照', R([a1, a2]), null, H],
   ['兩邊一起少同一條', R([a1]), G([up(a1)]), H], ['兩邊一起換掉名稱', R([a1, { ...a2, what: 'q' }]), G([up(a1), { ...a2, what: 'q' }]), H], ['兩邊一起多一條', R([a1, a2, { id: '1#3', what: 'q', ok: true }]), G([up(a1), a2, { id: '1#3', what: 'q', ok: true }]), H], ['基準清單沒有這一項', R([a1, a2]), G0, H, false, { '2 u': ['z'] }], ['沒有基準清單', R([a1, a2]), G0, H, false, null]];
 const self = SELF.filter(([, r, b, h, yes, l]) => (judge(r, b, h, l === undefined ? L0 : l, '1') === '') !== !!yes).map(x => x[0]);
+// 暫停點等太久自己走掉，一定要算測具出錯（代碼 2），不能變成「斷言沒過」（代碼 1）。把等待上限改成很短，真的跑一次
+const rig = want ? null : await child('9.11', { 'lab.js': [['i < 6000', 'i < 3']] }), rigOk = !rig || (rig.code === 2 && !!rig.j && rig.j.broken.some(x => /等太久沒有放行/.test(x.error)));
 if (process.env.V) { console.log('| # | 改壞什麼 | 跑哪項 | 對照代碼 | 改壞後代碼 | 中斷 | 指定的斷言 | 紅幾個 | 例外 | 判定 | 得到 ≠ 應該 |\n|---|---|---|---|---|---|---|---|---|---|---|'); for (const x of all) console.log(`| ${x.i} | ${x.n} | ${x.only} | ${x.base} | ${x.code} | ${x.signal || '無'} | ${x.id} ${x.what} | ${x.red} | ${x.odd} | ${x.why || '抓到'} | ${x.got.replace(/\|/g, '／')} |`); }
 else for (const x of miss) console.log(`${x.i} ${x.n}｜${x.why}｜${x.id} ${x.what}`);
-console.log(`\n改壞 ${all.length} 種，抓到 ${all.length - miss.length}；判定程式自己的 ${SELF.length} 個正反例${self.length ? '不對：' + self.join('、') : '都對'}`); process.exit(miss.length || self.length ? 1 : 0);
+for (const x of sick) console.log('\n' + tell(x));
+console.log(`\n正常對照 ${base.size} 組，失敗 ${sick.length} 組，最久 ${Math.max(...[...base.values()].map(r => r.ms))} 毫秒${rig ? `；暫停點等太久${rigOk ? '會' : '不會'}被算成測具出錯（代碼 ${rig.code}）` : ''}`);
+console.log(`改壞 ${all.length} 種，抓到 ${all.length - miss.length}；判定程式自己的 ${SELF.length} 個正反例${self.length ? '不對：' + self.join('、') : '都對'}`); process.exit(miss.length || self.length || sick.length || !rigOk ? 1 : 0);

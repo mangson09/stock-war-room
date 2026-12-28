@@ -1,0 +1,21 @@
+# 研究用：只在這個分支執行，查 15 分推播對不起來的原因
+name: 查 15 分推播
+on:
+  push:
+    branches: [claude/project-thread-ic96mj]
+    paths: [diag-15m/run.py]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          FUGLE_KEY: ${{ secrets.FUGLE_KEY }}
+        run: python3 diag-15m/run.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add -f diag-15m/result.txt && git commit -m "15 分重算結果 [skip ci]" && git push

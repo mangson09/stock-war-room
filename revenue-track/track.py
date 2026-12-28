@@ -80,6 +80,19 @@ def bars(r):
     m = r['meta']; t = m.get('regularMarketTime'); p = m.get('regularMarketPrice'); v = m.get('regularMarketVolume')
     if t and p and v and day(t) not in o and datetime.fromtimestamp(t, TW).strftime('%H:%M') >= '13:25': o[day(t)] = (None, m.get('regularMarketDayHigh') or p, m.get('regularMarketDayLow') or p, p, p, v)
     return o
+def first5(sym, d):
+    """09:00 到未滿 09:05 的成交。先用 1 分線，抓不到再用 5 分線。None＝這天的資料抓不到；avg 是 None＝有資料但這 5 分鐘沒有成交。
+    Yahoo 沒有成交金額：均價＝每根（高＋低＋收）÷3 按量加權；value、most＝全用最低價、最高價算的金額下限與上限"""
+    t0 = int(datetime.fromisoformat(d).replace(tzinfo=TW).timestamp())
+    for iv in ('1m', '5m'):
+        try:
+            b = get(f'https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={iv}&period1={t0}&period2={t0 + 86400}&includePrePost=false', tries=2); r = json.loads(b)['chart']['result'][0]; q = r['indicators']['quote'][0]
+            x = [(ts, *(q[k][i] for k in ('high', 'low', 'close', 'volume'))) for i, ts in enumerate(r.get('timestamp') or []) if day(ts) == d and q['close'][i]]
+        except Exception as e: print('分線', iv, sym, d, e); continue
+        if not x: continue
+        w = [y for y in x if 9 * 3600 <= y[0] - t0 < 9 * 3600 + 300 and y[4]]; vol = sum(y[4] for y in w)
+        if not vol: return dict(avg=None, bar=iv, value=0, most=0, shares=0)
+        return dict(avg=round(sum((y[1] + y[2] + y[3]) / 3 * y[4] for y in w) / vol, 3), bar=iv, low=round(min(y[2] for y in w), 3), high=round(max(y[1] for y in w), 3), shares=int(vol), value=int(sum(y[2] * y[4] for y in w)), most=int(sum(y[1] * y[4] for y in w)), day_shares=int(sum(y[4] or 0 for y in x)))
 def index_tr(asof, months=16):
     y, m = int(asof[:4]), int(asof[5:7]); o = {}
     for _ in range(months):
@@ -113,6 +126,15 @@ def make_list(P, tr, D0, codes, names, cur, ly, feb):
     j = pick(z2, g2, P.C[:k + 1], P.V[:k + 1], P.RAW[:k + 1]); td = [tr[d] for d in P.cal[k - 199:k + 1]]
     return dict(gate=bool(tr[D0] > np.mean(td)), index=tr[D0], ma200=round(float(np.mean(td)), 2), qualified=len(j),
                 list=[dict(code=P.codes[q], name=names.get(P.codes[q], P.codes[q]), z=round(float(z2[q]), 2), yoy=round(float(yoy[m[q]]), 4), close=float(P.RAW[k, q])) for q in j[:N + SPARE]])
+def snapshot(c, P, k, need, codes, cur, ly, z, yoy):
+    """開盤前看到的輸入值：每一檔營收合格的股票，之後可以拿來核對排名"""
+    os.makedirs(f'{HERE}/snap', exist_ok=True); o = {}
+    for q, code in enumerate(codes):
+        j = P.at.get(code)
+        if code not in need or j is None: continue
+        x = P.C[:k + 1, j]; f = lambda v, n: None if np.isnan(v) else round(float(v), n)
+        o[code] = dict(rev=cur[-1, q], last_year=ly[-1, q], z=f(z[q], 4), yoy=f(yoy[q], 4), close=f(P.RAW[k, j], 2), turnover20=int(P.V[max(0, k - 19):k + 1, j].sum() / 20), days=int((~np.isnan(x)).sum()), ema20=f(ema(x, 20)[-1], 5), ema60=f(ema(x, 60)[-1], 5))
+    json.dump(dict(month=c['month'], D0=c['D0'], stocks=o), open(f"{HERE}/snap/{'test-' if c.get('test') else ''}{c['month']}.json", 'w'), indent=0)
 def settle(st, P, tr, five):
     """補記買進、賣出。已經結清的不再改"""
     cal = P.cal; last = len(cal) - 1; busy = []                     # busy：(代號, 賣出日索引)
@@ -141,22 +163,23 @@ def settle(st, P, tr, five):
             if j is None: b['note'] = '這次抓不到股價'; continue
             if 'first5' not in b:
                 f = five(b['code'], cal[e])
-                if f: b['first5'] = f; b['first5_gap'] = round(f['avg'] / b['open'] - 1, 4)
+                if f and f.get('avg'): b['first5'] = f; b['first5_gap'] = round(f['avg'] / b['open'] - 1, 4)
             if e + 1 <= last and 'late_open' not in b and P.O[e + 1, j] > 0: b['late_open'] = float(P.RO[e + 1, j]); b['late_locked'] = bool(limit_up(1 + P.G[e + 1, j], 1))
             x = leave(e, j)
             if x:
                 b.update(sell_date=cal[x], sell_open=float(P.RO[x, j]), ret=round(ret(j, e, x), 4)); b.pop('unsold', None)
-                if 'sell_first5' not in b and (f := five(b['code'], cal[x])): b['sell_first5'] = f
+                if 'sell_first5' not in b and (f := five(b['code'], cal[x])) and f.get('avg'): b['sell_first5'] = f
             elif e + HOLD <= last: b['unsold'] = f"{cal[last]} {'停牌或沒有成交' if not P.O[last, j] > 0 else '開盤跌停'}，還沒賣掉"
             y = leave(e + 1, j)
-            if y and P.O[e + 1, j] > 0: b['late_ret'] = round(ret(j, e + 1, y), 4)
+            if y and P.O[e + 1, j] > 0 and not b.get('late_locked'): b['late_ret'] = round(ret(j, e + 1, y), 4)
             i = min(last, x or last); w = P.C[:i + 1, j]; w = w[~np.isnan(w)]; b['now'] = round(float(w[-1] * (1 - SELL) / P.O[e, j] / (1 + BUY) - 1), 4)
         for key, o in (('bench', 0), ('late_bench', 1)):              # 大盤：買進前一天收盤到 20 個交易日後收盤前一天，和持股同天數
             if e + o + HOLD <= last: c[key] = round(tr[cal[e + o + HOLD - 1]] / tr[cal[e + o - 1]] - 1, 4)
-        c['done'] = bool(c['buys']) and all(b.get('sell_date') and ('late_ret' in b or 'late_open' not in b) for b in c['buys']) and 'late_bench' in c or not c['buys']
+        c['done'] = bool(c['buys']) and all(b.get('sell_date') and ('late_ret' in b or 'late_open' not in b or b.get('late_locked')) for b in c['buys']) and 'late_bench' in c or not c['buys']
         busy += [(b['code'], b['sell_date']) for b in c['buys']]
 
-LOT, SHARE = 100_000, .05                                            # 試算每檔 10 萬元，不超過前 5 分鐘成交金額的 5%
+NEED = 2_000_000                                                    # 試算每檔 10 萬元，不超過前 5 分鐘成交金額的 5%
+ETF = (1 - .002925) / (1 + .001925)                                 # 大盤用 ETF 代理成本，期初買、期末賣各一次（C04 第四節）
 def verify(st, P, tr, five):
     """可核對帳：只算開盤前凍結的第 1～10 名，不遞補；買取開盤與前 5 分鐘均價較貴的，賣取較便宜的。
     每日淨值存在 st['book']，只往後加，不回頭改。"""
@@ -177,7 +200,8 @@ def verify(st, P, tr, five):
         gone = [code for code in pos if code not in P.at]
         if gone: B['wait'] = f"{'、'.join(gone)} 抓不到股價"; return
         c = by.get(i); c = None if c and c.get('late') else c; F = {}
-        due = [code for code in pos if i >= cal.index(pos[code]['buy_date']) + HOLD]
+        age = {code: i - cal.index(pos[code]['buy_date']) for code in pos}; due = [code for code in pos if age[code] >= HOLD]
+        planned = N - sum(a != HOLD for a in age.values()); fail = 0  # 開盤前就能分配的名額：空位，加上今天剛好到期的；逾期沒賣掉的舊倉照樣占位，當天賣掉也不回填
         # 要用到的 5 分線先全部抓好；沒抓到就停在前一天，下次再補，太久都補不到才往下走
         ask = [(code, 5) for code in due if traded(i, P.at[code]) and not limit_dn(1 + P.G[i, P.at[code]], 1)]
         if c and c['gate']: ask += [(x['code'], 20) for x in c['list'][:N] if traded(i, P.at.get(x['code'])) and not limit_up(1 + P.G[i, P.at[x['code']]], 1)]
@@ -189,24 +213,26 @@ def verify(st, P, tr, five):
         for code in due:
             q, j, r = pos[code], P.at[code], rec(code)
             why = '停牌或沒有成交' if not traded(i, j) else '開盤跌停' if limit_dn(1 + P.G[i, j], 1) else None
-            if why: r['unsold'] = f'{cal[i]} {why}，還沒賣掉'; continue
-            f = F[code]; v = min(P.RO[i, j], f.get('avg', P.RO[i, j])); got = q['value'] * adj(i, j, v) / mark[code] * (1 - SELL)
+            if why: r['unsold'] = f'{cal[i]} {why}，還沒賣掉'; fail += age[code] == HOLD; continue
+            f = F[code]; v = min(P.RO[i, j], f.get('avg') or P.RO[i, j]); got = q['value'] * adj(i, j, v) / mark[code] * (1 - SELL)
             B['cash'] += got; r.update(sell_date=cal[i], sell=round(float(v), 3), sell_first5=f or None, ret=round(float(got / q['cost'] - 1), 4)); r.pop('unsold', None); del pos[code]
-            if not f: r['note'] = '賣出日沒有 5 分線，用開盤價'
+            if not f.get('avg'): r['note'] = '賣出日前 5 分鐘資料缺，暫用開盤價，待核'; r['unsure'] = True
+            elif f['value'] < NEED: r['note'] = f"賣出日前 5 分鐘約成交 {f['value'] / 1e4:,.0f} 萬元，不到 200 萬，賣價可能偏好"
         if c and not c['gate']: c['check'] = []; c['check_note'] = '大盤條件沒過，買 0 檔，全部現金'
         elif c:
-            c['check'] = []; free = N - len(pos); c['slots'] = free
+            c['check'] = []; free = planned; c['slots'] = planned; real = planned - fail
             for rk, x in enumerate(c['list'][:N], 1):
                 code, j = x['code'], P.at.get(x['code']); r = dict(rank=rk, code=code, name=x['name']); c['check'].append(r)
                 if code in pos: r.update(status='沒買', why='已持有'); continue
                 if free == 0: r.update(status='沒買', why='沒有空位'); continue
                 free -= 1; f = F.get(code) or {}                    # 沒買到也占一個位置，留現金，不遞補
+                if planned - free > real: r.update(status='沒買到', why='舊倉今天賣不掉，沒有空位'); continue
                 if j is None: r.update(status='無法核實', why='抓不到股價'); continue
                 if not traded(i, j): r.update(status='沒買到', why='沒有開盤成交'); continue
                 if limit_up(1 + P.G[i, j], 1): r.update(status='沒買到', why='開盤漲停'); continue
-                if f.get('time') != '09:00': r.update(status='無法核實', why='沒有開盤前 5 分鐘的成交資料'); continue
+                if not f.get('avg'): r.update(status='無法核實', why='沒有開盤前 5 分鐘的成交資料'); continue
                 r['first5'] = f
-                if f['value'] * SHARE < LOT: r.update(status='無法核實', why=f"前 5 分鐘只成交 {f['value'] / 1e4:.0f} 萬元"); continue
+                if f['value'] < NEED: r.update(**(dict(status='沒買到', why=f"前 5 分鐘最多成交 {f['most'] / 1e4:,.0f} 萬元，不到 200 萬") if f['most'] < NEED else dict(status='無法核實', why='前 5 分鐘成交金額落在 200 萬元上下，無法確認'))); continue
                 cost = min(size, B['cash']); v = max(P.RO[i, j], f['avg'])
                 if cost <= 0: r.update(status='沒買到', why='現金不足'); continue
                 B['cash'] -= cost; r.update(status='買到', buy_date=cal[i], buy=round(float(v), 3)); pos[code] = dict(buy_date=cal[i], cost=cost, value=cost / (1 + BUY)); mark[code] = adj(i, j, v)
@@ -215,11 +241,11 @@ def verify(st, P, tr, five):
             if P.C[i, j] > 0: q['value'] = float(q['value'] * P.C[i, j] / mark[code]); mark[code] = P.C[i, j]
             rec(code)['now'] = round(q['value'] * (1 - SELL) / q['cost'] - 1, 4)
             if (i, j) in P.fix: rec(code)['note'] = f'{cal[i]} 價格跳動超過漲跌幅（可能減資或分割），待核'
-        B['cash'] = float(B['cash']); B['nav'].append([cal[i], B['cash'] + sum(q['value'] for q in pos.values()), tr[cal[i]]]); B['date'] = cal[i]
+        B['cash'] = float(B['cash']); B['nav'].append([cal[i], B['cash'] + sum(q['value'] for q in pos.values()) * (1 - SELL), tr[cal[i]]]); B['date'] = cal[i]      # 未賣的先預留賣出成本
 def book_stats(B, starts=()):
     """starts：每一批的公布截止日，用來數「單期 5% 以上」。大盤同一天開始、同一天結束，扣一次買賣成本"""
     v = np.array([x[1] for x in B['nav']]); m = np.array([x[2] for x in B['nav']]); g = np.r_[0, v[1:] / v[:-1] - 1]; h = np.r_[0, m[1:] / m[:-1] - 1]; o = []; days = [x[0] for x in B['nav']]
-    dd = lambda x: float((x / np.maximum.accumulate(x) - 1).min()); cut = sorted({days.index(d) for d in starts if d in days}); fee = 1 - (1 - SELL) / (1 + BUY)
+    dd = lambda x: float((x / np.maximum.accumulate(x) - 1).min()); cut = sorted({days.index(d) for d in starts if d in days}); fee = 1 - ETF
     for cap, w, k in ((10, .31, .13), (15, .48, .20), (20, .66, .28), (30, 1., .45)):
         a, b = np.cumprod(1 + w * g), np.cumprod(1 + k * h); big = sum(a[y] / a[x] - 1 >= .05 for x, y in zip(cut, cut[1:]))
         o.append((cap, w, float(a[-1] - 1), dd(a), int(big), k, float(b[-1] * (1 - k * fee) - 1), dd(b)))
@@ -231,21 +257,31 @@ def checks(co, B):
         if q not in have or have[q].get('late'): bad.append(q)
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     r = [x for c in co for x in c.get('check', []) if x.get('why') not in ('已持有', '沒有空位')]; got = [x for x in r if x['status'] == '買到']; closed = sum('ret' in x for x in got); batches = sum(any(x['status'] == '買到' for x in c.get('check', [])) for c in co); rate = len(got) / len(r) if r else None; gap = k['ret'] - k['mkt']
-    judge = lambda stop, close: '建議結案' if close else '不升級' if stop else '達標'
-    return dict(enough=batches >= 4 and closed >= 30, batches=batches, closed=closed, rows=[
+    unsure = sum(bool(x.get('unsure')) for x in got) + bool(B.get('wait')); lack = sum(x['status'] == '無法核實' for x in r); full = len(co) >= 6      # 滿 6 批前只報進度，不判定
+    judge = lambda stop, close: '還沒滿 6 批，不判定' if not full else '建議結案' if close else '不升級' if stop else '達標'
+    return dict(enough=batches >= 4 and closed >= 30 and len(co) >= 6 and not unsure, months=len(co), unsure=unsure, batches=batches, closed=closed, rows=[
         ('漏記或遲到的批次', f"{len(bad)} 批{'（' + '、'.join(bad) + '）' if bad else ''}", '不升級，重新累積 6 批' if len(bad) >= 2 else '要說明原因並修正' if bad else '達標'),
-        ('買得到的比例', '—' if rate is None else f'{rate:.0%}（{len(got)}／{len(r)}）', '還沒有資料' if rate is None else judge(rate < .8, rate < .6)),
+        ('買得到的比例', '—' if rate is None else f'{rate:.0%}（{len(got)}／{len(r)}；其中缺證據 {lack} 檔）', '還沒有資料' if rate is None else judge(rate < .8, rate < .6)),
         ('贏大盤多少', f'{gap * 100:+.1f} 個百分點', judge(gap <= 0, gap <= -.15)),
         ('最大回落', f"{-k['dd']:.1%}", judge(k['dd'] < -.2, k['dd'] < -.3))])
 def revised(c):
     """上一批的名單凍結後，營收有沒有被更正；只註記，不重排"""
-    y, m = map(int, c['month'].split('-')); new, _ = fetch_rev(y, m); o = []
+    y, m = map(int, c['month'].split('-')); new, _ = fetch_rev(y, m); o = []; add = []; was = set()
     for mk, v in new.items():
-        f = f'{REV}/{mk}-{y - 1911}-{m}.json'; old = json.load(open(f)) if os.path.exists(f) else {}
+        f = f'{REV}/{mk}-{y - 1911}-{m}.json'; old = json.load(open(f)) if os.path.exists(f) else {}; was |= set(old); add += list(v)
         o += [f"{x['code']} {x['name']}（{old[x['code']][0]:,.0f} → {v[x['code']][0]:,.0f} 千元）" for x in c['list'][:N] if x['code'] in old and x['code'] in v and old[x['code']][0] != v[x['code']][0]]
-    c['revised'] = o
+    c['revised'] = o; c['afterwards'] = sorted(set(add) - was) if was else []
+def is_late(D0, now, last): return last > D0 or (now.strftime('%Y-%m-%d') > D0 and now.hour >= 9 and now.weekday() < 5)
+def seal():
+    """存檔推送前最後一步：凍結時間記「完成」的時間，跨過 09:00 就算遲到"""
+    st = load(); now = datetime.now(TW); new = [c for c in st['cohorts'] if c.pop('fresh', None)]
+    for c in new:
+        c['frozen_at'] = now.strftime('%Y-%m-%d %H:%M')
+        if not c.get('test') and is_late(c['D0'], now, c['D0']): c['late'] = True; print('注意：名單在開盤後才完成')
+    if new: save(st)
+def save(st): json.dump(st, open(f'{HERE}/state.json', 'w'), ensure_ascii=False, indent=1); open(f'{HERE}/紀錄.md', 'w').write(report(st) + '\n')
 def report(st):
-    p = lambda v: '—' if v is None else f'{v * 100:+.1f}%'; L = ['# 營收創新高、抱 20 天：紙上追蹤', '', f"規則：{st['rule']}", '', '只記錄，不下單。報酬已扣手續費、稅、滑價。僅供參考，最終決策由你自己負責。', '', '「36 個月新高」：過去 36 個月裡至少要有 24 個月有資料，和最高值一樣也算；2 月用 1＋2 月合計算年增。前 5 分鐘均價＝那根 5 分線的（高＋低＋收）÷3，是近似值。', '']
+    p = lambda v: '—' if v is None else f'{v * 100:+.1f}%'; L = ['# 營收創新高、抱 20 天：紙上追蹤', '', f"規則：{st['rule']}", '', '只記錄，不下單。報酬已扣手續費、稅、滑價。僅供參考，最終決策由你自己負責。', '', '「36 個月新高」：過去 36 個月裡至少要有 24 個月有資料，和最高值一樣也算；2 月用 1＋2 月合計算年增。前 5 分鐘均價用 09:00～09:04 的 1 分線按成交量加權（太久抓不到 1 分線就用 5 分線），是近似值；成交金額用最低價估，寧可少算。買進日算第 1 天，抱滿 20 個交易日後的下一個開盤賣。', '']
     done = [c for c in st['cohorts'] if c.get('done') and not c.get('test') and not c.get('late') and c['buys']]
     if done:
         a = [b['ret'] for c in done for b in c['buys']]; l = [b['late_ret'] for c in done for b in c['buys'] if 'late_ret' in b]
@@ -253,16 +289,17 @@ def report(st):
     for B, t in ((st.get('book'), ''), (st.get('test_book'), '（測試，不計入成績）')):
         if not B or len(B['nav']) < 2: continue
         co = [c for c in st['cohorts'] if bool(c.get('test')) == bool(t)]; k = book_stats(B, [c['D0'] for c in co]); q = checks(co, B); cl = [r['ret'] for c in co for r in c.get('check', []) if 'ret' in r]
-        L += [f'## 可核對帳{t}', '', '只算開盤前排定的前 10 名，買不到就留現金；買用開盤與前 5 分鐘均價較貴的，賣用較便宜的。要不要往下走，只看這一本。', '', f"- {B['nav'][0][0]} 到 {B['date']}（含還沒賣的估值）：{p(k['ret'])}；同期間含息大盤全部投入 {p(k['mkt'])}；最大回落 {p(k['dd'])}", f"- 真的有買的 {q['batches']} 批；已賣出 {q['closed']} 檔，平均 {p(float(np.mean(cl)) if cl else None)}", '',
-              '停止標準（2026-12-28 Manson 同意，第一次檢查 2027-07-12）：', '', '| 項目 | 目前 | 照標準看 |', '|---|---|---|'] + [f'| {a} | {b} | {c} |' for a, b, c in q['rows']] + ['', '證據量：' + ('夠了' if q['enough'] else '還不夠（至少要 4 批、賣出 30 檔），上表只是目前的數字，不是結論') + '。全部達標也只代表可以討論，不會自動做任何事。', '',
+        L += [f'## 可核對帳{t}', '', '只算開盤前排定的前 10 名，買不到就留現金；買用開盤與前 5 分鐘均價較貴的，賣用較便宜的。要不要往下走，只看這一本。', '', f"- {B['nav'][0][0]} 到 {B['date']}（含還沒賣的估值）：{p(k['ret'])}；同期間含息大盤全部投入（扣一次 ETF 買賣成本）{p(k['mkt'])}；最大回落 {p(k['dd'])}", f"- 真的有買的 {q['batches']} 批；已賣出 {q['closed']} 檔，平均 {p(float(np.mean(cl)) if cl else None)}", '',
+              '停止標準（2026-12-28 Manson 同意，第一次檢查 2027-07-12）：', '', '| 項目 | 目前 | 照標準看 |', '|---|---|---|'] + [f'| {a} | {b} | {c} |' for a, b, c in q['rows']] + ['', '證據量：' + ('夠了' if q['enough'] else '還不夠（要滿 6 個月、真的有買的 4 批、賣出 30 檔，而且沒有待核的價格），上表只是目前的數字，不是結論') + '。全部達標也只代表可以討論，不會自動做任何事。', '',
               '| 回落上限 | 投入選股 | 報酬 | 最大回落 | 單期 5% 以上 | 同口徑大盤投入 | 報酬 | 最大回落 | 實際可投入金額 |', '|---|---|---|---|---|---|---|---|---|'] + [f"| {a}% | {w:.0%} | {p(x)} | {p(y)} | {n}／{k['periods']} | {u:.0%} | {p(v)} | {p(z)} | 0 |" for a, w, x, y, n, u, v, z in k['rows']] + ['']
         if B.get('wait'): L += [f"（還停在 {B['date']}：{B['wait']}，下次補）", '']
     for i, c in reversed(list(enumerate(st['cohorts'], 1))):
-        L += [f"## {'' if c.get('test') else f'第 {i} 批：'}{c['month']} 營收{'（測試，不計入成績）' if c.get('test') else ''}", '', f"名單產生：{c['frozen_at']}；大盤條件：{'過' if c['gate'] else '沒過，這批不買'}；合格 {c['qualified']} 檔", '', f"截止日 {c['D0']}；{'測試，事後產生' if c.get('test') else '遲到，開盤後才產生，不計入平均' if c.get('late') else '準時，開盤前產生'}；含息指數 {c['index']:,.0f}、200 日均線 {c['ma200']:,.0f}；公司數 {sum(c['companies'].values())}；程式版本 {c.get('version') or '—'}", '']
-        if 'missing' in c: L += [f"比上個月少的公司（{len(c['missing'])}）：{'、'.join(c['missing']) or '無'}", '']
+        L += [f"## {'' if c.get('test') else f'第 {i} 批：'}{c['month']} 營收{'（測試，不計入成績）' if c.get('test') else ''}", '', f"名單完成：{c['frozen_at']}；大盤條件：{'過' if c['gate'] else '沒過，這批不買'}；合格 {c['qualified']} 檔", '', f"截止日 {c['D0']}；{'測試，事後產生' if c.get('test') else '遲到，開盤後才完成，不計入平均' if c.get('late') else '準時，開盤前完成'}；含息指數 {c['index']:,.0f}、200 日均線 {c['ma200']:,.0f}；公司數 {sum(c['companies'].values())}；程式版本 {c.get('version') or '—'}", '']
+        if 'missing' in c: L += [f"比上個月少的公司（{len(c['missing'])}）：{'、'.join(c['missing']) or '無'}；多的公司（{len(c.get('added', []))}）：{'、'.join(c.get('added', [])) or '無'}", '']
+        if c.get('afterwards'): L += [f"凍結後才看到營收、不加入的公司（{len(c['afterwards'])}）：{'、'.join(c['afterwards'])}", '']
         if c.get('revised'): L += ['凍結後營收有更正（名單不重排）：' + '、'.join(c['revised']), '']
         if c.get('buys'):
-            L += ['| 順位 | 代號 | 名稱 | 買進日 | 開盤價 | 開盤跳空 | 前 5 分鐘均價比開盤 | 賣出日 | 報酬（未賣為目前） | 晚一天買 |', '|---|---|---|---|---|---|---|---|---|---|'] + [f"| {b.get('rank', '')}{'（遞補）' if b.get('filled') else ''} | {b['code']} | {b['name']} | {b['buy_date']} | {b['open']:.2f} | {p(b['gap'])} | {p(b.get('first5_gap'))} | {b['sell_date'] or '持有中'} | {p(b.get('ret', b.get('now')))} | {p(b.get('late_ret'))} |" for b in c['buys']]
+            L += ['| 順位 | 代號 | 名稱 | 買進日 | 開盤價 | 開盤跳空 | 前 5 分鐘均價比開盤 | 賣出日 | 報酬（未賣為目前） | 晚一天買 |', '|---|---|---|---|---|---|---|---|---|---|'] + [f"| {b.get('rank', '')}{'（遞補）' if b.get('filled') else ''} | {b['code']} | {b['name']} | {b['buy_date']} | {b['open']:.2f} | {p(b['gap'])} | {p(b.get('first5_gap'))} | {b['sell_date'] or '持有中'} | {p(b.get('ret', b.get('now')))} | {'漲停，無法成交' if b.get('late_locked') else p(b.get('late_ret'))} |" for b in c['buys']]
             if c.get('skipped'): L += ['', '買不到或跳過：' + '、'.join(f"{s['code']} {s['name']}（{s['why']}）" for s in c['skipped'])]
         elif c['gate']: L += ['等開盤後記錄。名單前 10 名：' + '、'.join(f"{x['code']} {x['name']}" for x in c['list'][:N])]
         if c.get('buys') and all('ret' in b for b in c['buys']): L += ['', f"全部 10 檔位置平均：遞補版 {p(sum(b['ret'] for b in c['buys']) / N)}；不遞補（買不到就空著）{p(sum(b['ret'] for b in c['buys'] if not b.get('filled')) / N)}"]
@@ -280,7 +317,7 @@ def main():
     print('現在', now, '指數最後一天', cal[-1], 'D0', D0, '營收月', month)
     have = {c['month'] for c in st['cohorts'] if not c.get('test')}; want = D0 and (test or (month not in have and month >= '2026-12')); info = {}
     if want:                                                        # 出名單前一定重抓當月營收，不用舊的
-        R, nm = fetch_rev(py, pm); names.update(nm); info = {k: len(v) for k, v in R.items()}; prev = {k: len(json.load(open(f'{REV}/{k}-{(py - (pm == 1)) - 1911}-{pm - 1 or 12}.json'))) for k in R}; print('月營收家數', info, '上個月', prev); missing = sorted(c for k in R for c in json.load(open(f'{REV}/{k}-{(py - (pm == 1)) - 1911}-{pm - 1 or 12}.json')) if c not in R['sii'] and c not in R['otc'])
+        R, nm = fetch_rev(py, pm); names.update(nm); info = {k: len(v) for k, v in R.items()}; prev = {k: len(json.load(open(f'{REV}/{k}-{(py - (pm == 1)) - 1911}-{pm - 1 or 12}.json'))) for k in R}; print('月營收家數', info, '上個月', prev); was = {c for k in R for c in json.load(open(f'{REV}/{k}-{(py - (pm == 1)) - 1911}-{pm - 1 or 12}.json'))}; cur_codes = set(R['sii']) | set(R['otc']); missing, added = sorted(was - cur_codes), sorted(cur_codes - was)
         if any(info[k] < prev[k] * .97 for k in R): raise SystemExit('月營收還不完整，不出名單')
         if not test:
             for k, v in R.items(): json.dump(v, open(f'{REV}/{k}-{py - 1911}-{pm}.json', 'w'))
@@ -304,20 +341,16 @@ def main():
     if want:
         k = cal.index(D0); fresh = np.mean([D0 in data[c] for c in need if c in data]); print('D0 當天有股價', round(fresh, 3))
         if fresh < .95: raise SystemExit('D0 的股價還沒到齊，不出名單')
-        c = dict(month=month, D0=D0, frozen_at=now.strftime('%Y-%m-%d %H:%M'), companies=info, missing=missing, version=os.environ.get('GITHUB_SHA', '')[:7], **make_list(P, tr, D0, codes, names, cur, ly, np.array([u[1] == 2 for u in ms])))
+        c = dict(month=month, D0=D0, started_at=now.strftime('%Y-%m-%d %H:%M'), frozen_at='', fresh=True, companies=info, missing=missing, added=added, version=os.environ.get('GITHUB_SHA', '')[:7], **make_list(P, tr, D0, codes, names, cur, ly, np.array([u[1] == 2 for u in ms])))
         if test: c['test'] = True; st['cohorts'] = [x for x in st['cohorts'] if not x.get('test')]
-        elif cal[-1] > D0 or (now.strftime('%Y-%m-%d') > D0 and now.hour >= 9 and now.weekday() < 5): c['late'] = True; print('注意：名單在開盤後才產生')
+        elif is_late(D0, now, cal[-1]): c['late'] = True; print('注意：名單在開盤後才產生')
+        snapshot(c, P, k, need, codes, cur, ly, z, yoy)
         st['cohorts'].append(c); st['cohorts'].sort(key=lambda x: x['D0'])
-    def five(code, d):
-        try:
-            r = yahoo(f'{code}.{cache[code]}', '60d', '5m'); q = r['indicators']['quote'][0]
-            for i, ts in enumerate(r['timestamp']):
-                if day(ts) == d and q['volume'][i] and q['close'][i]: return dict(time=datetime.fromtimestamp(ts, TW).strftime('%H:%M'), avg=round((q['high'][i] + q['low'][i] + q['close'][i]) / 3, 3), low=round(q['low'][i], 3), high=round(q['high'][i], 3), value=int(q['volume'][i] * q['close'][i]))
-        except Exception as e: print('5 分線', code, e)
+    five = lambda code, d: first5(f'{code}.{cache[code]}', d)
     if test:                                                        # 測試批單獨結算，不占正式的名額
         t = {'cohorts': [x for x in st['cohorts'] if x.get('test')]}; settle(t, P, tr, five); verify(t, P, tr, five); st['test_book'] = t.get('book')
     r = {'cohorts': [x for x in st['cohorts'] if not x.get('test')], **({'book': st['book']} if st.get('book') else {})}; settle(r, P, tr, five); verify(r, P, tr, five)
     if r.get('book'): st['book'] = r['book']
     if want and not test and len(r['cohorts']) > 1: revised(r['cohorts'][-2])
-    st['updated'] = now.strftime('%Y-%m-%d %H:%M'); json.dump({c: v for c, v in cache.items()}, open(f'{HERE}/market.json', 'w')); json.dump(st, open(f'{HERE}/state.json', 'w'), ensure_ascii=False, indent=1); open(f'{HERE}/紀錄.md', 'w').write(report(st) + '\n'); print(report(st))
-if __name__ == '__main__': main()
+    st['updated'] = now.strftime('%Y-%m-%d %H:%M'); json.dump(cache, open(f'{HERE}/market.json', 'w')); save(st); print(report(st))
+if __name__ == '__main__': seal() if sys.argv[1:2] == ['seal'] else main()

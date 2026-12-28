@@ -20,23 +20,25 @@ print('名單核對', n, '個月，不同', bad, '；交易核對 引擎', len(E
 # 可核對帳：另外用最慢的寫法逐日重算（假 5 分線：開盤貴 1%），淨值要一樣；並檢查分兩段跑和一次跑完相同
 import copy, json
 from track import N, HOLD, BUY, SELL
-P.fix = set(); at = P.at; five = lambda c, d: dict(time='09:00', avg=float(P.RO[P.cal.index(d), at[c]] * (1.01 if at[c] % 2 else .99)), value=3e6 if at[c] % 7 else 1e6)
+P.fix = set(); at = P.at; five = lambda c, d: dict(avg=float(P.RO[P.cal.index(d), at[c]] * (1.01 if at[c] % 2 else .99)), value=3e6 if at[c] % 7 else 1e6, most=3e6 if at[c] % 7 else 1.5e6)
 base = [{k: v for k, v in x.items() if k in ('month', 'D0', 'gate', 'list')} for x in st['cohorts']]; one = dict(cohorts=copy.deepcopy(base)); track.verify(one, P, tr, five); nav = {d: v for d, v, _ in one['book']['nav']}
 cash, hold, slow, prev, slots = 1.0, {}, {}, 1.0, []; start = P.cal.index(base[0]['D0']); buyday = {P.cal.index(x['D0']) + 1: x for x in base}
 for i in range(start + 1, len(P.cal)):
+    age = [i - hold[c][0] for c in hold]; plan = N - sum(a != HOLD for a in age); today = {c for c in hold if i - hold[c][0] == HOLD}
     for c in list(hold):
         e, sh, cost = hold[c]; j = at[c]
         if i >= e + HOLD and P.O[i, j] > 0 and P.G[i, j] > -.095: cash += sh * P.O[i, j] * min(1, five(c, P.cal[i])['avg'] / P.RO[i, j]) * (1 - SELL); del hold[c]
     if i in buyday and buyday[i]['gate']:
-        room = N - len(hold)
+        room = plan; lost = len(today & set(hold)); left = plan - lost
         for x in buyday[i]['list'][:N]:
             c = x['code']; j = at[c]
             if c in hold or room == 0: continue
-            room -= 1
+            room -= 1; left -= 1
+            if left < 0: continue
             if P.O[i, j] > 0 and P.G[i, j] < .095 and at[c] % 7: k = min(prev / N, cash); cash -= k; hold[c] = (i, k / (1 + BUY) / (P.O[i, j] * max(1, five(c, P.cal[i])['avg'] / P.RO[i, j])), k)
     val = 0
     for c, (e, sh, k) in hold.items(): w = P.C[:i + 1, at[c]]; val += sh * w[~np.isnan(w)][-1]
-    prev = slow[P.cal[i]] = cash + val
+    prev = slow[P.cal[i]] = cash + val * (1 - SELL)
 gap = max(abs(slow[d] - nav[d]) for d in slow); cut = P.cal.index(base[30]['D0']) + 9; Q = object.__new__(track.Px); Q.cal = P.cal[:cut]; Q.codes = P.codes; Q.at = at; Q.fix = set()
 for k in ('C', 'O', 'RAW', 'RO', 'G'): setattr(Q, k, getattr(P, k)[:cut])
 two = dict(cohorts=copy.deepcopy(base[:31])); track.verify(two, Q, tr, five); two = json.loads(json.dumps(two)); two['cohorts'] += copy.deepcopy(base[31:]); P.C, P.O = P.C * 1.7, P.O * 1.7; track.verify(two, P, tr, five)

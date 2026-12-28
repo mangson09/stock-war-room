@@ -73,11 +73,13 @@ def run_m(O, CF, up, dn, last, rec, d0, d1, isreb, T, W, mult):
     return nav, turn
 
 @njit(cache=True)
-def run_e(O, C, CF, up, dn, last, rec, E20, E60, R2, d0, d1, kd, start, T, gate, pull, ex, N, mult, log, fill=True, lag=0):
+def run_e(O, C, CF, up, dn, last, rec, E20, E60, R2, d0, d1, kd, start, T, gate, pull, ex, N, mult, log, fill=True, lag=0, own=False, top=0, pre=False):
     """抱到轉弱：kd[d] 是當天有效的公布月，start[k] 是該月 D0，T[k] 是依分數排好的名單"""
     bc = BUY * mult; sc = SELL * mult; cash = 1.; P = np.full(N, -1); sh = np.zeros(N); hi = np.zeros(N); e = np.zeros(N, np.int64); sell = np.zeros(N, np.bool_); px = np.zeros(N)
     nav = np.empty(d1 - d0); prev = 1.; nl = 0; done = np.zeros(O.shape[1], np.int64) - 1
     for d in range(d0, d1):
+        room = 0
+        for q in range(N): room += P[q] < 0                        # 開盤前就空著的位置
         for q in range(N):
             j = P[q]
             if j < 0: continue
@@ -90,9 +92,18 @@ def run_e(O, C, CF, up, dn, last, rec, E20, E60, R2, d0, d1, kd, start, T, gate,
             P[q] = -1; sell[q] = False
         y = d - 1 - lag; k = kd[y] if y >= 0 else -1; free = 0     # lag：名單、大盤、均線都用原本那天，只晚幾天買
         for q in range(N): free += P[q] < 0
+        if pre: free = room                                        # 當天開盤才賣出的位置，不在同一個開盤補進
         if k >= 0 and free and gate[y] and y >= d0 - 1 and (pull or y == start[k]):
+            rk = 0
             for j in T[k]:
                 if j < 0 or free == 0: break
+                if own or top:                                 # own：已持有的先跳過，不再占一格；top：只看原順位前幾名
+                    if not E20[y, j] > E60[y, j] or np.isnan(C[y, j]): continue
+                    rk += 1
+                    if top and rk > top: break
+                    h = False
+                    for q in range(N): h |= P[q] == j
+                    if h: continue
                 if not fill and done[j] != k and E20[y, j] > E60[y, j] and not np.isnan(C[y, j]) and (up[d, j] or not O[d, j] > 0) and (not pull or R2[y, j] < 25):
                     free -= 1; done[j] = k; continue      # 嚴格版：開盤買不到就空著，不遞補
                 if done[j] == k or not O[d, j] > 0 or up[d, j] or not E20[y, j] > E60[y, j] or np.isnan(C[y, j]): continue
@@ -196,7 +207,7 @@ class Data:
         d0 = s.D0[ks[0]]; d1 = s.end(ks); R = np.full(len(s.cal), -1)
         for k, i in enumerate(ks): R[s.D0[i] + 1 + lag] = k
         nav, t = run_m(s.O, s.CF, s.up, s.dn, s.last, s.rec, d0, d1, R, T, 1 / (N * H), mult); s.lastP = P; return nav, t
-    def sim_e(s, ks, c, mult=1., rng=None, log=None, fill=True, lag=0):
+    def sim_e(s, ks, c, mult=1., rng=None, log=None, fill=True, lag=0, own=False, top=0, pre=False):
         S = len(s.codes); L = []
         for i in ks:
             ok = s.ok(i, c['pool'], 0); z = s.sig[c['sig']][i]; w = np.where(ok & ~np.isnan(z))[0]; w = w[np.argsort(-z[w], kind='stable')]
@@ -207,7 +218,7 @@ class Data:
         st = np.array([s.D0[i] for i in ks]); kd = np.full(len(s.cal), -1)
         for k, d in enumerate(st): kd[d:d + 20] = k
         d0 = st[0]; d1 = s.end(ks); G = np.zeros((0 if log is None else log, 4))
-        nav, nl = run_e(s.O, s.C, s.CF, s.up, s.dn, s.last, s.rec, s.E20, s.E60, s.R2, d0, d1, kd, st, T, s.gate[c['mkt']], c['pull'], c['ex'], 10, mult, G, fill, lag); s.log = G[:min(nl, len(G))]; return nav, 0.
+        nav, nl = run_e(s.O, s.C, s.CF, s.up, s.dn, s.last, s.rec, s.E20, s.E60, s.R2, d0, d1, kd, st, T, s.gate[c['mkt']], c['pull'], c['ex'], 10, mult, G, fill, lag, own, top, pre); s.log = G[:min(nl, len(G))]; return nav, 0.
     def sim(s, ks, c, **kw): return s.sim_m(ks, c, **kw) if c['type'] == 'm' else s.sim_e(ks, c, **kw)
     def monthly(s, ks, nav):
         d0 = s.D0[ks[0]]; p = np.array([s.D0[i] for i in ks] + [s.end(ks) - 1]); p = np.unique(p); return nav[p[1:] - d0] / nav[p[:-1] - d0] - 1, s.tr[p[1:]] / s.tr[p[:-1]] - 1

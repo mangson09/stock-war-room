@@ -111,6 +111,8 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   const quiet = { ...orders('2026-12-21'), rows: orders('2026-12-21').rows.map(r => ({ ...r, b1: 109, b2: null, stop: 90 })) };
   set(calm); t = await page('index.html', { st: live(), orders: quiet, picks }, '1_沒事的一天'); ok('沒事：第一句就是不用做任何事，也寫不要買', /12\/22（二）10:00\s+✅ 今天不用做任何事/.test(t) && /用到 12\/25/.test(t) && /不用動：.*範例丙.*範例甲/.test(t) && /不要買新的股票/.test(t) && !/⛔/.test(t) && clean(t), plain(t) + t);
   t = await page('index.html', { st: live(), orders: quiet, picks }, null, 390, '4_點開想看更多'); ok('點開才看得到：等到多少錢、最壞賠多少、三檔、有沒有賺；每分鐘重畫不會自己收起來', /漲到 109 元，每次賣三分之一；跌破 90 元/.test(t) && /8,000/.test(t) && /觀察甲/.test(t) && /100 次有 42 次賺，平均每次賠 0\.11%/.test(t) && /不建議照著買/.test(t) && !/頁面錯誤/.test(t), t);
+  ok('點開也看得到：整個股市往哪邊、用哪天的收盤，還有沒有證明會賺的方法', /往上走（用 12\/21 收盤算的）/.test(t) && /還沒有哪個方法，證明能一直賺錢/.test(t), t);
+  t = await page('index.html', { st: live({ scan: sc({ market: { trend: -1 }, buyOk: false, date: '2026-12-17' }) }), orders: quiet, picks }, null, 390, '4_股市往下'); ok('股市往下、資料又舊：照寫，並註明可能是舊的', /往下走（用 12\/17 收盤算的，可能是舊的）/.test(t), t);
   ok('三檔在沒點開時看不到，也沒有價位', !/觀察甲/.test(await page('index.html', { st: live(), orders: quiet, picks })));
   set(keep); t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }, '2_有事要做');
   ok('有事：寫幾件、哪一檔、做什麼、多少錢、怎麼做', /今天有 1 件事要做/.test(t) && /範例乙 股票代號 9002\s+賣掉三分之一，價格 104 元/.test(t) && /看這檔今天的「成交」/.test(t) && /範例甲 股票代號 9001\s+現在先不要賣，等 Telegram 通知/.test(t) && /停損價＝/.test(t) && clean(t), plain(t) + t);

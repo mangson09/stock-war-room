@@ -214,6 +214,7 @@
     const buy = E.go ? `<div class="td-line">🛒 <b>可以買，但不一定要買。</b>這個方法用過去的資料試算，還沒證明會賺錢。<ul>${li(E.list.map(c => `<b>${e(c.name)}</b> ${e(c.code)}：最多用 <b>${W.px(c.limit)} 元</b>買。之後收盤跌破 <b>${W.px(c.stop)} 元</b>就全部賣掉，大約賠 ${((1 - c.stop / c.limit) * 100).toFixed(0)}%，運氣不好會更多`))}</ul></div>` : `<div class="td-line">🚫 <b>不要買新的股票。</b>${e(E.why)}。</div>`;
     const keep = [...near, ...calm], showStop = X.some(x => /停損價/.test(x.why));
     const r = v => (typeof v === 'number' && v > 0 ? v : null), plan = T.k === 'ok' || T.k === 'last' ? d.orders.rows.map(o => { const b = [r(o.b1), r(o.b2)].filter(Boolean).map(v => W.px(v) + ' 元'), s = r(o.stop); return `<b>${e(o.name || o.code)}</b>：${[b.length ? `漲到 ${b.join('，再到 ')}，每次賣三分之一` : '', s ? `跌破 ${W.px(s)} 元，等通知說要賣才賣` : ''].filter(Boolean).join('；') || '沒有寫價錢'}`; }) : [];
+    const sc = S.scan, tr = ((sc || {}).market || {}).trend, market = tr === 1 || tr === -1 ? `${tr === 1 ? '往上走' : '往下走'}（用 ${md(sc.date)} 收盤算的${D.level === 'bad' || D.level === 'unknown' ? '，可能是舊的' : ''}）` : '看不出來，沒有資料';
     const more = (t, L) => `<h4>${t}</h4><ul>${li(L)}</ul>`;
     return `${top}
     ${alert.length ? `<div class="td-alert">${alert.map(x => `<div>⛔ ${x}</div>`).join('')}</div>` : ''}
@@ -228,7 +229,8 @@
       ${plan.length ? more('每一檔，等到多少錢才要動？', plan) : ''}
       ${more('最壞會賠多少？', R.lines.map((x, i) => `${i ? '・' : DOT[R.level]} ${e(x)}`))}
       ${more('最值得看看的三檔（只是看，不是叫你買）', [...(K.fresh || !K.list.length ? [] : [`🟠 這是 ${md(K.date)} 的名單，還沒更新`]), ...(K.list.length ? K.list.map(p => `<b>${e(p.name)}</b> ${e(p.code)}：${md(K.date)} 漲了 ${Number(p.pct).toFixed(1)}%，成交量（買賣的數量）是平常的 ${Number(p.volX).toFixed(1)} 倍`) : [e(K.note)]), K.past ? `用同一個方法選，最近一年照著買、抱 5 天：每 100 次有 ${Math.round(K.past.win)} 次賺，平均每次${K.past.avg > 0 ? '賺' : '賠'} ${Math.abs(K.past.avg).toFixed(2)}%（扣掉手續費和稅）。${K.past.avg > 0 ? '以後不一定一樣' : '所以不建議照著買'}` : '以前的成績讀不到，不知道準不準'])}
-      ${more('最近有沒有賺錢？', [`${DOT[Q.level]} 波段帳：${e(Q.text)}`, '⚪ 處理帳：沒有登記每次賣出，算不出來'])}
+      ${more('整個股市最近往哪邊走？（只當參考，不是叫你買賣）', [market])}
+      ${more('最近有沒有賺錢？', [`${DOT[Q.level]} 波段帳：${e(Q.text)}`, '⚪ 處理帳：沒有登記每次賣出，算不出來', ...(E.go ? [] : ['⚪ 現在還沒有哪個方法，證明能一直賺錢、可以照著買'])])}
       ${more('通知和資料正常嗎？', [`${DOT[A.level]} ${alarm ? 'Telegram 通知正常' : A.list.map(e).join('；')}`, `${DOT[T.level]} ${e(T.text)}`, `${DOT[D.level]} ${e(D.text)}`, d.quoteAt ? `股票價格是 ${md(twDay(d.quoteAt))} ${hhmm(twMin(d.quoteAt))} 的` : '現在沒有即時價格'])}
     </details>`;
   }

@@ -210,8 +210,9 @@ export const proven = (o, t, run) => {
   if (o.okAt !== null) return false;
   return o.status === 'sending' ? t.run === o.run && (t.result === null || o.run !== run) : o.status === 'failed' ? t.run === o.run && t.result === 'failed' : true;
 };
-// 領取次數跟狀態、送出紀錄的筆數對不對得上。t 是這一則全部的送出紀錄。作廢過的只能查範圍，因為重排會把次數歸零、舊紀錄留著
-export const counted = (o, t) => o.tries >= (['sent', 'checked', 'sending', 'failed'].includes(o.status) ? 1 : 0) && (o.status !== 'wait' || o.tries === 0)
+// 領取次數跟狀態、送出紀錄的筆數對不對得上。t 是這一則全部的送出紀錄。作廢過的只能查範圍，因為重排會把次數歸零、舊紀錄留著。
+// 補核對（extra = 1）只能領一次，領到就算一次、之後不能再排，所以至少 1 次
+export const counted = (o, t) => o.tries >= (['sent', 'checked', 'sending', 'failed'].includes(o.status) ? 1 : 0) && o.tries >= o.extra && (o.status !== 'wait' || o.tries === 0)
   && o.tries >= t.filter(x => x.rev > o.rev).length && o.tries <= t.filter(x => x.run === o.run).length && (o.voidAt !== null || o.tries === t.length)
   && (o.voidAt === null) === (o.why === null) && (o.status !== 'void' || o.voidAt !== null) && (o.unsure !== null || (o.status !== 'unknown' && o.extra === 0));
 // 每一列的欄位要跟資料表一模一樣：不多不少、整數就是整數、文字就是文字、不能空的不能空。直接讀 schema.js 的定義，不另外抄一份

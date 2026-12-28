@@ -133,8 +133,9 @@ END`,
     --   已送、已核對、送出中、沒送到：至少領過一次；還沒送：一定是 0
     --   從來沒作廢過（voidAt 是空的，重排也不會清掉它）：正好等於送出紀錄的筆數
     --   作廢過：重排會歸零、舊紀錄留著，所以只能查範圍。排進來之後（版本比較新）的都要算到，別的輪次的一筆都不能算
+    --   補核對只能領一次，領到的那一刻次數就加一，之後不能再排，所以 extra = 1 的至少 1 次（74a-1）
     --   作廢要有時間和原因；不知道、補核對要有疑問的時間
-    OR EXISTS (SELECT 1 FROM outbox o WHERE NOT COALESCE(o.tries >= (o.status IN ('sent', 'checked', 'sending', 'failed')) AND (o.status <> 'wait' OR o.tries = 0)
+    OR EXISTS (SELECT 1 FROM outbox o WHERE NOT COALESCE(o.tries >= (o.status IN ('sent', 'checked', 'sending', 'failed')) AND o.tries >= o.extra AND (o.status <> 'wait' OR o.tries = 0)
       AND (SELECT o.tries BETWEEN TOTAL(t.rev > o.rev) AND TOTAL(t.run = o.run) AND (o.voidAt IS NOT NULL OR o.tries = COUNT(*)) FROM tries t WHERE t.id = o.id)
       AND (o.voidAt IS NULL) = (o.why IS NULL) AND (o.status <> 'void' OR o.voidAt IS NOT NULL) AND (o.unsure IS NOT NULL OR (o.status <> 'unknown' AND o.extra = 0)), 0))
     OR EXISTS (SELECT 1 FROM tries WHERE id NOT IN (SELECT id FROM outbox))

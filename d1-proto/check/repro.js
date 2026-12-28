@@ -1,7 +1,7 @@
-// 60a、62a、64a、66a、68a、70a、72a 的反例，同一套步驟分別跑在八個版本上，列出對照。七個舊版要先放在別的資料夾，並裝好同一份套件：
-//   git worktree add /tmp/v1 cd77688 ；git worktree add /tmp/v2 c3131c4 ；git worktree add /tmp/v3 209b568 ；git worktree add /tmp/v4 b7b3ea6 ；git worktree add /tmp/v5 711ff37 ；git worktree add /tmp/v6 a2f2ae4 ；git worktree add /tmp/v7 6761b70
-//   然後 V1=/tmp/v1/d1-proto V2=/tmp/v2/d1-proto V3=/tmp/v3/d1-proto V4=/tmp/v4/d1-proto V5=/tmp/v5/d1-proto V6=/tmp/v6/d1-proto V7=/tmp/v7/d1-proto node check/repro.js
-//   62a 的反例從第二版開始跑（第一版連暫停點都沒有），64a 的從第三版開始，66a 的從第四版開始，68a 的從第五版開始，70a 的從第六版開始，72a 的從第七版開始
+// 60a、62a、64a、66a、68a、70a、72a、74a 的反例，同一套步驟分別跑在九個版本上，列出對照。八個舊版要先放在別的資料夾，並裝好同一份套件：
+//   git worktree add /tmp/v1 cd77688 ；git worktree add /tmp/v2 c3131c4 ；git worktree add /tmp/v3 209b568 ；git worktree add /tmp/v4 b7b3ea6 ；git worktree add /tmp/v5 711ff37 ；git worktree add /tmp/v6 a2f2ae4 ；git worktree add /tmp/v7 6761b70 ；git worktree add /tmp/v8 b0788c2
+//   然後 V1=/tmp/v1/d1-proto V2=/tmp/v2/d1-proto V3=/tmp/v3/d1-proto V4=/tmp/v4/d1-proto V5=/tmp/v5/d1-proto V6=/tmp/v6/d1-proto V7=/tmp/v7/d1-proto V8=/tmp/v8/d1-proto node check/repro.js
+//   62a 的反例從第二版開始跑（第一版連暫停點都沒有），64a 的從第三版開始，66a 的從第四版開始，68a 的從第五版開始，70a 的從第六版開始，72a 的從第七版開始，74a 的從第八版開始
 // 每個動作同時帶舊版和新版要的欄位，所以兩邊收到的是同一個要求
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +66,7 @@ C('62a-2 準時送達後改成 1001 股，再改回 1000 股', after([['改成 1
 C('62a-3 掛單只帶時間、沒有 rows', async L => { const r = await L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 7 } }), b = await L.A('backup'), e = await L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 8, rows: [] } }); return [`存檔${say(r)}（${r.s}）；之後備份 ${b.s}；空的 rows ${e.s}`, await end(L)]; }, { v: 2 });
 
 // ── 64a ── 三條路徑，插入同樣的異動。第一筆跌破
-const NOW3 = code('schema.js').includes('CREATE TABLE fence'), LEVEL = code('store.js').includes('export const counted') ? 8 : code('schema.js').includes('export const PAIR') ? 7 : code('schema.js').includes('CREATE TRIGGER outbox_moves') ? 6 : code('schema.js').includes('CREATE TRIGGER fence_first') ? 5 : NOW3 ? 4 : NOW ? 3 : GATED ? 2 : 1, V3 = { v: 3 }, X1 = 'exit:h1:v';
+const NOW3 = code('schema.js').includes('CREATE TABLE fence'), LEVEL = code('store.js').includes('o.tries >= o.extra') ? 9 : code('store.js').includes('export const counted') ? 8 : code('schema.js').includes('export const PAIR') ? 7 : code('schema.js').includes('CREATE TRIGGER outbox_moves') ? 6 : code('schema.js').includes('CREATE TRIGGER fence_first') ? 5 : NOW3 ? 4 : NOW ? 3 : GATED ? 2 : 1, V3 = { v: 3 }, X1 = 'exit:h1:v';
 const VARY = [['第一筆 1,000 → 777 → 1,000', [['h1', 777], ['h1', 1000]]], ['第一筆改成 777，不改回', [['h1', 777]]], ['第二筆改掉又改回來', [['h2', 777], ['h2', 1000]]], ['只改掛單', null]];
 const vary = async (L, x) => { if (!x) return L.A('do', { kind: 'orders', op: id('web'), head: (await L.A('state')).head, now: T0, req: { at: 2, rows: [{ code: '9001' }] } }); for (const [p, n] of x) { const s = await L.A('state'); await L.A('do', { kind: 'edit', op: id('web'), head: s.head, now: T0, req: { id: p, shares: n } }); } };
 const nt = (st, x) => ({ run: st.run, now: T0, notes: [{ id: x, kind: 'exit', day: D, need: { id: 'h1', pv: st.pv.h1 }, until: T0 + 60 * MIN }] });
@@ -157,16 +157,28 @@ for (const [w, stop] of [['作廢（2 次、2 筆）', 1], ['重新排（0 次�
   const b = clean(await L.A('backup')), o = b.outbox.find(x => x.id === E5); return [`現在 ${o.status}、${o.tries} 次、${b.tries.length} 筆；${await try7(L, X, stop[1] === undefined ? b : { ...b, outbox: b.outbox.map(x => (x.id === E5 ? { ...x, tries: stop[1] } : x)) }, E5)}`, await end(L, E5)];
 }, V7);
 
+// ── 74a ── 補核對已經領過，次數卻是 0。先不知道、停用、恢復、重排成不知道，再補核對；how：send-no、send-lost、空的 = 送到
+const V8 = { v: 8 };
+const again8 = async (L, stage, how) => {
+  const adm8 = async (kind, now) => L.A(kind, await adm(L, kind, { now }));
+  await L.A('notify', nt(await L.A('state'), E5)); await L.A('sweep', { now: T0 }, 'send-lost'); await adm8('freeze', T0); await adm8('open', T0 + MIN); const st = await L.A('state'), n = nt(st, E5); await L.A('notify', { ...n, now: T0 + 2 * MIN, notes: [{ ...n.notes[0], until: T0 + 600 * MIN }] });
+  if (stage > 0) await L.A('sweep', { now: T0 + 7 * MIN }, how); if (stage > 1) { await adm8('freeze', T0 + 8 * MIN); await adm8('open', T0 + 9 * MIN); } return clean(await L.A('backup'));
+};
+for (const [w, stage, how, v] of [['重排後還沒補核對（0 次，合法）', 0, '', null], ...[['沒送到', 'send-no'], ['結果不明', 'send-lost'], ['送到', '']].flatMap(([w, how]) => [[`補核對${w}，不改`, 1, how, null], [`補核對${w}，次數改成 0`, 1, how, 0]]), ...[['沒送到', 'send-no'], ['結果不明', 'send-lost']].flatMap(([w, how]) => [[`補核對${w}後再作廢，不改`, 2, how, null], [`補核對${w}後再作廢，次數改成 0`, 2, how, 0]]), ['補核對沒送到，多複製一筆核對、只換擁有者（界線：查不出來）', 1, 'send-no', 'copy']]) C(`74a-1 ${w}`, async (L, st, X) => {
+  const b = await again8(L, stage, how), o = b.outbox.find(x => x.id === E5), y = v === null ? b : v === 'copy' ? { ...b, tries: [...b.tries, { ...b.tries.find(t => t.owner === o.owner), owner: 'copy' }] } : { ...b, outbox: b.outbox.map(x => (x.id === E5 ? { ...x, tries: v } : x)) };
+  return [`現在 ${o.status}、核對 ${o.extra}、${o.tries} 次、${b.tries.length} 筆；${await try7(L, X, y, E5)}`, await end(L, E5)];
+}, V8);
+
 if (process.env.ONE) {
   const Q = CASES.map((c, i) => [i, c]), R = [];
   await Promise.all(Array.from({ length: 4 }, async () => { for (let x; (x = Q.shift());) { const [i, [n, f, o]] = x; if ((o.v || 1) > LEVEL) { R[i] = [n, '不適用', {}]; continue; }
     const all = [], X = async () => { const M = await lab(); all.push(M); return M; }, L = await lab(o); all.push(L); try { const st = await fill(L); R[i] = [n, ...await f(L, st, X)]; } catch (e) { R[i] = [n, '測具例外：' + e.message, {}, 1]; } finally { for (const M of all) await M.end(); } } }));
   console.log(JSON.stringify({ R, end: R.length })); process.exitCode = R.some(x => x[3]) ? 2 : 0;
 } else {
-  const OLD = [process.env.V1, process.env.V2, process.env.V3, process.env.V4, process.env.V5, process.env.V6, process.env.V7]; if (OLD.some(x => !x)) { console.log('要用 V1= 到 V7= 指定七個舊版資料夾'); process.exit(2); }
+  const OLD = [process.env.V1, process.env.V2, process.env.V3, process.env.V4, process.env.V5, process.env.V6, process.env.V7, process.env.V8]; if (OLD.some(x => !x)) { console.log('要用 V1= 到 V8= 指定八個舊版資料夾'); process.exit(2); }
   const run = SRC => new Promise(f => { let t = ''; const c = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, ONE: '1', SRC } }); c.stdout.on('data', d => (t += d)); c.stderr.pipe(process.stderr); c.on('close', (code, signal) => { let j = null; try { j = JSON.parse(t); } catch (e) {} f({ code, signal, ok: !!j && j.end === CASES.length && j.R.every((x, i) => x && x[0] === CASES[i][0]), R: j ? j.R : [] }); }); });
-  const T = await Promise.all([...OLD, ''].map(run)), name = ['cd77688（60a 審的）', 'c3131c4（62a 審的）', '209b568（64a 審的）', 'b7b3ea6（66a 審的）', '711ff37（68a 審的）', 'a2f2ae4（70a 審的）', '6761b70（72a 審的）', '現在'];
+  const T = await Promise.all([...OLD, ''].map(run)), name = ['cd77688（60a 審的）', 'c3131c4（62a 審的）', '209b568（64a 審的）', 'b7b3ea6（66a 審的）', '711ff37（68a 審的）', 'a2f2ae4（70a 審的）', '6761b70（72a 審的）', 'b0788c2（74a 審的）', '現在'];
   console.log(`# 反例對照\n\n共 ${CASES.length} 種。${T.map((x, i) => `${name[i]}：結束代碼 ${x.code}、中斷 ${x.signal || '無'}、輸出${x.ok ? '完整' : '不完整'}、測具例外 ${x.R.filter(r => r[3]).length}`).join('；')}。`);
-  if (T.some(x => !x.ok)) { process.exitCode = 1; } else CASES.forEach(([n, , o], i) => { const k = [0, 1, 2, 3, 4, 5, 6, 7].slice((o.v || 1) - 1); console.log(`\n### ${n}\n\n| | ${k.map(j => name[j]).join(' | ')} |\n|---|${k.map(() => '---|').join('')}\n| 結果 | ${k.map(j => T[j].R[i][1]).join(' | ')} |`); for (const f of Object.keys(T[7].R[i][2])) console.log(`| ${f} | ${k.map(j => T[j].R[i][2][f]).join(' | ')} |`); });
+  if (T.some(x => !x.ok)) { process.exitCode = 1; } else CASES.forEach(([n, , o], i) => { const k = [0, 1, 2, 3, 4, 5, 6, 7, 8].slice((o.v || 1) - 1); console.log(`\n### ${n}\n\n| | ${k.map(j => name[j]).join(' | ')} |\n|---|${k.map(() => '---|').join('')}\n| 結果 | ${k.map(j => T[j].R[i][1]).join(' | ')} |`); for (const f of Object.keys(T[8].R[i][2])) console.log(`| ${f} | ${k.map(j => T[j].R[i][2][f]).join(' | ')} |`); });
   process.exitCode = T.every(x => x.code === 0 && x.ok) ? 0 : 1;
 }

@@ -979,6 +979,21 @@ test('16.10 界線：變回原本的，確認之後把那一筆的名稱換成�
   await put(L, 880); await ok(L); const c = clean(await L.A('backup')); await with16(L, async M => is('1000 變 880：兩層都擋', await both16(M, swap(c)), NO16)); await put(L, 1000); await L.A('touched'); is('現場：還沒確認時不能換', await dry1(L, ['UPDATE fence SET alarm = ?', S15({ ...JSON.parse((await Fn(L)).alarm), list: ['orders'] })]), '擋');
 });
 
+// ── 74a ── 補核對已經領過，次數不能是 0
+// 先不知道、停用、恢復（作廢）、重排成不知道（0 次、還沒補核對），再補核對。how：send-no 沒送到、send-lost 結果不明、空的 = 送到
+const again17 = async (L, st, how) => { await L.A('notify', ev(st)); await L.A('sweep', { now: T0 }, 'send-lost'); await adm(L, 'freeze'); await adm(L, 'open', { now: T0 + MIN }); await re16(L, T0 + 2 * MIN); const u = await good16(L, '重排後還沒補核對'); await L.A('sweep', { now: T0 + 7 * MIN }, how); return u; };
+const of17 = b => { if (!b.outbox) return '沒有備份可看'; const o = b.outbox.find(o => o.id === E); return [o.status, o.extra, o.tries, b.tries.filter(t => t.id === E).length, b.tries.find(t => t.owner === o.owner).result]; };
+const zero17 = async (L, w, b) => with16(L, async M => { for (const [n, v] of [['0', 0], ['-1', -1], ['2（超過這一輪）', 2]]) is(`${w}：次數改成 ${n}`, await both16(M, only16(b, E, { tries: v })), NO16); is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('空庫拿不到備份', (await M.A('backup')).s, 503); is('沒有新訊息', (await inbox(M)).length, 0); });
+for (const [i, [how, w, status, result]] of [['send-no', '補核對沒送到', 'unknown', 'failed'], ['send-lost', '補核對結果不明', 'unknown', 'unknown'], ['', '補核對送到', 'checked', 'sent']].entries()) test(`17.${1 + i} 作廢重排後補核對，${w}：領過就至少 1 次，兩層都擋；還沒補核對的 0 次照樣合法`, async (L, st) => {
+  const u = await again17(L, st, how); is('還沒補核對：不知道、0 次、1 筆', of17(u), ['unknown', 0, 0, 1, 'unknown']); const b = await good16(L, w); is(`${w}：1 次、2 筆`, of17(b), [status, 1, 1, 2, result]); await zero17(L, w, b);
+  if (status !== 'unknown') return;
+  await adm(L, 'freeze', { now: T0 + 8 * MIN }); await adm(L, 'open', { now: T0 + 9 * MIN }); const v = await good16(L, '再作廢'); is('再作廢：1 次、2 筆', of17(v), ['void', 1, 1, 2, result]); await zero17(L, '再作廢', v);
+});
+test('17.4 界線：作廢過的，複製最後一筆或以前那一筆、只換擁有者，查不出來，照實記下', async (L, st) => {
+  await again17(L, st, 'send-no'); const b = clean(await L.A('backup')), o = b.outbox.find(o => o.id === E);
+  for (const [w, t] of [['最後一筆（補核對）', b.tries.find(t => t.owner === o.owner)], ['以前那一筆', b.tries.find(t => t.owner !== o.owner)]]) { const y = { ...b, tries: [...b.tries, { ...t, owner: 'copy' }] }; await with16(L, async M => is(`界線：複製${w}，兩層都收`, [await plant(M, y), await re15(M, y)], ['ok', 200])); }
+});
+
 const ran = [], Q = T.filter(([n]) => !want || want.split(',').includes(n.split(' ')[0]));
 await Promise.all(Array.from({ length: +process.env.JOBS || 3 }, async () => {
   for (let x; (x = Q.shift());) await who.run({ n: x[0], k: 0, t: Date.now() }, async () => {

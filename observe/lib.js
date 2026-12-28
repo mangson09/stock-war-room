@@ -23,6 +23,18 @@ function digest(k, rows) {
   a.n = map.size;
   return { a, dates, map };
 }
+// 交易所網站查詢頁的格式 → 跟開放資料一樣的欄位。明確回答「沒有資料」時回空陣列；格式看不懂就丟錯，不能當成還沒公布
+function webRows(k, j) {
+  const T = (j && (j.tables || [j])) || [], c = v => String(v == null ? '' : v).trim(), want = k === 'tse' ? ['證券代號', '成交股數', '收盤價'] : ['代號', '成交股數', '收盤'];
+  for (const t of T) {
+    const f = (t && t.fields || []).map(c), ix = want.map(w => f.indexOf(w));
+    if (ix.some(i => i < 0) || !Array.isArray(t.data) || !t.data.length) continue;
+    const D = j.date || t.date;
+    return t.data.map(r => ({ Date: D, [F[k][0]]: c(r[ix[0]]), [F[k][1]]: c(r[ix[1]]), [F[k][2]]: c(r[ix[2]]) }));
+  }
+  if (/沒有符合|查無/.test(c(j && j.stat)) || (T.length && T.every(t => t && Array.isArray(t.data) && !t.data.length))) return [];
+  throw new Error('格式不對');
+}
 // 這一次看起來齊不齊。base = 前一個交易日的不重複檔數（同一天稍早看到的舊清單）
 //   達到最低檔數不等於齊：還要跟前一個交易日差不多（至少 98%），之後再跟 16:30 的最後一份比
 const MIN = { tse: 700, otc: 600 };
@@ -49,4 +61,4 @@ function firstSeen(rs, f) {      // f(r) → true 成立／false 還沒／null �
   for (const r of rs) { const v = f(r); if (v === true) return { from: lastNo, to: r.at, unknownBetween: unk }; if (v === false) { lastNo = r.at; unk = []; } else unk.push(r.at); }
   return { from: lastNo, to: null, unknownBetween: unk };
 }
-module.exports = { cellNum, rocDay, digest, listState, diff, match, firstSeen, F };
+module.exports = { cellNum, rocDay, webRows, digest, listState, diff, match, firstSeen, F };

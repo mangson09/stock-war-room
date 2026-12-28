@@ -18,6 +18,12 @@ A.deepEqual(L.match({ '1101.TW': { d: T, c: 20, v: 1e6 }, '1102.TW': { d: '2026-
 const rs = [['a', false], ['b', null], ['c', true]].map(([at, v]) => ({ at, v }));
 A.deepEqual(L.firstSeen(rs, r => r.v), { from: 'a', to: 'c', unknownBetween: ['b'] });
 A.deepEqual(L.firstSeen(rs.slice(0, 2), r => r.v), { from: 'a', to: null, unknownBetween: ['b'] });
+// 網站查詢頁
+const wt = L.webRows('tse', { stat: 'OK', date: '20261228', tables: [{ title: '指數', fields: ['指數'], data: [['1']] }, { fields: ['證券代號', '證券名稱', '成交股數', '成交筆數', '收盤價'], data: [['1101', 'x', '1,310,000', '5', '60.00'], ['1102', 'y', '0', '0', '--']] }] });
+D = L.digest('tse', wt); A.deepEqual([D.a.n, D.a.elig, D.a.lowVol, D.a.odd, Object.keys(D.dates)], [2, 1, 1, 0, ['2026-12-28']]);
+D = L.digest('otc', L.webRows('otc', { date: '20261228', tables: [{ fields: ['代號', '名稱', '收盤 ', '成交股數  '], data: [['6101', 'x', '20.5', '310,000']] }] })); A.deepEqual([D.a.n, D.a.elig], [1, 1]);
+A.deepEqual(L.webRows('tse', { stat: '很抱歉，沒有符合條件的資料!' }), []); A.equal(L.listState('tse', L.digest('tse', []), T).st, 'old');
+A.throws(() => L.webRows('tse', { stat: 'OK', tables: [{ fields: ['別的'], data: [['1']] }] }));
 // 保護網：Worker、POST、其他網站都擋
 const g = require('./guard.js');
 (async () => {

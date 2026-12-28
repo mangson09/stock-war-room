@@ -365,6 +365,17 @@ async function fetchGainers(ex, limit) {
   }
   return order.slice(0, limit).map(code => ({ code, name: names[code] || code, mkt: ex === 'TWO' ? 'otc' : 'tse' }));
 }
+// 等太久就放棄、馬上重來：證交所即時報價偶爾會卡 30 秒，重問一次通常 1 秒內就回來
+async function retrySlow(fn, waits) {     // waits = 每次最多等幾毫秒，有幾個就試幾次
+  let err;
+  for (const ms of waits) {
+    let timer;
+    try {
+      return await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`等了 ${ms / 1000} 秒沒回應`)), ms); })]);
+    } catch (e) { err = e; } finally { clearTimeout(timer); }
+  }
+  throw err;
+}
 // 證交所即時報價：一次問很多檔（上市、上櫃都可以）
 async function misBatch(list) {
   const out = {};
@@ -380,6 +391,25 @@ async function misBatch(list) {
   }
   return out;
 }
+// 分批問，每批 50 檔：卡住就重試；某一批還是讀不到就記在 errs，其他批照算
+async function misAll(list, errs, onStep) {
+  const out = {};
+  let miss = 0;
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50);
+    onStep(`即時報價 ${i}／${list.length} 檔`);
+    try {
+      Object.assign(out, await retrySlow(async () => {
+        const q = await misBatch(part);
+        if (!Object.keys(q).length) throw new Error('回覆是空的');
+        return q;
+      }, [6000, 6000, 12000, 20000]));
+    } catch (e) { miss += part.length; errs.push(`證交所即時報價：${e.message}`); }
+  }
+  if (miss === list.length) throw new Error('證交所即時報價一直沒有回應，請過 1 分鐘再按一次');
+  if (miss) errs.push(`有 ${miss} 檔沒查到報價，這次名單不完整，請再按一次`);
+  return out;
+}
 let MKT_NIGHT = null;
 const TF60 = { key: 'h1', label: '1 小時', interval: '60m', range: '1y', min: 60 };
 // 加權指數 1 小時 Target Trend（只看收完的 K 棒）：-1 = 空
@@ -391,18 +421,20 @@ async function taiex1h() {
 }
 async function scanMarketNight() {
   const btn = document.getElementById('mkt-btn'), meta = document.getElementById('mkt-meta');
-  btn.disabled = true; btn.textContent = '掃描中…（約 30 秒）';
+  btn.disabled = true;
+  const step = t => { btn.textContent = '掃描中…'; meta.textContent = `正在讀取：${t}。通常 1 分鐘左右，最久約 4 分鐘，請不要重新整理`; };
   const errs = [];
   try {
     let list = [];
     for (const ex of ['TAI', 'TWO']) {
-      try { list = list.concat(await fetchGainers(ex, 100)); } catch (e) { errs.push(`${ex === 'TWO' ? '上櫃' : '上市'}排行：${e.message}`); }
+      try { step(`${ex === 'TWO' ? '上櫃' : '上市'}漲幅排行`); list = list.concat(await retrySlow(() => fetchGainers(ex, 100), [10000, 10000])); } catch (e) { errs.push(`${ex === 'TWO' ? '上櫃' : '上市'}排行：${e.message}`); }
     }
     const seen = new Set(); list = list.filter(s => !seen.has(s.code) && seen.add(s.code));
     if (!list.length) throw new Error('讀不到漲幅排行');
-    let idx = 0;
-    try { idx = await taiex1h(); } catch (e) { errs.push('加權 1 小時：' + e.message); }
-    const q = await misBatch(list);
+    let idx = null;     // null = 讀不到，當作不能做
+    step('加權指數 1 小時');
+    try { idx = await retrySlow(taiex1h, [10000, 10000]); } catch (e) { errs.push('加權 1 小時：' + e.message); }
+    const q = await misAll(list, errs, step);
     // 第一輪：漲 3%~8%、離當日高點 1% 內、股價 10 元以上、成交量 2,000 張以上
     const pass = list.map(s => ({ ...s, ...(q[s.code] || {}), name: (q[s.code] && q[s.code].name) || s.name }))
       .filter(s => s.z && s.y && s.h)
@@ -411,9 +443,10 @@ async function scanMarketNight() {
       .sort((a, b) => b.v - a.v).slice(0, 20);
     // 第二輪：日 K 算 5 日均量、昨天有沒有漲停
     const today = twDayStart(Date.now());
+    step(`${pass.length} 檔的 5 日均量`);
     await pool(pass, 4, async s => {
       try {
-        const d = (await fetchYahoo(makeStock(s), TFD)).filter(x => x.t < today);
+        const d = (await retrySlow(() => fetchYahoo(makeStock(s), TFD), [8000, 8000])).filter(x => x.t < today);
         if (d.length < 6) throw new Error('日 K 不足');
         const avg5 = d.slice(-5).reduce((a, x) => a + (x.v || 0), 0) / 5 / 1000;   // Yahoo 量是股，換成張
         s.ratio = avg5 ? s.v / avg5 : 0;
@@ -421,7 +454,7 @@ async function scanMarketNight() {
       } catch (e) { s.err = e.message; }
     });
     pass.forEach(s => {
-      s.why = s.err ? '讀不到日 K' : s.prevLimit ? '昨天漲停（倒貨風險）' : s.ratio < 2 ? `量比 ${s.ratio.toFixed(1)} 倍，不到 2 倍` : idx === -1 ? '加權 1 小時偏空，今天不做' : '';
+      s.why = s.err ? '讀不到日 K' : s.prevLimit ? '昨天漲停（倒貨風險）' : s.ratio < 2 ? `量比 ${s.ratio.toFixed(2)} 倍，不到 2 倍` : idx === null ? '讀不到加權 1 小時，先不做' : idx === -1 ? '加權 1 小時偏空，今天不做' : '';
       s.ok = !s.why;
     });
     pass.sort((a, b) => (b.ok - a.ok) || ((b.ratio || 0) - (a.ratio || 0)));
@@ -447,7 +480,7 @@ function renderMarketNight() {
     return `<tr><td><b>${esc(s.name)}</b> <span class="sub mono">${esc(s.code)} ${s.mkt === 'otc' ? '上櫃' : '上市'}</span></td>
       <td class="mono">${DT.fmt(s.z)}</td><td class="mono ${cls(s.pct)}">${DT.sign(s.pct)}</td>
       <td class="mono">${Math.round(s.v).toLocaleString()}</td>
-      <td class="mono">${s.ratio != null ? s.ratio.toFixed(1) + ' 倍' : '—'}</td>
+      <td class="mono">${s.ratio != null ? s.ratio.toFixed(2) + ' 倍' : '—'}</td>
       <td>${top ? `<span class="pill long">✅ 第 ${s.rank} 名・下單</span>` : s.ok ? `<span class="pill none">第 ${s.rank} 名${CAN_BUY ? '（只做前 3）' : '・只觀察'}</span>` : `<span class="pill none">${esc(s.why)}</span>`}</td>
       <td class="mono">${top ? '≤ ' + DT.fmt(s.z * 1.005) : '—'}</td>
       <td>${top ? (z ? RISK.fmtShares(z) : RISK.getCfg().capital ? '—' : '<span class="sub">首頁 ⚙ 填總資金</span>') : '—'}</td>

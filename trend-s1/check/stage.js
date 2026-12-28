@@ -15,7 +15,7 @@ const JOBS = ['正常', '連缺 60 日', 'daily', 'ok', 'delay', 'recon', 'fix',
 async function sim(soak, minutes, o) {
   o = o || {}; let wall = 1.8e12, mono = 5000, i = 0, samples = 0; const ev = Object.entries(o.at || {}).map(([k, v]) => [+k, v]), log = [], go = (a, b) => { wall += a; mono += b == null ? a : b; }, first = o.first || (o.names || JOBS).map((_, k) => `答案${k}`);
   const jobs = (o.names || JOBS).map((nm, k) => [nm, () => { const q = i++, c = o.cost ? o.cost(q, mono - 5000) : 300; if (Array.isArray(c)) go(c[0], c[1]); else go(c); return o.answer ? o.answer(q, k) : first[k]; }]);
-  const r = await soak(minutes, jobs, first, { wall: () => wall, mono: () => mono, nap: async ms => { const e = ev[0] && mono - 5000 >= ev[0][0] ? ev.shift()[1] : null; if (e) go(e[0], e[1]); else go(o.lag ? o.lag(ms, mono - 5000) : ms); }, mem: () => (o.mem ? o.mem(samples++, go) : 50), gc: o.gc !== false, hardMs: 5000, simulated: true, stopped: o.stop && (() => o.stop(mono - 5000)), log: s => { log.push(s); if (o.say) o.say(s, go); } });
+  const r = await soak(minutes, jobs, first, { wall: () => wall, mono: () => mono, nap: async ms => { const e = ev[0] && mono - 5000 >= ev[0][0] ? ev.shift()[1] : null; if (e) go(e[0], e[1]); else go(o.lag ? o.lag(ms, mono - 5000) : ms); }, mem: () => (o.mem ? o.mem(samples++, go) : 50), gc: o.gc !== false, hardMs: o.hardMs || 5000, simulated: !o.plain, id: o.id, note: o.note, stopped: o.stop && (() => o.stop(mono - 5000)), log: s => { log.push(s); if (o.say) o.say(s, go); } });
   return { ...r, log, asked: i };
 }
 async function soakRun(dir, minutes, o) {
@@ -37,15 +37,31 @@ async function soakRun(dir, minutes, o) {
  */
 const PRE = `const P = JSON.parse(process.env.REALRUN), c0 = Date.now(); if (/long-run\\.js$/.test(process.argv[1])) { let w = c0, m = 1e6, s = 0; const lg = console.log, go = ms => { w += ms; m += ms; }, kill = () => process.kill(process.pid, P.sig);
   Date.now = () => w; process.hrtime.bigint = () => BigInt(Math.round(m * 1e6)); global.setTimeout = (f, ms) => { go(ms || 0); return setImmediate(f); }; let q = 0; global.REAL = () => { go(300); if (P.on.calc === ++q) kill(); };
-  global.gc = () => { if (P.on.sample === ++s) kill(); }; console.log = x => { lg(x); if (P.on.line && String(x).includes(P.on.line)) kill(); }; }`;
+  global.gc = () => { if (P.on.sample === ++s) kill(); }; console.log = x => { lg(x); if (P.on.line && String(x).includes(P.on.line)) kill(); }; }
+  if (/long-go\\.js$/.test(process.argv[1])) { if (P.nics) require('os').networkInterfaces = () => { throw new Error('uv_interface_addresses 1'); }; let plus = 0; const d = Date.now, h = process.hrtime.bigint, w = process.stdout.write.bind(process.stdout); Date.now = () => d() + plus; process.hrtime.bigint = () => h.call(process.hrtime) + BigInt(plus) * 1000000n; process.stdout.write = (x, ...a) => { if (String(x).includes('結束紀錄')) plus = 60000 * (Number(process.argv[2]) + 1); return w(x, ...a); }; }`;
 const FAKES = { 'fake.js': "const base = []; module.exports = { sel: {}, fromInput: () => base, diagnose: l => { REAL(); return l === base ? '正常的答案' : '連缺的答案'; } };", 'demo.js': 'module.exports = { SCENES: [{}], build: () => ({ inp: { d1: { days: [] } }, now: 0 }) };', 'scenes.js': `module.exports = { SCENES: ${JSON.stringify(JOBS.slice(2).map(id => ({ id })))}, build: s => { REAL(); return { print: s.id, marks: {} }; }, send: () => ({}), versions: () => ({}), verify: () => null };`, 'evidence.js': 'module.exports = { digest: v => v };', 'guard.js': 'module.exports = { LIMIT: { hardMs: 5000 } };' };
 function realRun(dir, minutes, o) {
   o = { on: {}, ...o }; const home = fs.mkdtempSync(path.join(os.tmpdir(), 'zl-')), tmp = path.join(home, 'trend-s1'), ck = path.join(tmp, 'check'), out = path.join(home, 'run.txt'); fs.mkdirSync(ck, { recursive: true }); Object.entries(FAKES).forEach(([f, x]) => fs.writeFileSync(path.join(tmp, f), x)); fs.writeFileSync(path.join(home, 'pre.js'), PRE);
-  ['soak.js', 'long-run.js', 'long-go.js'].forEach(f => { const a = path.join(dir, f); if (fs.existsSync(a)) fs.copyFileSync(a, path.join(ck, f)); }); const go = o.tool === 'long-go.js', env = { ...process.env, NODE_OPTIONS: `--require ${path.join(home, 'pre.js')}`, REALRUN: JSON.stringify({ sig: o.sig || 'SIGTERM', on: o.on }) }; delete env.LONGID; delete env.LONGCALLS; (o.before || (() => {}))(out);
+  ['soak.js', 'long-run.js', 'long-go.js'].forEach(f => { const a = path.join(dir, f); if (fs.existsSync(a)) fs.copyFileSync(a, path.join(ck, f)); }); const go = o.tool === 'long-go.js', env = { ...process.env, NODE_OPTIONS: `--require ${path.join(home, 'pre.js')}`, REALRUN: JSON.stringify({ sig: o.sig || 'SIGTERM', on: o.on, nics: !!o.nics }) }; delete env.LONGID; delete env.LONGCALLS; (o.before || (() => {}))(out);
   return new Promise(done => {
     let text = ''; const p = spawn(process.execPath, [...(go ? [] : ['--expose-gc']), path.join(ck, o.tool || 'long-run.js'), String(minutes), ...(go ? [out] : [])], { env }), add = d => { text += d; if (o.outer && text.includes(o.outer)) { o.outer = ''; p.kill(o.sig || 'SIGTERM'); } }; p.stdout.on('data', add); p.stderr.on('data', add);
-    p.on('close', (code, signal) => { const file = go && fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : ''; fs.rmSync(home, { recursive: true, force: true }); done({ code, signal, text, file, last: text.trim().split('\n').pop() }); });
+    p.on('close', (code, signal) => { const file = go && fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '', calls = go && fs.existsSync(`${out}.calls`) ? fs.readFileSync(`${out}.calls`, 'utf8') : ''; if (o.after) o.after(out, ck, env); fs.rmSync(home, { recursive: true, force: true }); done({ code, signal, text, file, calls, last: text.trim().split('\n').pop() }); });
   });
+}
+
+/*
+ * 一整份長測證據（30zn 用）：拿某一版的 soak.js 用模擬時鐘跑完，收下它自己寫的逐次紀錄和印出來的字，配上結束紀錄、程序狀態、外面量的時間。
+ * 之後想改哪裡就改哪裡，再交給那一版 long-go.js 的 judge()。neo：這一版的紀錄有沒有編號、指紋（30zn 以後）。forge：硬寫成通過
+ */
+async function bundle(soak, minutes, o) {
+  o = o || {}; const id = o.id || 'A1', rows = [], w0 = 1.8e12, r = await sim(soak, minutes, { ...o, id, plain: true, note: x => rows.push(JSON.parse(JSON.stringify(x))) }), neo = !!rows[0].t, pass = { state: 'pass', code: 0, why: '' };
+  const rec = { id, minutes, ...(o.forge ? pass : { state: r.state, code: r.code, why: r.why }), stopped: false, began: w0 - 100, ended: w0 + r.ran.wall + 100, ran: r.ran, runs: r.runs, slots: r.slots, gc: true }; if (o.forge && neo) { const e = rows[rows.length - 1]; e.state = 'pass'; e.code = 0; rows[0].hardMs = 5000; }
+  return { rows, rec, neo, log: r.log, code: o.forge ? 0 : r.code, signal: null, stopped: false, id, minutes, outer: { a: [w0 - 5000, 0], b: [w0 + r.ran.wall + 5000, r.ran.mono + 10000] }, tail: '\n', raw: '' };
+}
+// 組成 judge() 要的樣子。改過逐次紀錄以後，指紋和筆數預設也一起改對（等於連摘要一起改），免得只靠指紋就擋下；loose 就是不一起改
+function pack(b, loose) {
+  const calls = b.rows.map(x => `${typeof x === 'string' ? x : JSON.stringify(x)}\n`).join('') + b.raw, { why, ...rest } = b.rec, seal = loose || { rows: b.rows.length, sha: require('crypto').createHash('sha256').update(calls).digest('hex') }, rec = b.neo ? { ...rest, ...seal, why } : { ...rest, why };
+  return { text: `${b.log.join('\n')}\n結束紀錄　${JSON.stringify(rec)}${b.tail}`, calls, code: b.code, signal: b.signal, id: b.id, minutes: b.minutes, stopped: b.stopped, outer: b.outer };
 }
 
 // 替身的內容。每一支照名單印出該有的標題和項數，再照種類改壞一個地方。mark 是這一支要抓的那一處：副本裡少了 mark 就印斷言失敗
@@ -84,4 +100,4 @@ function gaugeRun(dir, set, o) {
     const one = o.twice ? go({ FAKE_BROWSER: '1' }) : null, was = text(), r = go(), now = text(); return { code: r.status, out: r.stdout + r.stderr, before: one && one.status, same: was === now, keep: now.trim().split('\n').filter(Boolean).map(x => JSON.parse(x)) };
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
-module.exports = { sim, soakRun, realRun, gaugeRun, JOBS, ONE };
+module.exports = { sim, soakRun, realRun, bundle, pack, gaugeRun, JOBS, ONE };

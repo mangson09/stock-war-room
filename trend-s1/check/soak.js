@@ -65,12 +65,26 @@ function enough(p, names, o) {
     if (y > x) { const busy = o.hits.reduce((n, h) => n + Math.max(0, Math.min(y, h.end, on(h) + SLOW) - Math.max(x, on(h))), 0) / (y - x); if (busy < COVER) bad.push(`第 ${i + 1} 個循環連算期間只有 ${(busy * 100).toFixed(1)}% 的時間在算，至少要 ${COVER * 100}%`); }
     if (len === 10 * MIN) [['常態', c.S], ['連算', c.B]].forEach(([w, got]) => { const miss = JOBS.filter(j => !got.has(j)); if (miss.length) bad.push(`第 ${i + 1} 個循環${w}沒有涵蓋：${miss.join('、')}`); });
   });
-  const lack = Array.from({ length: p.slots }, (_, i) => i).filter(i => !o.slots[i] || !o.slots[i].n || !Number.isFinite(o.slots[i].mem)); if (lack.length) bad.push(`第 ${lack.map(i => i + 1).join('、')} 段沒有有效取樣（共 ${p.slots} 段）`);
+  const lack = Array.from({ length: p.slots }, (_, i) => i).filter(i => !o.slots[i] || !o.slots[i].n || !reading(o.slots[i].mem)); if (lack.length) bad.push(`第 ${lack.map(i => i + 1).join('、')} 段沒有有效取樣（共 ${p.slots} 段）`);
   if (p.full && !o.gc) bad.push('沒有開 --expose-gc，記憶體數字不能比較');
   return bad;
 }
 // 第一個四分之一當暖機；拿第二個跟最後一個比。樣本不到 8 筆不比，回傳 null
 const rise = mem => { if (mem.length < 8) return null; const q = Math.floor(mem.length / 4), a = avg(mem.slice(q, 2 * q)), z = avg(mem.slice(-q)); return { a, z, up: z > a * 1.25 + 5 }; };
+/*
+ * 記憶體取樣能不能拿來比（30zv）。跑的時候、逐筆核對、只看留下來的紀錄，三邊都用這一個。l：每一段 { slot, n, mem, a, b, from, to }，from、to 是前後兩筆紀錄的時間（有才比），m0 是開始那一刻的計時器（知道才比）
+ * 有一段不能用，就整個不比：不跳過、不補零、不拿旁邊的代替。回傳 { r: 比較的結果（不能比就是 null）, up: 每一段都齊而且上升, odd: 哪一段為什麼不能用 }
+ */
+const reading = v => num(v) && v > 0, before = (x, y) => x[0] < y[0] || x[1] < y[1];
+function climb(p, l, m0) {
+  const why = (x, i) => {
+    if (x.off) return x.off; if (x.slot !== i + 1) return `順序不對，寫第 ${x.slot} 段`; if (!(x.n > 0)) return '沒有計算次數'; if (!reading(x.mem)) return '記憶體讀值無效，要大於 0';
+    const from = [i ? l[i - 1].b : null, x.from].filter(Boolean); if (before(x.b, x.a) || from.some(t => before(x.a, t)) || (x.to && before(x.to, x.b))) return '取樣時間倒退';
+    if ([[x.a, x.b], ...from.map(t => [t, x.a])].some(([s, t]) => Math.abs((t[0] - s[0]) - (t[1] - s[1])) > SKEW)) return '取樣時的兩個時鐘對不上'; return m0 != null && x.a[1] - m0 < Math.min(p.total, (i + 1) * p.slot) ? '還沒到取樣的時候' : '';
+  };
+  const odd = []; for (let i = 0; i < l.length; i++) { const w = why(l[i], i); if (w) { odd.push(`第 ${i + 1} 段${w}`); if (l[i].off || w.startsWith('順序')) break; } }   // 看不懂或接不上以後，後面的沒有辦法對
+  const r = odd.length ? null : rise(l.map(x => x.mem)); return { r, up: !!(r && r.up && l.length === p.slots), odd };
+}
 
 // 印出來的字只由紀錄決定，事後核對時可以重新產生、逐字比
 const kindOf = (p, minutes, simulated) => (simulated ? `模擬時鐘 ${minutes} 分鐘，只驗規則，不抵任何真正經過的時間` : p.full ? '正式長測 480 分鐘' : `短測 ${minutes} 分鐘，只驗工具，不抵 8 小時`);
@@ -97,12 +111,12 @@ function referee(p, names, first, hardMs, begin, wrong) {
       if (ms >= LONG) gap = `${names[x.k]}：一次計算花了 ${secs(ms)} 秒（15 秒以上算太慢）`; else if (extra > SPARE) gap = `第 ${c + 1} 個循環超過 5 秒的部分加起來 ${secs(extra)} 秒（最多 ${SPARE / 1000} 秒）`;
     },
     // 收一段以後馬上再看一次：取樣本身也會花時間，中止也可能在這時候到
-    slot(x, stopped) { slots.push({ n: x.n, p95: x.p95, mem: x.mem }); part = []; if (look(x.b, stopped)) rest(); },
+    slot(x, stopped) { slots.push({ slot: x.slot, n: x.n, p95: x.p95, mem: x.mem, a: x.a, b: x.b }); part = []; if (look(x.b, stopped)) rest(); },
     // 等到下一次該算的時候，但不等過連算的開頭
     wait() { const h = hits[hits.length - 1], edge = Math.min(p.total, Math.floor(h.at / p.cycle) * p.cycle + p.steady); return h.burst ? 0 : Math.max(0, Math.min(PACE - (h.end - h.on), edge - t.mono())); },
     summary() {
-      const r = rise(slots.map(s => s.mem)), s = hits.filter(h => !h.burst).length; if (slots.length === p.slots && !fail && r && r.up) fail = `記憶體上升：${r.a.toFixed(0)} → ${r.z.toFixed(0)} MB`;
-      return `日曆時鐘 ${(t.wall() / MIN).toFixed(2)} 分，計時器 ${(t.mono() / MIN).toFixed(2)} 分；${all.length} 次（常態 ${s}、連算 ${hits.length - s}），涵蓋 ${new Set(hits.map(h => h.k)).size}／${names.length} 種工作；取樣 ${slots.length}／${p.slots} 段；P50 ${show(pct(all, 0.5))}　P95 ${show(pct(all, 0.95))}　最久 ${show(pct(all, 1))} 毫秒；超過 5 秒 ${late} 次；記憶體 ${r ? `${r.a.toFixed(0)} → ${r.z.toFixed(0)} MB` : '樣本不足，沒有比較'}`;
+      const { r, up, odd } = climb(p, slots, m0), s = hits.filter(h => !h.burst).length; if (up && !fail) fail = `記憶體上升：${r.a.toFixed(0)} → ${r.z.toFixed(0)} MB`;
+      return `日曆時鐘 ${(t.wall() / MIN).toFixed(2)} 分，計時器 ${(t.mono() / MIN).toFixed(2)} 分；${all.length} 次（常態 ${s}、連算 ${hits.length - s}），涵蓋 ${new Set(hits.map(h => h.k)).size}／${names.length} 種工作；取樣 ${slots.length}／${p.slots} 段；P50 ${show(pct(all, 0.5))}　P95 ${show(pct(all, 0.95))}　最久 ${show(pct(all, 1))} 毫秒；超過 5 秒 ${late} 次；記憶體 ${r ? `${r.a.toFixed(0)} → ${r.z.toFixed(0)} MB` : odd.length ? `${odd[0]}，沒有比較` : '樣本不足，沒有比較'}`;
     },
     settle(gc) {
       const ran = { wall: t.wall(), mono: t.mono() }, short = gap || fail ? [] : enough(p, names, { ran, gc, slots, hits }), s = hits.filter(h => !h.burst).length;
@@ -164,7 +178,7 @@ const answered = x => x.t === 'calc' && !x.err && sum64(x.ans) && int(x.q) && x.
  * 只看這一次的、自己看得懂的那幾筆；中間斷掉就不算連續。每一種失敗只靠自己的證據（30zt）：
  *   出錯、連續慢：跟總長、跟基準都無關。慢看起訖兩個讀數，讀數不全才看寫的毫秒數
  *   答案不同：有基準就跟基準比；沒有基準，只有同一種工作前後算出兩種答案才算
- *   記憶體上升：要知道總長（p），而且每一段都齊、照順序
+ *   記憶體上升：要知道總長（p），而且每一段都齊、都能用（climb）；跟前後兩筆的時間矛盾也不能用
  */
 function known(p, rows, id) {
   const mine = rows.filter(x => x && typeof x === 'object' && x.id === id), base = basis(mine, id), was = base.first || [], bad = new Set(); let row = 0, prev = null;
@@ -172,7 +186,10 @@ function known(p, rows, id) {
     if (str(x.err) && x.err) bad.add(`${str(x.job) ? x.job : '有一次計算'}：${x.err}`); else if (answered(x)) { if (was[x.k] == null) was[x.k] = x.ans; else if (x.ans !== was[x.k]) bad.add(`${x.job}：${base.first ? '答案跟開始時不同' : '同一種工作前後答案不同'}`); }
     const ms = num(x.on) && num(x.off) ? x.off - x.on : num(x.ms) ? x.ms : 0; row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0; prev = int(x.q) ? x.q : null; if (row >= 3) bad.add('連續 3 次超過 5 秒');
   });
-  const mem = mine.filter(x => x.t === 'slot'), r = p && mem.length === p.slots && mem.every((x, i) => !shape(x, id) && x.slot === i + 1) && rise(mem.map(x => x.mem)); if (r && r.up) bad.add('記憶體上升'); return { fail: [...bad], base: base.why };
+  if (!p) return { fail: [...bad], base: base.why, odd: [] };
+  const good = mine.map(x => !shape(x, id)), heads = mine.filter((x, i) => good[i] && x.t === 'head'), next = (i, step) => { let j = i + step; while (mine[j] && !good[j]) j += step; return mine[j]; }, head = x => x && (x.p || x.a), tail = x => x && (x.p || x.b);
+  const mem = climb(p, mine.map((x, i) => (x.t !== 'slot' ? null : good[i] ? { ...x, from: tail(next(i, -1)), to: head(next(i, 1)) } : { off: `的紀錄看不懂（${shape(x, id)}）` })).filter(Boolean), heads.length === 1 ? heads[0].p[1] : null);
+  if (mem.up) bad.add('記憶體上升'); return { fail: [...bad], base: base.why, odd: mem.odd };
 }
 /*
  * 拿逐次紀錄從第一筆重新判一次。o：{ id, minutes, simulated }。回傳 { fail: 確定的失敗, bad: 不能採用的原因, lines: 應該印出來的每一行, z: 重算的結果, rows: 幾筆 }
@@ -189,12 +206,12 @@ function audit(text, o) {
     const from = x.t === 'end' ? x.p : x.a, now = R.now(); if (from[1] < now[1] || from[0] < now[0]) return '時間比前一筆早'; if (R.look(from, false)) R.rest();
     if (x.t === 'end') { if (x.stopped) R.look(from, true); lines.push(R.summary()); z = R.settle(R.gc); span.push(x.p[0]); lines.push(lastLine(kind, z)); return x.state !== z.state || x.code !== z.code || x.runs !== z.runs || x.slots !== z.slots ? `結尾寫 ${x.state}、${x.runs} 次、${x.slots} 段，重算是 ${z.state}、${z.runs} 次、${z.slots} 段` : ''; }
     if (!R.ok()) return '已經該停了，後面還有紀錄';
-    if (x.t === 'slot') { const s = R.tally(), at = R.at(); if (!R.due()) return '還沒到取樣的時候'; if (x.slot !== s.slot || x.n !== s.n || x.p95 !== s.p95) return `寫第 ${x.slot} 段 ${x.n} 次、P95 ${x.p95}，重算是第 ${s.slot} 段 ${s.n} 次、P95 ${s.p95}`; if (x.mem <= 0) return '記憶體數字不對'; if (x.b[1] < x.a[1]) return '時間倒退'; lines.push(slotLine(p, x, at)); R.slot(x, false); return ''; }
+    if (x.t === 'slot') { const s = R.tally(), at = R.at(); if (!R.due()) return '還沒到取樣的時候'; if (x.slot !== s.slot || x.n !== s.n || x.p95 !== s.p95) return `寫第 ${x.slot} 段 ${x.n} 次、P95 ${x.p95}，重算是第 ${s.slot} 段 ${s.n} 次、P95 ${s.p95}`; if (!reading(x.mem)) return '記憶體數字不對'; if (before(x.b, x.a)) return '時間倒退'; lines.push(slotLine(p, x, at)); R.slot(x, false); return ''; }
     if (R.due()) return '該取樣卻沒有取樣'; if (R.at() >= p.total) return '時間到了還在算'; if (x.q !== q) return `寫第 ${x.q} 次，應該是第 ${q} 次`; if (x.k !== q % JOBS.length || x.job !== JOBS[x.k]) return `輪到的工作不對（${x.k} ${x.job}）`; if (x.burst !== R.burst()) return '常態和連算寫反了';
     if (!(x.a[1] <= x.on && x.on <= x.off && x.off <= x.b[1])) return '計算的起訖順序不對'; if (x.ms !== x.off - x.on) return `計算時間寫 ${x.ms} 毫秒，起訖相差 ${x.off - x.on} 毫秒`; if (!x.err && !sum64(x.ans)) return '沒有答案'; q++; R.calc(x, x.ans, false); return '';
   };
   for (let i = 0; i < rows.length; i++) { const w = rows[i] ? step(rows[i], i) : '讀不出來'; if (w) { bad.push(`逐次紀錄第 ${i + 1} 筆：${w}`); break; } }   // 接不上以後，後面的就不能當證據
-  if (!z && !bad.length) bad.push('逐次紀錄沒有結尾'); const sure = R ? R.fail() : '', fail = [sure, ...sees.fail].filter((x, i) => x && (!i || !sure.startsWith(x))); if (z && z.state !== 'pass' && z.state !== 'fail') bad.push(z.why);
+  if (sees.odd.length) bad.push(`記憶體的取樣不能用，沒有比較：${sees.odd.join('、')}`); if (!z && !bad.length) bad.push('逐次紀錄沒有結尾'); const sure = R ? R.fail() : '', fail = [sure, ...sees.fail].filter((x, i) => x && (!i || !sure.startsWith(x))); if (z && z.state !== 'pass' && z.state !== 'fail') bad.push(z.why);
   return { fail, bad, lines, z, rows: rows.length, gc: !!(R && R.gc), span: z ? span : null };
 }
 module.exports = { soak, plan, watch, enough, rise, roster, idle, audit, hash, fields, is: { num, int, bool, str, pt, list, sum64 }, JOBS, SKEW, DRIFT };

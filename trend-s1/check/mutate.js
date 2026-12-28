@@ -195,7 +195,7 @@ const M = [
   ['ZH1 不檢查每段取樣', 'check/soak.js', 'if (lack.length)', 'if (false)'],
   ['ZH1 沒開記憶體回收也收', 'check/soak.js', 'if (p.full && !o.gc)', 'if (false)'],
   ['ZH1 不檢查實際經過時間', 'check/soak.js', 'if (o.ran.mono < p.total ||', 'if (false && o.ran.mono < p.total &&'],
-  ['ZH1 記憶體上升不管', 'check/soak.js', 'if (slots.length === p.slots && !fail && r && r.up)', 'if (false)'],
+  ['ZH1 記憶體上升不管', 'check/soak.js', 'if (up && !fail)', 'if (false)'],
   ['ZH1 連續超過 5 秒不停', 'check/soak.js', 'if (++row >= 3)', 'if (++row >= 1e9)'],
   ['ZH1 答案不同不管', 'check/soak.js', 'else if (v !== first[x.k])', 'else if (false)'],
   ['ZH1 被中止也當通過', 'check/soak.js', "(stopped ? '被外面中止' : '')", "''"],
@@ -269,7 +269,7 @@ const M = [
   ['ZL2 取樣以後不馬上看', 'check/soak.js', 'if (look(x.b, stopped)) rest();', ''],
   ['ZL2 定案以前不再看', 'check/soak.js', 'if (!R.gap()) { await env.nap(0); if (R.look(clock(), halted())) R.rest(); }', ''],
   ['ZL2 取樣花的時間不算閒置', 'check/soak.js', 'if (look(x.b, stopped)) rest();', 'if (look(x.b, stopped)) last = t.mono();'],
-  ['ZL2 記憶體上升又被中止就降級', 'check/soak.js', 'if (slots.length === p.slots && !fail', 'if (!gap && !fail'],
+  ['ZL2 記憶體上升又被中止就降級', 'check/soak.js', 'if (up && !fail)', 'if (!gap && up && !fail)'],
   ['ZL2 離開前不看中止', 'check/long-run.js', "if (stop && o.state === 'pass')", 'if (false)'],
   ['ZL2 定案後不等訊號就離開', 'check/long-run.js', 'await turn(0); done = o;', 'done = o;'],
   ['ZL2 還沒離開就先寫通過', 'check/soak.js', '`規則都符合（', '`規則都符合，通過（'],
@@ -287,7 +287,7 @@ const M = [
   ['ZL2 逐次紀錄少了也收', 'check/long-go.js', 'if (r.rows !== v.rows || r.sha !== hash(calls))', 'if (false)'],
   ['ZL2 取樣段數不對也收', 'check/soak.js', 'if (x.i !== i) return', 'if (false) return', ['check/soak.js', 'x.slot !== s.slot || x.n !== s.n || x.p95 !== s.p95', 'false'], ['check/soak.js', 'if (R.due()) return', 'if (false) return'], ['check/soak.js', 'x.runs !== z.runs || x.slots !== z.slots ?', 'false ?']],
   ['ZL2 不拿逐次紀錄重算', 'check/long-go.js', 'audit(calls, { id, minutes })', "{ ...audit(calls, { id, minutes }), fail: [], bad: [], z: { state: 'pass', ran: JSON.parse((o.text.match(/結束紀錄　(.*)/) || [])[1] || '{}').ran || {} } }"],
-  ['ZL2 重算不看記憶體', 'check/soak.js', 'if (r && r.up) bad.add', 'if (false) bad.add', ['check/soak.js', 'if (slots.length === p.slots && !fail && r && r.up)', 'if (false)']],
+  ['ZL2 重算不看記憶體', 'check/soak.js', 'if (mem.up) bad.add', 'if (false) bad.add', ['check/soak.js', 'if (up && !fail)', 'if (false)']],
   ['ZL2 舊的輸出檔照樣寫', 'check/long-go.js', 'if (fs.existsSync(f)) quit(', 'if (false) quit(', ['check/long-go.js', "fs.openSync(file, 'wx')", "fs.openSync(file, 'w')"]],
   ['ZL2 long-go.js 一律退出 0', 'check/long-go.js', 'process.exitCode = v.code;', 'process.exitCode = 0;'],
   ['ZL3 完全不對名單', 'check/gauge.js', 'flaws.push(...roll(list, ROSTER[file] || []));', ''],
@@ -441,8 +441,30 @@ const M = [
   ["ZT1 起訖不全就不算慢", 'check/soak.js', ": num(x.ms) ? x.ms : 0; row", ": 0; row"],
   ["ZT1 看不出第幾次也算連續", 'check/soak.js', "row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0;", "row = ms > SLOW ? row + 1 : 0;"],
   ["ZT1 不連續的慢也加起來", 'check/soak.js', "(prev != null && x.q === prev + 1 ? row + 1 : 1) : 0;", "row + 1 : row;"],
-  ["ZT1 取樣少一段也判記憶體", 'check/soak.js', "p && mem.length === p.slots && mem.every((x, i) => !shape(x, id) && x.slot === i + 1)", "p && mem.every(x => num(x.mem))", ['check/soak.js', "if (mem.length < 8) return null;", "if (mem.length < 4) return null;"]],
-  ["ZT1 取樣的順序不看", 'check/soak.js', "&& x.slot === i + 1)", ")"],
+  ["ZT1 取樣少一段也判記憶體", 'check/soak.js', "up: !!(r && r.up && l.length === p.slots)", "up: !!(r && r.up)", ['check/soak.js', 'if (x.slot !== i + 1) return `順序不對，寫第 ${x.slot} 段`;', ''], ['check/soak.js', "if (mem.length < 8) return null;", "if (mem.length < 4) return null;"]],
+  ["ZT1 取樣的順序不看", 'check/soak.js', 'if (x.slot !== i + 1) return `順序不對，寫第 ${x.slot} 段`;', ''],
+  // ── 30zv ──
+  ['ZV1 負值和 0 也算有效讀值', 'check/soak.js', 'const reading = v => num(v) && v > 0', 'const reading = v => num(v)'],
+  ['ZV1 只擋負值，不擋 0', 'check/soak.js', 'const reading = v => num(v) && v > 0', 'const reading = v => num(v) && v >= 0'],
+  ['ZV1 比上升時不看讀值有沒有效', 'check/soak.js', "if (!reading(x.mem)) return '記憶體讀值無效，要大於 0';", ''],
+  ['ZV1 壞段跳過，拿剩下的比', 'check/soak.js', 'const r = odd.length ? null : rise(l.map(x => x.mem)); return { r, up: !!(r && r.up && l.length === p.slots), odd };', "const g = l.filter(x => reading(x.mem)).map(x => x.mem), r = rise(g.length < 8 && g.length ? [...g, ...Array(8 - g.length).fill(g[g.length - 1])] : g); return { r, up: !!(r && r.up && l.length === p.slots), odd };"],
+  ['ZV1 壞段用旁邊的代替', 'check/soak.js', 'const r = odd.length ? null : rise(l.map(x => x.mem));', 'const r = rise(l.map((x, i) => (reading(x.mem) ? x.mem : l[i ? i - 1 : 1].mem)));'],
+  ['ZV1 沒有計算次數的段也拿來比', 'check/soak.js', "if (!(x.n > 0)) return '沒有計算次數';", ''],
+  ['ZV1 比上升時不看段數齊不齊', 'check/soak.js', 'up: !!(r && r.up && l.length === p.slots)', 'up: !!(r && r.up)', ['check/soak.js', 'if (mem.length < 8) return null;', 'if (mem.length < 7) return null;'], ['check/soak.js', 'const q = Math.floor(mem.length / 4)', 'const q = Math.max(1, Math.floor(mem.length / 4))']],
+  ['ZV1 取樣自己倒退也拿來比', 'check/soak.js', 'if (before(x.b, x.a) || from', 'if (from'],
+  ['ZV1 比前一筆早也拿來比', 'check/soak.js', '|| from.some(t => before(x.a, t)) ||', '||'],
+  ['ZV1 比後一筆晚也拿來比', 'check/soak.js', '|| (x.to && before(x.to, x.b))) return', ') return', ['check/soak.js', 'const from = [i ? l[i - 1].b : null, x.from].filter(Boolean);', 'const from = [x.from && x.from[1] <= x.a[1] ? x.from : null].filter(Boolean);']],
+  ['ZV1 時間倒退只看日曆時鐘', 'check/soak.js', 'before = (x, y) => x[0] < y[0] || x[1] < y[1]', 'before = (x, y) => x[0] < y[0]'],
+  ['ZV1 時間倒退只看計時器', 'check/soak.js', 'before = (x, y) => x[0] < y[0] || x[1] < y[1]', 'before = (x, y) => x[1] < y[1]'],
+  ['ZV1 兩個時鐘對不上也拿來比', 'check/soak.js', "if ([[x.a, x.b], ...from.map(t => [t, x.a])].some(([s, t]) => Math.abs((t[0] - s[0]) - (t[1] - s[1])) > SKEW)) return '取樣時的兩個時鐘對不上';", ''],
+  ['ZV1 還沒到時間的取樣也拿來比', 'check/soak.js', "return m0 != null && x.a[1] - m0 < Math.min(p.total, (i + 1) * p.slot) ? '還沒到取樣的時候' : '';", "return '';"],
+  ['ZV1 看不懂的那一段不算壞', 'check/soak.js', "{ off: `的紀錄看不懂（${shape(x, id)}）` }", 'null'],
+  ['ZV1 不說是哪一段不能用', 'check/soak.js', "if (sees.odd.length) bad.push(`記憶體的取樣不能用，沒有比較：${sees.odd.join('、')}`);", ''],
+  ['ZV1 只說第一個壞段', 'check/soak.js', "${sees.odd.join('、')}", '${sees.odd[0]}'],
+  ['ZV1 有別的壞紀錄就不看上升', 'check/soak.js', "if (mem.up) bad.add('記憶體上升');", "if (mem.up && good.every(Boolean)) bad.add('記憶體上升');"],
+  ['ZV2 跑的時候不擋壞讀值，只看齊不齊', 'check/soak.js', 'const { r, up, odd } = climb(p, slots, m0)', 'const r = rise(slots.map(s => s.mem)), up = !!(r && r.up && slots.length === p.slots), odd = []'],
+  ['ZV2 最後那道檢查只看是不是數字', 'check/soak.js', '!reading(o.slots[i].mem))', '!Number.isFinite(o.slots[i].mem))'],
+  ['ZV2 摘要不說哪一段不能用', 'check/soak.js', 'odd.length ? `${odd[0]}，沒有比較` : ', ''],
   // ── 頁面 ──
   ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
   ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
@@ -464,7 +486,7 @@ const one = async (m, page) => {
   // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到。產生不出來就記原因，跟帳有關的斷言不採用
   let book = ''; if (edits.some(e => !e[0].startsWith('check/'))) { const b = await run('make-book.js', tmp, []); if (b.c === 0 && /const BOOK = \{\n[\s\S]*\n  \};/.test(b.out)) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); else book = b.fault || (b.out.match(/^\S*Error.*$/m) || [])[0] || `退出 ${b.signal || b.c}`; }
   // 先跑跟這一處同一輪的測試；有一支完整、零中斷、斷言抓到，就不必再跑其他的。沒抓到才全部跑完
-  const own = { ZT: 'test-zt.js', ZR: 'test-zr.js', ZP: 'test-zp.js', ZN: 'test-zn.js', ZL: 'test-zl.js', ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js --quick' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
+  const own = { ZV: 'test-zv.js', ZT: 'test-zt.js', ZR: 'test-zr.js', ZP: 'test-zp.js', ZN: 'test-zn.js', ZL: 'test-zl.js', ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js --quick' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
   // 有單獨核對的（ZFS、ZD5A、ZD5B）排最前面
   const rank = f => (f === own ? 1 : f === `test-min.js ${name.split(' ')[0]}` ? 2 : 0), list = page ? G.PAGE : G.CORE.slice().sort((a, b) => rank(b) - rank(a));
   for (const file of list) { const [f, ...a] = file.split(' '), t = G.read(file, await run(f, tmp, a)); tests.push(t); if (m && G.hits(t, book ? G.BOOKISH : []).length) break; }

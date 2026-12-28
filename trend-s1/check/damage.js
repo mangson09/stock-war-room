@@ -1,5 +1,5 @@
 /*
- * 30zp 的正反例（FILES、NETS），repro-30zp.js 和 test-zp.js 共用；30zr 的（ODD、WRECK），repro-30zr.js 和 test-zr.js 共用；30zt 的（PROOF），repro-30zt.js 和 test-zt.js 共用。格式都相同。
+ * 30zp 的正反例（FILES、NETS），repro-30zp.js 和 test-zp.js 共用；30zr 的（ODD、WRECK），repro-30zr.js 和 test-zr.js 共用；30zt 的（PROOF），repro-30zt.js 和 test-zt.js 共用；30zv 的（MEMORY），repro-30zv.js 和 test-zv.js 共用。格式都相同。
  * FILES：一次正常短測存下來的兩個檔，只改一處，再重新核對，該退出 0、1 還是 3。每一例：[分類, 說明, 應有的退出碼, 怎麼改, 只有新版才有的欄]
  * 　怎麼改：d 是 { s 開始, p 程序狀態, r 結束紀錄, body 中間印出來的每一行, last 驗收結果那一行, calls 逐次紀錄的文字 }；s、p、r 改成文字就照原樣寫進檔案
  * NETS：網路介面表和路由表讀到的各種樣子，該不該放行。每一例：[分類, 說明, 該放行嗎, 每一張表讀到什麼]，沒寫的表就是不存在
@@ -67,6 +67,20 @@ const PROOF = [
   two('證據不夠', '三次超過 5 秒，但不連續', 3, LATE(0, 2, 4)), two('證據不夠', '連續三次超過 5 秒，中間那次看不出是第幾次', 3, LATE3, d => rows(d, (l, q) => { q[1].q = null; })), two('證據不夠', '只有毫秒數寫 5100，起訖只差正常時間', 3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { x.ms = 5100; }))), two('證據不夠', '記憶體一路上升，但少一段', 3, CLIMB, d => rows(d, l => l.filter(x => x.t !== 'slot' || x.slot !== 4))), two('證據不夠', '記憶體一路上升，但有一段重複、編號不對', 3, CLIMB, d => rows(d, l => l.forEach(x => { if (x.t === 'slot' && x.slot === 4) x.slot = 3; }))), two('證據不夠', '答案不同的那一次，工作編號對不上', 3, TURN, d => rows(d, (l, q) => { q[14].k = 5; })),
   two('真錯', '連續三次超過 5 秒，毫秒數不見了，起訖還在', 1, LATE3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { delete x.ms; }))), two('真錯', '連續三次超過 5 秒，結束時間不見了，毫秒數還在', 1, LATE3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { delete x.off; }))),
 ].flat();
+// 30zv-1：記憶體的取樣有一段不能用，就不能說上升；其他失敗照算。第六格看原因：沒有上升、指出哪一段，或者上升、真錯都要在
+const seg = (...ch) => d => rows(d, l => { const m = l.filter(x => x.t === 'slot'), at = i => l.indexOf(m[i]); ch.forEach(([i, f]) => f(m[i], l, at(i), m)); }), mem = (v, ...at) => seg(...at.map(i => [i, x => { x.mem = v; }])), FLAT = re => w => !/記憶體上升/.test(w) && (!re || re.test(w)), UP = w => /記憶體上升/.test(w), ODDS = (...i) => new RegExp(i.map(x => `第 ${x} 段`).join('.*')), pin = (say, l) => l.map(c => [...c, undefined, say]);
+const NEG = mem(-10, 2), ZERO = mem(0, 2, 3), BACK = seg([2, x => { x.b = x.a.map(t => t - 1000); }]), PAST = seg([2, (x, l, at) => { const w = l[at - 1].b; x.a = w.map(t => t - 1000); }]), NEXT = seg([2, (x, l, at) => { const w = l[at + 1].a || l[at + 1].p; x.b = w.map(t => t + 1000); }]);
+const MEMORY = [
+  pin(w => !/記憶體上升|不能用/.test(w), one('對照', '兩個檔都沒動', 0)),
+  pin(UP, two('真上升', '每一段都有效，一路上升', 1, CLIMB)), pin(UP, two('真上升', '前六段照舊，最後兩段多 100 MB', 1, seg([6, x => { x.mem += 100; }], [7, x => { x.mem += 100; }]))), pin(UP, two('真上升', '每一段都有效而且上升，又有一次計算看不懂', 1, CLIMB, d => rows(d, (l, q) => { q[5].k = 'x'; }))),
+  pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段是 -10', 3, NEG)), pin(FLAT(ODDS(3, 4)), two('讀值無效', '第 3、4 段都是 0', 3, ZERO)), pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段是 0', 3, mem(0, 2))), pin(FLAT(ODDS(1)), two('讀值無效', '第 1 段（暖機）是 -10，後面真的上升', 3, CLIMB, mem(-10, 0))), pin(FLAT(ODDS(8)), two('讀值無效', '最後一段是 -10，前面真的上升', 3, CLIMB, mem(-10, 7))), pin(FLAT(ODDS(1, 8)), two('讀值無效', '八段都是 -10', 3, mem(-10, 0, 1, 2, 3, 4, 5, 6, 7))),
+  pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段是空的（null）', 3, CLIMB, mem(null, 2))), pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段是文字', 3, CLIMB, mem('10', 2))), pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段沒有記憶體那一欄', 3, CLIMB, seg([2, x => { delete x.mem; }]))), pin(FLAT(ODDS(3)), two('讀值無效', '第 3 段寫 0 次計算', 3, CLIMB, seg([2, x => { x.n = 0; }]))),
+  pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段取樣，結束比開始早', 3, CLIMB, BACK)), pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段取樣，只有日曆時鐘倒退', 3, CLIMB, seg([2, x => { x.b[0] = x.a[0] - 1000; }]))), pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段取樣，只有計時器倒退', 3, CLIMB, seg([2, x => { x.b[1] = x.a[1] - 1000; }]))),
+  pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段比前一次計算早', 3, CLIMB, PAST)), pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段比前一次計算早，又沒有開頭那一筆', 3, CLIMB, PAST, BASE.沒有開頭)), pin(UP, two('真上升', '每一段都有效而且上升，只是沒有開頭那一筆', 1, CLIMB, BASE.沒有開頭)), pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段比後一筆紀錄晚', 3, CLIMB, NEXT)), pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段比前一段早', 3, CLIMB, seg([2, (x, l, at, m) => { x.a = m[1].a.map(t => t - 1000); x.b = x.a.slice(); }]))), pin(FLAT(ODDS(8)), two('時間矛盾', '最後一段比結尾晚', 3, CLIMB, seg([7, (x, l) => { x.b = l[l.length - 1].p.map(t => t + 1000); }]))),
+  pin(FLAT(ODDS(3)), two('時間矛盾', '第 3 段取樣，兩個時鐘差 1 小時', 3, CLIMB, seg([2, x => { x.b[0] += 3600000; }]))), pin(FLAT(ODDS(1)), two('時間矛盾', '第 1 段還沒到時間就取樣', 3, CLIMB, d => rows(d, l => { const i = l.findIndex(x => x.t === 'slot'), x = l.splice(i, 1)[0]; x.a = l[1].b.slice(); x.b = x.a.slice(); l.splice(2, 0, x); }))),
+  pin(FLAT(ODDS(3)), two('段落不齊', '第 3 段寫成第 4 段', 3, CLIMB, seg([2, x => { x.slot = 4; }]))), pin(FLAT(), two('段落不齊', '真的上升，但少最後一段', 3, CLIMB, d => rows(d, l => { l.splice(l.findIndex(x => x.t === 'slot' && x.slot === 8), 1); }))), pin(FLAT(), two('段落不齊', '第 8 段是別次的', 3, CLIMB, seg([7, x => { x.id = OTHER; }]))), pin(FLAT(/少了 minutes/), two('段落不齊', '分鐘數刪掉，第 3 段又是 -10', 3, NOMIN.刪掉, NEG)), pin(FLAT(/沒有基準答案.*第 3 段/), two('段落不齊', '基準少最後一格，第 3 段又是 -10', 3, BASE.少最後一格, NEG)),
+  ...[['第 3 段是 -10', NEG, /第 3 段/], ['第 3、4 段都是 0', ZERO, /第 3 段.*第 4 段/], ['第 3 段取樣時間倒退', BACK, /第 3 段/]].flatMap(([k, g, re]) => [['有一次出錯', ERR, /測試錯誤/], ['連續三次超過 5 秒', LATE3, /連續 3 次超過 5 秒/], ['有一次答案不同', TURN, /答案跟開始時不同/]].map(([what, h, why]) => pin(w => !/記憶體上升/.test(w) && re.test(w) && why.test(w), two('壞段又有真錯', `${k}，又${what}`, 1, g, h)))),
+].flat();
 const TAGS = ['開始　', '程序狀態　', '結束紀錄　'];
 // 拆開、改一處、照原來的順序組回去。回傳 { file, calls }
 function damage(got, c, twin) {
@@ -98,4 +112,4 @@ const WRECK = [
   ['格式', '第六版資料多一欄', false, { dev: lo, route: empty, ipv6_route: { text: r6('lo').text.replace('\n', ' lo\n') } }], ['格式', '第六版只有一個換行', false, { dev: lo, route: empty, ipv6_route: { text: '\n' } }],
 ];
 const reads = x => f => x[f] || gone;
-module.exports = { FILES, NETS, ODD, WRECK, PROOF, damage, reads };
+module.exports = { FILES, NETS, ODD, WRECK, PROOF, MEMORY, damage, reads };

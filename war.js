@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-28-d9';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-28-d10';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -173,7 +173,9 @@
         add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個平日（確認有開盤 ${q.open} 天${q.unk ? `、不能確認是不是休市 ${q.unk} 天` : ''}${q.gap ? `、沒有紀錄 ${q.gap} 天` : ''}）：15:15 前有明確通知 ${q.told} 天（包含延遲和缺資料的警告），15:15 前送到合格結果 ${q.ok} 天` : ''}`);
         if (r && r.over) add('info', md(day), `你在 ${t(r.over.man)} 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤，提醒和掃描照常`);
         if (r && r.old) add('bad', '收盤掃描的版本', '掃描程式和 Worker 的版本對不上，今天送來的結果沒有收。兩邊要更新到同一版');
-        for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消（取消之後，靠它算的天數會變成待核）', off: x.d, undo: true });
+        // 休市紀錄不會自動清掉，所以只列最近 100 天、或現在的持倉還會用到的
+        const since = [new Date(Date.parse(day) - 100 * 864e5).toISOString().slice(0, 10), ...(s.positions || []).map(p => String(p.date || ''))].sort()[0];
+        for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day && x.d >= since)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消（取消之後，靠它算的天數會變成待核）', off: x.d, undo: true });
         const hurt = d => { const n = (s.positions || []).filter(p => p.dchk && p.dchk.includes(md(d))).map(p => p.name); return n.length ? `。等這一天的依據：${n.join('、')}的持有天數` : ''; };
         const sick = s.runs.filter(x => x.odd).map(x => x.d);
         for (const d of sick) L.push({ level: 'unknown', name: md(d), text: '這一天的休市紀錄壞掉了，看不出你有沒有確認過，靠這一天的持有天數先待核。這一天不能直接按，請照操作說明「休市紀錄壞掉」處理' + hurt(d) });

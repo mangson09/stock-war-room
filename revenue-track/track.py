@@ -84,12 +84,12 @@ def first5(sym, d):
     """09:00 到未滿 09:05 的成交。先用 1 分線，抓不到再用 5 分線。None＝這天的資料抓不到；avg 是 None＝有資料但這 5 分鐘沒有成交。
     Yahoo 沒有成交金額：均價＝每根（高＋低＋收）÷3 按量加權；value、most＝全用最低價、最高價算的金額下限與上限"""
     t0 = int(datetime.fromisoformat(d).replace(tzinfo=TW).timestamp())
-    for iv in ('1m', '5m'):
+    for iv in ('1m', '5m') if time.time() - t0 < 29 * 86400 else ('5m',):      # 1 分線只留約 30 天
         try:
-            b = get(f'https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={iv}&period1={t0}&period2={t0 + 86400}&includePrePost=false', tries=2); r = json.loads(b)['chart']['result'][0]; q = r['indicators']['quote'][0]
+            b = get(f'https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={iv}&' + (f'period1={t0}&period2={t0 + 86400}' if iv == '1m' else 'range=60d') + '&includePrePost=false', tries=2); r = json.loads(b)['chart']['result'][0]; q = r['indicators']['quote'][0]
             x = [(ts, *(q[k][i] for k in ('high', 'low', 'close', 'volume'))) for i, ts in enumerate(r.get('timestamp') or []) if day(ts) == d and q['close'][i]]
         except Exception as e: print('分線', iv, sym, d, e); continue
-        if not x: continue
+        if not x: print('分線是空的', iv, sym, d, len(r.get('timestamp') or [])); continue
         w = [y for y in x if 9 * 3600 <= y[0] - t0 < 9 * 3600 + 300 and y[4]]; vol = sum(y[4] for y in w)
         if not vol: return dict(avg=None, bar=iv, value=0, most=0, shares=0)
         return dict(avg=round(sum((y[1] + y[2] + y[3]) / 3 * y[4] for y in w) / vol, 3), bar=iv, low=round(min(y[2] for y in w), 3), high=round(max(y[1] for y in w), 3), shares=int(vol), value=int(sum(y[2] * y[4] for y in w)), most=int(sum(y[1] * y[4] for y in w)), day_shares=int(sum(y[4] or 0 for y in x)))
@@ -347,6 +347,9 @@ def main():
         snapshot(c, P, k, need, codes, cur, ly, z, yoy)
         st['cohorts'].append(c); st['cohorts'].sort(key=lambda x: x['D0'])
     five = lambda code, d: first5(f'{code}.{cache[code]}', d)
+    if test:                                                        # 順便檢查分線抓不抓得到、股數單位和日線合不合
+        for i in (-1, -14):
+            for c in [x['code'] for x in st['cohorts'][-1]['list'][:3] if x['code'] in P.at]: j = P.at[c]; print('分線檢查', c, cal[i], five(c, cal[i]), '日線股數', round(P.V[i, j] / P.RAW[i, j]), '開盤', P.RO[i, j])
     if test:                                                        # 測試批單獨結算，不占正式的名額
         t = {'cohorts': [x for x in st['cohorts'] if x.get('test')]}; settle(t, P, tr, five); verify(t, P, tr, five); st['test_book'] = t.get('book')
     r = {'cohorts': [x for x in st['cohorts'] if not x.get('test')], **({'book': st['book']} if st.get('book') else {})}; settle(r, P, tr, five); verify(r, P, tr, five)

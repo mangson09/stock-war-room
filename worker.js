@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-27-d6';
+const VERSION = '2026-12-28-d7';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -323,8 +323,8 @@ function dayState(f) {
   // 早上成交過、後來停牌或行情斷掉：今天還是算一天，只是價格不能用。說整天停牌卻有成交 = 兩邊矛盾，也要核對。換算沒確認之前先不算
   return { k, ...DAY_STATES[k], ...(f.traded === true && k !== 'convert' ? { day: 1 } : {}) };
 }
-// 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
-function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
+// 成交量 → 今天有沒有成交。只收 0 以上的數字，或寫法正確的數字文字（小數最多六位，太長的轉成數字會失真，0.（三百多個 0）1 會變成 0）；空白、「-」、布林值、陣列、負數、無限大都是不知道（undefined），不能當成 0
+function tradedOf(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}(\.\d{1,6})?$/.test(v) ? Number(v) : NaN; return !(x >= 0 && x < Infinity) ? undefined : x > 0; }
 // 證交所行情的一個欄位 → 正數價格。整個欄位都要是合法的數字才收；「98abc」、陣列、布林值、負數、無限大一律是 null，不能只讀前面看得懂的部分
 function realPos(v) { const x = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,9}(\.\d{1,6})?$/.test(v) ? Number(v) : NaN; return x > 0 && x < Infinity ? x : null; }
 // 這個欄位是不是「沒有值」（沒給、空白、「-」、0）？有給、卻看不懂的不算沒有值，要當成資料有問題

@@ -67,9 +67,19 @@ const isStock = c => typeof c === 'string' && /^[1-9]\d{3}$/.test(c);
 // 股票代號只有一種寫法：四個數字的文字。數字型別、前後有空白的先轉成標準寫法再比重複，另外記成異常（bad）；看不懂的回 null
 const codeOf = v => (typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : null);
 const rocDay = v => { const m = /^(\d{3}|\d{4})([-/]?)(\d\d)\2(\d\d)$/.exec(typeof v === 'string' ? v.trim() : Number.isInteger(v) ? String(v) : ''); return m ? `${m[1].length === 3 ? +m[1] + 1911 : m[1]}-${m[3]}-${m[4]}` : ''; };
-// 交易所清單上的數字：只收真的數字，或寫法正確的文字（可以有千分位逗號）。陣列、布林值、「100abc」都是看不懂（null），不能先轉成文字再猜
-const cellNum = v => { const s = typeof v === 'string' ? v.trim() : v; return typeof s === 'number' ? (s >= 0 && s <= Number.MAX_SAFE_INTEGER ? s : null) : typeof s === 'string' && /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? cellNum(Number(s.replace(/,/g, ''))) : null; };      // 超過能精確計算的範圍也是看不懂（320 個 9 會變成無限大）
-const volNum = v => { const x = cellNum(v); return Number.isInteger(x) ? x : null; };      // 成交股數（股）、成交金額（元）一定是整數
+// 交易所清單上的數字：先看原來的文字寫得對不對，再轉成數字。先轉就來不及了：299999.99999999999 會變成 300000、0.（三百多個 0）1 會變成 0
+//   文字只收一般寫法：整數不能有多餘的前導 0，千分位逗號要每三位一個。小數點後面全是 0 的（100.00）等於整數，其他小數最多 dp 位。
+//   陣列、布林值、「100abc」、超過能精確計算的範圍（320 個 9）都是看不懂（null）
+//   來源如果直接給數字、不是文字，讀進來之前就已經四捨五入過，這裡救不回來，只能檢查範圍和是不是整數（兩個交易所目前都給文字）
+function cellNum(v, dp = 6) {
+  let x = v;
+  if (typeof v === 'string') {
+    const m = /^(0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d+))?$/.exec(v.trim()), tail = m ? (m[2] || '').replace(/0+$/, '') : '';
+    x = m && tail.length <= dp ? Number(m[1].replace(/,/g, '') + (tail && '.' + tail)) : null;
+  }
+  return typeof x === 'number' && x >= 0 && x <= Number.MAX_SAFE_INTEGER ? x : null;
+}
+const volNum = v => { const x = cellNum(v, 0); return Number.isInteger(x) ? x : null; };      // 成交股數（股）、成交金額（元）一定是整數
 // 一檔在清單上的成交資料屬於哪一類。先看整列對不對得起來，再決定成交量能不能用，不能只看股數一格
 //   blank 六欄全空（證交所對整天沒成交的寫法，只有上市看過）：量不知道
 //   zero  明確零成交：股數 0、金額 0、四個價都沒有

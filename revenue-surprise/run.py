@@ -43,3 +43,22 @@ if __name__ == '__main__':
         print('alpha>0 的組數', (al > 0).sum(), '；t>2', (t > 2).sum(), '；最佳 t', t.max().round(2), '運氣 95% 門檻', np.quantile(mx, .95).round(2), 'p', (mx >= t.max()).mean())
         for i in list(np.argsort(-t)[:12]): print(i, GRID[i], {k: round(float(v), 3) for k, v in S[i].items()}, 'nb', round(nb[i], 3))
         print('挑選', pick)
+    if mode == 'final':
+        import report
+        F = json.load(open(f'{OUT}/find.json')); res = {}
+        cand = [('原規則', ORIG)] + [(f'組合{i}', GRID[i]) for i in F['pick']]
+        for per, sp in (('找方法2006-2020', FIND), ('驗證2021-2026', FINAL)):
+            KS = D.span(*sp)
+            for nm, c in cand:
+                D.sim(KS, c); o, r, m = report.full(D, KS, c); z = random_test(KS, c); o['rand'] = dict(beat=float((z[:, 0] < o['stats']['ann']).mean()), median=float(np.median(z[:, 0])), p95=float(np.quantile(z[:, 0], .95)), beat_t=float((z[:, 1] < o['stats']['t']).mean())); o['cfg'] = c; o['r'] = r.tolist(); o['m'] = m.tolist(); res[f'{per}|{nm}'] = o
+                s = o['stats']; print(per, nm, c); print('  ', {k: round(v, 3) for k, v in s.items()}); print('  隨機', o['rand'], '\n  加倍', o['double'], '\n  回落', o['dd'], '\n  壓到10%', o['cap10'], o['mkt10'], '\n  交易', {k: round(o[k], 3) for k in ('trades', 'win', 'avgw', 'avgl', 'payoff', 'exp', 'median', 'pf', 'streak', 'hold', 'maxhold', 'exposure', 'p5', 'p10', 'months', 'mkt_p5')}, '\n  漲月', o['up_vs_pool'], '跌月', o['down_vs_pool'], '\n  狀態', o['regimes'])
+        # 原規則的鄰近版本
+        nb = {}
+        for per, sp in (('找方法2006-2020', FIND), ('驗證2021-2026', FINAL), ('原規則後段2015-2026', ('2015-01', '2027-01'))):
+            KS = D.span(*sp); V = {'原規則': {}, '5檔': dict(n=5), '20檔': dict(n=20), '30檔': dict(n=30), '抱2個月': dict(hold=2), '抱3個月': dict(hold=3), '看12個月': dict(z=12), '看36個月': dict(z=36), '前200大': dict(pool=1), '5000萬': dict(pool=2), '晚5天買': dict(lag=5)}
+            for k, v in V.items():
+                c = {**ORIG, **{a: b for a, b in v.items() if a not in ('z', 'lag')}}; keep = D.sig[0]
+                if 'z' in v: g, Z = D.zs(v['z']); D.sig[0] = np.where((Z >= 1) & (g > 0), Z, np.nan)
+                nav, _ = D.sim_m(KS, c, lag=v.get('lag', 0)); r, m = D.monthly(KS, nav); s = stats(r, m, nav, len(nav)); D.sig[0] = keep; z = random_test(KS, c, 200)[:, 0]
+                nb[f'{per}|{k}'] = dict(ann=float(s['ann']), dd=float(s['dd']), same=float(s['same']), t=float(s['t']), rand=float(np.median(z)), beat=float((z < s['ann']).mean())); print(per, k, {a: round(b, 3) for a, b in nb[f'{per}|{k}'].items()})
+        json.dump(dict(res=res, neigh=nb), open(f'{OUT}/final.json', 'w'), ensure_ascii=False)

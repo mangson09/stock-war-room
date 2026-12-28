@@ -67,6 +67,11 @@
   .titem[aria-pressed=true] { border-color: var(--accent); background: rgba(59,130,246,.14); } .titem b { font-weight: 700; } .titem small { display: block; font-size: 13px; color: var(--text2); } .titem .st { font-weight: 700; } .titem .st i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--text3); }
   .st.c-up i { background: var(--long); } .st.c-down i { background: var(--short); } .st.c-risk i { background: var(--red); border-radius: 2px; } .st.c-watch i, .st.c-wait i { background: var(--yellow); border-radius: 2px; } .titem .px { text-align: right; font-weight: 700; }
   .fake ul { padding-left: 1.2em; margin-top: 4px; } .src { margin-top: 10px; font-size: 13px; color: var(--text2); } .src p + p { margin-top: 3px; } .hide { display: none !important; }
+  .tfs { border: 1px solid var(--border2); border-radius: 10px; overflow: hidden; margin-bottom: 12px; } .tf { display: grid; grid-template-columns: 76px 40px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; background: var(--bg3); } .tf.ref { background: transparent; border-top: 1px dashed var(--border2); } .wide .tf.ref { border-top: 0; }
+  .tf .n { font-size: 15px; font-weight: 700; } .tf small { display: block; font-size: 13px; font-weight: 400; color: var(--text2); } .tf .a { font-size: 32px; line-height: 1; font-weight: 700; text-align: center; } .tf .t b { font-size: 18px; } .tf .t .nc { color: #fcd34d; }
+  .titem small b { font-weight: 700; } .titem .st small { font-weight: 400; } .w-up { color: #2dd4bf; } .w-down { color: #f0a94a; } .w-flat, .w-none { color: #94a3b8; }
+  .sum { margin-bottom: 14px; font-size: 16px; } .sum p { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 4px 0; text-wrap: pretty; } .sum span { color: var(--text2); font-size: 15px; } .sum .hit { display: block; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 15px; } .wide { grid-column: 1 / -1; } .wide .tfs { max-width: 480px; margin-bottom: 4px; }
+  @media (max-width: 760px) { .titem { grid-template-columns: minmax(0, .7fr) minmax(0, 1.7fr) auto; } }
 </style>
 </head>
 <body>
@@ -91,6 +96,7 @@
 <script src="card.js"></script>
 <script src="data.js"></script>
 <script src="live.js"></script>
+<script src="intraday.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

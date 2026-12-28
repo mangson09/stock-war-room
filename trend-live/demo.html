@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>診斷卡：盤中參考版（假資料）</title>
+<link rel="stylesheet" href="../war.css">
+<style>
+  body { font-size: 16px; line-height: 1.6; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px 48px; }
+  .top { padding: 18px 0 12px; }
+  .top h1 { font-size: 22px; line-height: 1.3; }
+  .fake { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 14px; }
+  .pick { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+  .pick button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border2); background: var(--bg2); color: var(--text2); font: 500 14px var(--sans); cursor: pointer; }
+  .pick button[aria-pressed=true] { border-color: var(--accent); background: rgba(59,130,246,.18); color: #fff; }
+  .pick button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lab { font-size: 14px; color: var(--text2); }
+  .swipe { display: none; }
+  .main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .box { background: var(--card); border: 1px solid var(--border2); border-radius: 12px; padding: 18px; min-width: 0; }
+  .box.t-risk { border-color: var(--red); } .box.t-wait { border-color: var(--yellow); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--text2); }
+  .chips b { color: var(--text); font-weight: 700; }
+  .chips i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--text3); }
+  .chips .c-up i { background: var(--long); } .chips .c-down i { background: var(--short); } .chips .c-risk i { background: var(--red); border-radius: 2px; } .chips .c-watch i, .chips .c-wait i { background: var(--yellow); border-radius: 2px; }
+  .head { font-size: 24px; line-height: 1.45; font-weight: 700; margin: 12px 0 16px; text-wrap: pretty; }
+  .lv { border-top: 1px solid var(--border); padding: 12px 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 10px; }
+  .lv .k { color: var(--text2); font-size: 15px; padding-top: 2px; }
+  .lv .v { font-size: 18px; font-weight: 700; line-height: 1.5; }
+  .lv .v em { font-style: normal; font-size: 14px; font-weight: 500; color: #dbeafe; background: rgba(59,130,246,.22); border-radius: 5px; padding: 2px 7px; margin-right: 8px; white-space: nowrap; }
+  .lv .m b { display: block; font-weight: 500; color: #fcd34d; }
+  .lv .v.miss { font-size: 16px; font-weight: 500; }
+  .lv .m { grid-column: 2; text-wrap: pretty; font-size: 14px; color: var(--text2); }
+  .lv.now { background: var(--bg3); border: 0; border-radius: 8px; padding: 8px 10px; margin: 0 -10px; }
+  .lv.now + .lv { border-top: 0; }
+  .facts { border-top: 1px solid var(--border); padding: 10px 0; font-size: 15px; }
+  .facts p + p { margin-top: 4px; }
+  .time { border-top: 1px solid var(--border); padding-top: 12px; font-size: 14px; color: var(--text2); }
+  .disc { margin-top: 8px; font-size: 13px; color: var(--text2); }
+  .chart { position: relative; } .chart svg { display: block; width: 100%; height: 300px; touch-action: pan-y; }
+  .chart h2 { margin: 0 0 6px; font-size: 16px; }
+  .key { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 13px; color: #cbd5e1; margin-bottom: 4px; } .key i { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; } .key .dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+  .nodata { min-height: 220px; display: grid; place-content: center; text-align: center; color: var(--text2); font-size: 15px; } .nodata b { color: #fcd34d; font-size: 18px; }
+  .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; font-size: 13px; white-space: nowrap; display: none; }
+  details { margin-top: 16px; background: var(--card); border: 1px solid var(--border2); border-radius: 12px; padding: 0 18px; }
+  summary { min-height: 52px; padding: 10px 0; display: flex; align-items: center; cursor: pointer; font-weight: 700; font-size: 16px; list-style: none; }
+  summary::before { content: '＋'; margin-right: 8px; color: var(--accent); } details[open] > summary::before { content: '－'; }
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; padding-bottom: 18px; }
+  .cols h3 { font-size: 15px; margin: 12px 0 4px; } .cols ul { padding-left: 1.2em; font-size: 14px; color: #cbd5e1; } .cols li { margin: 3px 0; }
+  .cases { width: 100%; font-size: 14px; } .cases th, .cases td { text-align: left; white-space: normal; padding: 9px 10px; vertical-align: top; }
+  .pass { color: #5eead4; font-weight: 700; white-space: nowrap !important; } .nope { color: #fca5a5; font-weight: 700; white-space: nowrap !important; }
+  .foot { margin-top: 24px; font-size: 13px; color: var(--text2); }
+  @media (max-width: 760px) {
+    .swipe { display: inline; }
+    .main, .cols { grid-template-columns: minmax(0, 1fr); }
+    .head { font-size: 21px; } .box { padding: 16px; } .chart svg { height: 260px; }
+    .pick { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 2px 16px 6px; } .pick button { flex: none; }
+    .lv .v em { display: table; margin: 0 0 2px; }
+    .cases thead { display: none; } .cases tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--border); } .cases td { display: block; border: 0; padding: 1px 0; }
+  }
+  .form { display: flex; gap: 8px; margin: 14px 0 6px; } .form input { flex: 1; min-width: 0; min-height: 46px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border2); background: var(--bg2); color: var(--text); font: 500 16px var(--sans); }
+  .form button, .again { min-height: 46px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 700 15px var(--sans); cursor: pointer; flex: none; }
+  .again { background: transparent; color: #93c5fd; margin-top: 10px; } .form input:focus-visible, button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+  .tlist { display: grid; gap: 8px; margin: 14px 0 16px; } .titem { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) auto; gap: 2px 12px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; min-height: 56px; border-radius: 10px; border: 1px solid var(--border2); background: var(--card); color: var(--text); font: 400 15px/1.5 var(--sans); cursor: pointer; }
+  .titem[aria-pressed=true] { border-color: var(--accent); background: rgba(59,130,246,.14); } .titem b { font-weight: 700; } .titem small { display: block; font-size: 13px; color: var(--text2); } .titem .st { font-weight: 700; } .titem .st i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--text3); }
+  .st.c-up i { background: var(--long); } .st.c-down i { background: var(--short); } .st.c-risk i { background: var(--red); border-radius: 2px; } .st.c-watch i, .st.c-wait i { background: var(--yellow); border-radius: 2px; } .titem .px { text-align: right; font-weight: 700; }
+  .fake ul { padding-left: 1.2em; margin-top: 4px; } .src { margin-top: 10px; font-size: 13px; color: var(--text2); } .src p + p { margin-top: 3px; } .hide { display: none !important; }
+  .tfs { border: 1px solid var(--border2); border-radius: 10px; overflow: hidden; margin-bottom: 12px; } .tf { display: grid; grid-template-columns: 76px 40px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; background: var(--bg3); } .tf.ref { background: transparent; border-top: 1px dashed var(--border2); } .wide .tf.ref { border-top: 0; }
+  .tf .n { font-size: 15px; font-weight: 700; } .tf small { display: block; font-size: 13px; font-weight: 400; color: var(--text2); } .tf .a { font-size: 32px; line-height: 1; font-weight: 700; text-align: center; } .tf .t b { font-size: 18px; } .tf .t .nc { color: #fcd34d; }
+  .titem small b { font-weight: 700; } .titem .st small { font-weight: 400; } .w-up { color: #2dd4bf; } .w-down { color: #f0a94a; } .w-flat, .w-none { color: #94a3b8; }
+  .sum { margin-bottom: 14px; font-size: 16px; } .sum p { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 4px 0; text-wrap: pretty; } .sum span { color: var(--text2); font-size: 15px; } .sum .hit { display: block; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 15px; } .wide { grid-column: 1 / -1; } .wide .tfs { max-width: 480px; margin-bottom: 4px; }
+  @media (max-width: 760px) { .titem { grid-template-columns: minmax(0, .7fr) minmax(0, 1.7fr) auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>診斷卡：盤中參考版</h1>
+    <div class="fake"><b>這一頁全部是假資料，沒有任何真實股票。</b>假設現在是 12/29 上午 11:07，日線用到 12/28 收盤。<ul><li>日線是正式判斷。</li><li>60 分鐘和 15 分鐘只供參考，還沒確認，可能會變。</li></ul></div>
+  </div>
+  <form class="form" id="form"><input id="codes" inputmode="text" autocomplete="off" aria-label="股票代號" placeholder="股票代號，用空白隔開"><button>看診斷</button></form>
+  <p class="lab" id="say">代號只存在這台裝置的瀏覽器，不會放進公開程式。</p>
+  <div class="tlist" id="rows" role="group" aria-label="股票清單"></div>
+  <div class="main hide" id="main">
+    <section class="box" id="card" aria-live="polite"></section>
+    <section class="box chart" id="chart"></section>
+  </div>
+  <details id="more" class="hide"><summary>為什麼這樣判斷</summary><div class="cols" id="cols"></div></details>
+  <p class="foot">假資料頁，不連網、不發通知。⚠️ 僅供參考，買賣決定和風險由你自己承擔。</p>
+</div>
+<script src="../tt.js"></script>
+<script src="engine.js"></script>
+<script src="bars.js"></script>
+<script src="card.js"></script>
+<script src="data.js"></script>
+<script src="live.js"></script>
+<script src="demo.js"></script>
+<script src="intraday.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

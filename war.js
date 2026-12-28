@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-29-e2';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-29-e3';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],

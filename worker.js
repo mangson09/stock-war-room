@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-29-e2';
+const VERSION = '2026-12-29-e3';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -1884,13 +1884,14 @@ async function needOf(env, o) {
 }
 // 給首頁看的今天紀錄，首頁才不會跟 Telegram 講的不一樣。讀不到就是 { lost: true }，首頁要當成不知道
 //   from 這張表從什麼時候開始算（存表或恢復的時間）、base 那時候每一檔已經到過的最高最低、bar 最近一根收完的 1 小時 K、
-//   told 今天叫過（或可能叫過）的批次和整點停損、mon 監控那邊今天叫過的
+//   told 今天叫過（或可能叫過）的批次和整點停損、at 每一則最近一次送的時間、unsure 不知道有沒有送到的、mon 監控那邊今天叫過的
 async function seenOf(env, o) {
   const now = Date.now(), today = todayYmd(now), J = k => env.KV.get(k, 'json');
   try {
     const f = firedToday(await J('ordersFired'), today), back = await J('resume'), st = (await J('state')) || {}, tr = (f.tr && f.tr.k) || {}, from = Math.max(Date.parse(o.set) || 0, (back && back.at) || 0);
     const told = [...new Set([...Object.keys(f).filter(k => f[k] === today), ...Object.keys(tr).filter(k => maybeSent(tr[k]))])].filter(k => /^\w+:(b[12]r?|hn?\d+r?):/.test(k));
-    return { day: today, from, told, base: f.base && f.base.set === `${o.set}/${from}` ? f.base.rows : {}, bar: f.bar ? { end: f.bar.end, c: f.bar.c } : null, mon: tableRows(o.rows).map(r => r.code).filter(c => monAsked(st.tr, c, now)) };
+    const at = Object.fromEntries(told.filter(k => tr[k]).map(k => [k, tr[k].at])), unsure = told.filter(k => tr[k] && (tr[k].status !== 'sent' || tr[k].unsure));
+    return { day: today, from, told, at, unsure, base: f.base && f.base.set === `${o.set}/${from}` ? f.base.rows : {}, bar: f.bar ? { end: f.bar.end, c: f.bar.c } : null, mon: tableRows(o.rows).map(r => r.code).filter(c => monAsked(st.tr, c, now)) };
   } catch (e) { return { lost: true }; }
 }
 const FIELD = { b1: '第一批', b2: '第二批', keep: '保留線', stop: '停損' };

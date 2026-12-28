@@ -90,7 +90,7 @@
   function orderItems(o, live, now, W, alarm = true) {
     const today = twDay(now), T = tableState(o, today), p = v => (typeof v === 'number' && v > 0 && isFinite(v) ? v : null), m = twMin(now), shut = m >= 810;
     if (T.k !== 'ok' && T.k !== 'last') return [];
-    const need = new Set((o.need || []).map(x => x.code)), $ = v => W.px(v) + ' 元', n = {}, S = o.seen || {}, from = S.from || Date.parse(o.set) || 0, mid = twDay(from) === today && twMin(from) > 540, told = S.told || [];
+    const need = new Set((o.need || []).map(x => x.code)), $ = v => W.px(v) + ' 元', n = {}, S = o.seen || {}, from = S.from || Date.parse(o.set) || 0, day0 = now + 8 * 3600e3 - (now + 8 * 3600e3) % 864e5 - 8 * 3600e3, mid = twDay(from) === today && from > day0 + 540 * 60000, told = S.told || [];
     for (const r of o.rows) n[r.code] = (n[r.code] || 0) + 1;
     return o.rows.filter((r, i) => o.rows.findIndex(x => x.code === r.code) === i).map(r => {
       const x = live[r.code], stop = p(r.stop), b1 = p(r.b1), b2 = p(r.b2), out = (k, act, why, st = [], tip = {}) => ({ k, name: String(r.name || r.code), code: r.code, act, why, steps: st, own: true, z: x && x.z > 0 ? x.z : null, stop, ...tip, ...(st === RENEW ? { link: PASTE } : {}) });
@@ -99,17 +99,32 @@
       if (o.needLost || need.has(r.code)) return out('ask', '先不要賣，先查一件事', o.needLost ? '現在查不到公司有沒有發股利或減資，不能確定訂好的價錢還能不能用' : SPLIT, ['打開「📦 處理帳」頁，把上面的紅字畫面傳給 Claude', '他會告訴你價錢要不要改']);
       const bad = priceDoubt(x, now, W), isToday = !!x && !!x.t && twDay(x.t) === today, z = x && x.z > 0 ? $(x.z) : '', under = stop && x && x.z > 0 && x.z < stop, by1h = r.stopBy !== 'close';
       const lose = x && x.w && x.w < x.z ? `今天最低只能跌到 ${$(x.w)}（一天能跌的底線）。真的跌到那裡，每張（1,000 股）會再少 ${lot(x.z - x.w)} 元` : '每再跌 1 元，每張（1,000 股）會再少 1,000 元';
-      // 今天的整點停損：Telegram 已經講過（或可能講過）的，先核對。價格看不到、又漲回來都一樣要講
-      const hs = told.filter(k => k.startsWith(r.code + ':h')).map(k => +k.split(':')[1].replace(/\D/g, '')).sort((a, b) => b - a)[0], CHECK = [LOOK, '再看「成交」：今天已經賣掉的，要扣掉'];
-      if (hs) return out('ask', shut ? '看一下今天賣掉了沒' : '停損到了，照 Telegram 那一則處理', `${hhmm(hs)} 收完的那一小時，收在停損價 ${$(stop)} 下面${bad || !x ? '' : under ? `，現在 ${z}` : `。現在 ${z}，又漲回來了`}`,
-        shut ? [...CHECK, '還沒賣掉的，今天不用補。看 13:32 的 Telegram 通知，照上面寫的做'] : ['打開 Telegram，找今天這檔「1 小時收盤跌破停損」的通知', ...CHECK, `還沒處理的，13:30 前照那一則做。${under || bad ? '' : '現在漲回來了，先不要急著賣。'}找不到通知，馬上把這個畫面傳給 Claude`], { hot: true, risk: true, lose: under && !bad ? lose : '' });
+      const cur = x && x.z > 0 ? (x.kept ? `${hhmm(twMin(x.t))} 成交在 ${z}（之後還沒有新的成交）` : `現在 ${z}`) : '', CHECK = [LOOK, '再看「成交」：今天已經賣掉的，要扣掉'];
+      // 整點停損：先看剛收完的那一根（10:00、11:00、12:00、13:00）。存表之後才收完的才算
+      const end = by1h && !shut ? [...HOURS].reverse().find(h => h <= m) : null, endMs = end ? day0 + end * 60000 : 0, bar = end && from < endMs && S.bar && S.bar.end === end && S.bar.c ? S.bar.c[r.code] : null;
+      const now1 = byTable();
+      // 今天的整點停損通知：h = 停損成立、hNr = 又一次或跟別則重疊，請核對、hn = 沒有成交價，請核對
+      //   停損價一樣、都看整點、而且是這張表生效之後才送的，才算這張表的。其他是換表之前的，不能套到新的停損價
+      const N = told.map(k => { const g = k.match(/^(\w+):h(n?)(\d+)(r?):(.+)$/); return g && g[1] === r.code ? { end: +g[3], ask: !!(g[2] || g[4]), stop: +g[5], at: (S.at || {})[k] || day0 + g[3] * 60000, unsure: (S.unsure || []).includes(k) } : null; }).filter(Boolean).sort((p, q) => q.end - p.end);
+      const mine = N.filter(v => by1h && v.stop === stop && v.at > from), sure = mine.find(v => !v.ask), v = sure || mine[0], TG = '打開 Telegram，找今天這檔「1 小時收盤跌破停損」的通知';
+      if (v && (sure || !now1.breach)) return out('ask', shut ? '看一下今天賣掉了沒' : v.ask ? '先看 Telegram 那一則，核對這檔' : v.unsure ? '先核對停損，不要等收盤' : '停損到了，照 Telegram 那一則處理',
+        `${hhmm(v.end)} 收完的那一小時，收在停損價 ${$(stop)} 下面${v.ask ? '。但 Telegram 那一則是請你核對，不是直接叫你賣' : v.unsure ? '。Telegram 可能通知過，但不確定有沒有送到' : ''}${bad || !x ? '' : under ? `。${cur}` : `。${cur}，又漲回來了`}`,
+        shut ? [...CHECK, '還沒賣掉的，今天不用補。看 13:32 的 Telegram 通知，照上面寫的做'] : [TG, ...CHECK, `還沒處理的，13:30 前照那一則做。${under || bad ? '' : '現在漲回來了，先不要急著賣。'}找不到通知，馬上把這個畫面傳給 Claude`], { hot: true, risk: true, lose: under && !bad ? lose : '' });
+      if (N.length && !now1.breach) return out('ask', '先查先前的委託和成交', `今天換掛單表或恢復之前，Telegram 有一則這檔的${N[0].ask ? '核對' : '停損'}通知，那時的停損價是 ${$(N[0].stop)}。那一則不能套到現在這張表。${stop ? `現在的停損價是 ${$(stop)}，看${by1h ? '整點' : '收盤'}` : '現在這張表沒有訂停損價'}${bad ? `。${bad}` : `。${cur}`}`,
+        [...CHECK, shut ? '還沒賣掉的，今天不用補' : '之前掛的單還在等，先不要再掛，把這個畫面傳給 Claude', ...(now1.k === 'wait' ? [`照現在這張表：${now1.act}`] : ['沒有掛單、也沒有賣掉，就不用補，之後照現在這張表看'])], { hot: true, ...(under && !bad ? { risk: true, lose } : {}) });
+      return now1;
+
+      function byTable() {
+      if (bar > 0 && stop && bar < stop && bad !== 'old') {
+        const after = !bad && x.t >= endMs, why = `${hhmm(end)} 收完的那一小時收在 ${$(bar)}，低於停損價 ${$(stop)}`, st = ['打開 Telegram，看這檔有沒有「1 小時收盤跌破停損」的通知。有，就照那一則做', ...CHECK, '沒有通知，馬上把這個畫面傳給 Claude，13:30 前要決定'];
+        if (after && under) return out('ask', '停損到了，先核對，不要等收盤', `${why}，${cur}`, st, { hot: true, risk: true, lose, breach: true });
+        // 整點之後還沒有成交：之前的價格不能證明現在還在停損價下面
+        if (!after) return out('ask', '先核對停損，不要等收盤', `${why}。但還沒看到 ${hhmm(end)} 之後的成交價${isToday && z ? `（最後看到的是 ${hhmm(twMin(x.t))} 的 ${z}）` : ''}，不能確定現在還在不在下面`, st, { hot: true, risk: true });
+      }
       if (bad === 'old') return under ? out('ask', '開盤前先確認要不要賣', `上次的價格是 ${z}，低於停損價 ${$(stop)}`, ['找出上一個開盤日 13:32 的 Telegram 通知，上面寫要賣才賣', '找不到或看不懂，就把這個畫面傳給 Claude'], { risk: true }) : out('calm', '', '今天還沒有人成交');
       if (bad) return out('blind', '', `${bad}${under && isToday ? `，而且最後看到的 ${z} 已經低於停損價 ${$(stop)}` : ''}`);
-      // 整點停損：先看剛收完的那一根（10:00、11:00、12:00、13:00）。存表之後才收完的才算
-      const end = by1h && !shut ? [...HOURS].reverse().find(h => h <= m) : null, endMs = end ? now - now % 60000 - (m - end) * 60000 : 0, bar = end && from < endMs && S.bar && S.bar.end === end && S.bar.c ? S.bar.c[r.code] : null;
-      if (stop && bar > 0 && bar < stop && under) return out('ask', '停損到了，先核對，不要等收盤', `${hhmm(end)} 收完的那一小時收在 ${$(bar)}，低於停損價 ${$(stop)}，現在 ${z}`, ['打開 Telegram，看這檔有沒有「1 小時收盤跌破停損」的通知。有，就照那一則做', ...CHECK, '沒有通知，馬上把這個畫面傳給 Claude，13:30 前要決定'], { hot: true, risk: true, lose });
       if (under) {
-        const next = by1h ? HOURS.find(h => h > m) : null, close = [alarm ? '看今天 13:32 的 Telegram 通知，上面寫要賣才賣' : 'Telegram 通知可能收不到：13:32 之後把這個畫面傳給 Claude'], low = `現在 ${z}，低於停損價 ${$(stop)}`, tip = { risk: true, lose };
+        const next = by1h ? HOURS.find(h => h > m) : null, close = [alarm ? '看今天 13:32 的 Telegram 通知，上面寫要賣才賣' : 'Telegram 通知可能收不到：13:32 之後把這個畫面傳給 Claude'], low = `${cur}，低於停損價 ${$(stop)}`, tip = { risk: true, lose };
         if (shut) return out('wait', '現在先不要賣，看 13:32 的通知', low, close, { risk: true });
         // 剛收完的那一小時還不知道收在哪裡：不能跳過它去等下一個整點
         if (end && from < endMs && !(bar > 0)) return m < end + 10 && alarm
@@ -120,20 +135,23 @@
       }
       // 到價：盤中才存的表，存表之前到過的高點不算（跟 Worker 一樣）
       const b0 = (S.base || {})[r.code], hi = Math.max(x.h || 0, x.z), up = v => v && (mid ? (x.t > from && x.z >= v) || (!!b0 && x.h >= v && !(b0.h >= v)) : hi >= v), H = [b1, b2].filter(up), was = !H.length && [b1, b2].filter(v => v && hi >= v)[0];
+      const blur = mid && !b0 && !H.length && [b1, b2].filter(v => v && hi >= v)[0];
+      if (blur && !shut) return out('ask', '先核對，不要直接掛單', `今天到過賣價 ${$(blur)}，但不知道是存這張掛單表之前還是之後`, [LOOK, '等 2 分鐘再按「↻ 更新」。還是一樣，就把這個畫面傳給 Claude'], { cut: true });
       if (H.length) {
         const top = H[H.length - 1], other = H.some(v => told.some(k => k.startsWith(`${r.code}:${v === b1 ? 'b1' : 'b2'}`) && +k.split(':')[2] !== v)), mon = (S.mon || []).includes(r.code), part = `那一份的張數，用一開始就分好的（例如原本 9 張、分三份，一份就是 3 張）。不要拿剩下的再除以三`;
         if (shut) return out('ask', '看一下有沒有賣掉', `今天最高到過 ${$(hi)}，到了事先訂好的賣價 ${H.map($).join('、')}`, ['打開元大 App 看這檔今天有沒有賣掉', '沒賣掉也沒關係，今天不用補，明天再看這一頁'], { cut: true });
         if (S.lost || other || mon) return out('ask', '先核對，不要直接掛單', `今天到了賣價 ${H.map($).join('、')}。${S.lost ? '但讀不到今天提醒過什麼' : '但今天前面已經有一則叫你處理這檔的通知'}，可能已經賣過了`, [LOOK, '再看「成交」：這一份今天賣掉了，就不用再做', '兩邊都沒有，把這個畫面傳給 Claude，先不要自己掛'], { cut: true });
-        if (H.length > 1) return out('ask', `${$(H[0])}和 ${$(top)}都到了，一份一份核對`, `今天最高到過 ${$(hi)}。每個價錢各賣一份，不是只賣一次`, [LOOK, `再看「成交」：${$(H[0])}那一份、${$(top)}那一份，各賣了沒。以前就賣掉的也算`, `只有「沒賣掉、也沒有單在等」的那一份，才用那一份的價錢掛「限價」賣出。${part}`, UNSURE], { cut: true });
-        return out('do', `賣掉原本的三分之一，價格 ${$(top)}`, `股價今天漲到過 ${$(hi)}。掛單表上訂好漲到 ${$(top)} 就賣一份`, [LOOK, '再看「成交」：這一份已經賣掉了，就不用再做', `兩邊都沒有，才下一張「賣出」的單：選「限價」，價格填 ${W.px(top)}。${part}`, `分不成三份（例如只有 1 張），或${UNSURE}`], { cut: true,
+        if (H.length > 1) return out('ask', `${$(H[0])}和 ${$(top)}都到了，一份一份核對`, `今天最高到過 ${$(hi)}。每個價錢各賣一份，不是只賣一次`, [LOOK, `再看「成交」：${$(H[0])}那一份、${$(top)}那一份，各賣了沒。以前就賣掉的也算`, `分不成三份、只賣掉一部分，或${UNSURE}`, `前面都清楚了，只有「沒賣掉、也沒有單在等」的那一份，才用那一份的價錢掛「限價」賣出。${part}`], { cut: true });
+        return out('do', `賣掉原本的三分之一，價格 ${$(top)}`, `股價今天漲到過 ${$(hi)}。掛單表上訂好漲到 ${$(top)} 就賣一份`, [LOOK, '再看「成交」：這一份已經賣掉了，就不用再做', `分不成三份（例如只有 1 張）、只賣掉一部分，或${UNSURE}`, `前面都清楚、兩邊都沒有，才下一張「賣出」的單：選「限價」，價格填 ${W.px(top)}。${part}`], { cut: true,
           fail: '到 13:30 還沒賣掉就算了，不要改低價去追，明天早上再看這一頁。單子填錯了，要先取消、確定取消了，才能重下',
           lose: stop && top > stop ? `沒賣的那些，如果之後從 ${$(top)} 跌到停損價 ${$(stop)}，每張（1,000 股）會少 ${lot(top - stop)} 元。突然大跌會更多` : '這檔沒有訂停損價，算不出來' });
       }
-      if (was) return out('near', '', `今天在存這張掛單表之前到過 ${$(was)}，那次不算，現在 ${z}，先不用賣`);
-      if (stop && x.z / stop < 1.02) return out('near', '', `快跌到停損價 ${$(stop)}（現在 ${z}），還不用賣`);
+      if (was) return out('near', '', `今天在存這張掛單表之前到過 ${$(was)}，那次不算，${cur}，先不用賣`);
+      if (stop && x.z / stop < 1.02) return out('near', '', `快跌到停損價 ${$(stop)}（${cur}），還不用賣`);
       const nx = b1 && x.z < b1 ? b1 : b2 && x.z < b2 ? b2 : null;
-      if (nx && nx / x.z < 1.02) return out('near', '', `快漲到賣價 ${$(nx)}（現在 ${z}），到了會通知你`);
+      if (nx && nx / x.z < 1.02) return out('near', '', `快漲到賣價 ${$(nx)}（${cur}），到了會通知你`);
       return out('calm', '', '');
+      }
     });
   }
   // 波段帳的持股：規則跟波段帳頁一樣，時間照 Worker 的通知，只是換成白話
@@ -142,6 +160,7 @@
     const today = twDay(now), m = twMin(now), work = wk(Date.parse(today)), pre = work && m < 540, open = work && m >= 540 && m < 810, $ = v => W.px(v) + ' 元';
     return P.map(p => {
       const lv = price[p.code], stop = W.liveStop(p, lv), bad = priceDoubt(lv, now, W), live = !bad, thin = !!(lv && lv.kept), scanned = !!scan && p.lastDate === scan.date && (c.prev === undefined || p.lastDate === today || p.lastDate === c.prev), z = live ? lv.z : p.last, out = (k, act, why, st = [], tip = {}) => ({ k, name: p.name, code: p.code, act, why, steps: st, ...tip });
+      const cur = live && thin ? `${hhmm(twMin(lv.t))} 成交在 ${$(z)}（之後還沒有新的成交）` : live ? `現在 ${$(z)}` : `上次收盤 ${$(z)}`;
       const cnt = p.sf && Math.abs(p.sf - 1) > 1e-6 ? '（股數看元大 App）' : `（全部都沒賣就是 ${Number(p.shares).toLocaleString('en-US')} 股）`;
       const CHECK = [LOOK, '再看「成交」：已經賣掉的股數要扣掉，只算還沒賣的'], DONE = '全部賣完，才到「📈 波段帳」頁按「已賣」。只賣掉一部分，先不要按，問 Claude';
       const lose = p.sf && Math.abs(p.sf - 1) > 1e-6 ? '越晚賣可能少越多。股數有變動過，這裡算不出來' : `越晚賣可能少越多：每再跌 1 元，就再少 ${Math.round(p.shares).toLocaleString('en-US')} 元`;
@@ -150,7 +169,7 @@
       const chk = W.needCheck(p, lv);
       if (chk) return out('ask', '先不要賣，先查一件事', p.chk === 'halt' ? '這檔可能暫停交易' : SPLIT + '；也可能是資料還不完整', ['到「📈 波段帳」頁，把這檔的畫面傳給 Claude', '他確認之前，不要照舊的價錢賣']);
       // 今天 Telegram 已經叫過：不管現在漲跌，都先核對，不再叫一次
-      if ((c.asked || []).includes(p.id)) return out('ask', '今天已經通知過，先看賣掉了沒', `Telegram 今天叫過你賣這檔${live ? `，現在 ${$(z)}` : ''}`, [...CHECK,
+      if ((c.asked || []).includes(p.id)) return out('ask', '今天已經通知過，先看賣掉了沒', `Telegram 今天叫過你賣這檔${live ? `，${cur}` : ''}`, [...CHECK,
         open ? '還有沒賣的，13:30 前照那一則通知做。有單在等，就不要再掛' : m >= 820 && m < 870 ? '還有沒賣的：那一則如果寫「改掛盤後零股」，不到 1,000 股的在 14:30 前可以掛，只掛還沒賣掉的股數' : m >= 810 && m < 820 ? '還有沒賣的：那一則如果寫「改掛盤後零股」，13:40 到 14:30 可以掛，只掛還沒賣掉的股數' : '還有沒賣的，今天不用再掛。明天早上 8:30 再看這一頁', DONE], { hot: true });
       // 上一次收盤就確定要賣的：開盤前掛好；盤中看得到現在的價格才寫價錢
       const since = p.broke ? `收盤價跌破停損價 ${$(p.stop)}` : p.expire ? '已經抱滿 60 天，照規則要賣' : '';
@@ -166,24 +185,33 @@
       if (!open && !live && !scanned) return out('blind', '', bad === 'old' || !bad ? '看不到最近的收盤價' : bad);
       // 這一刻只有買價：剛才的成交價（15 分鐘內）夠用來看有沒有事，不能拿來寫賣單的價錢
       const noPx = why => out('ask', '要賣，但先看現在的價格', `${why}。但現在這一刻只有買價，沒有新的成交價，所以不寫價錢`, [...CHECK, '還有沒賣的，看元大 App 上現在的價格，把畫面傳給 Claude，馬上決定用多少錢賣'], { hot: true });
+      // 今天滿 60 天（天數確定的）先看：13:15 起才叫，跟 Worker 一樣，13:25 前寫 13:25、之後寫 13:30。同時低於停損價，也只叫一次，不往後延
+      const sure60 = !p.dchk && !W.dueMaybe(p, lv), is60 = sure60 && W.heldDays(p, lv) >= 60, low = stop && z < stop;
+      if (open && is60 && m >= 795) return thin ? noPx(`今天抱滿 60 天，照規則要賣${low ? `。剛才的成交價也低於停損價 ${$(stop)}` : ''}`)
+        : sell(z, `今天抱滿 60 天，照規則要賣${low ? `，現在也低於停損價 ${$(stop)}` : ''}。${m < 805 && !(low && m >= 800) ? '13:25' : '13:30'} 前要賣掉`, low && m >= 800 ? AFTER : '13:30 收盤還沒賣掉，今天先不用補，明天早上再看這一頁');
+      if (work && m < 795 && (is60 || (sure60 && p.expireTomorrow && p.lastDate < today))) return out('wait', '現在不用動，13:15 再確認要不要賣', `${is60 ? '今天抱滿 60 天，照規則要賣，但 13:15 才開始' : '今天有成交的話，就抱滿 60 天'}${low ? `。${cur}，也低於停損價 ${$(stop)}` : ''}`, ['13:15 再打開這一頁，照上面寫的做。Telegram 也會通知你', '不要提前賣'], { due: true });
       if (stop && z < stop) {
         if (open && m >= 800 && thin) return noPx(`已經過 13:20，剛才的成交價低於停損價 ${$(stop)}`);
         if (open && m >= 800) return sell(z, `已經過 13:20，還低於停損價 ${$(stop)}。現在就掛，13:30 前要賣掉`, AFTER);
-        return out('wait', open || pre ? '先不要賣，13:20 再看一次' : '現在先不要賣，等收盤整理', `現在 ${$(z)}，低於停損價 ${$(stop)}`, [open || pre ? `13:20 還低於 ${$(stop)}，這裡會變成「全部賣掉」，到時候再賣` : '等下午的收盤通知，上面寫要賣才賣。晚一點再打開這一頁']);
+        return out('wait', open || pre ? '先不要賣，13:20 再看一次' : '現在先不要賣，等收盤整理', `${cur}，低於停損價 ${$(stop)}`, [open || pre ? `13:20 還低於 ${$(stop)}，這裡會變成「全部賣掉」，到時候再賣` : '等下午的收盤通知，上面寫要賣才賣。晚一點再打開這一頁']);
       }
       if (p.dchk || W.dueMaybe(p, lv)) return out('ask', '查一下抱了幾天', '不能確定這檔抱滿 60 天了沒。不是叫你賣', ['到「📈 波段帳」頁，把這檔的畫面傳給 Claude']);
-      // 今天才滿 60 天：13:15 起才叫（跟 Worker 一樣），13:25 前寫 13:25，之後寫 13:30
-      if (W.heldDays(p, lv) >= 60) return open && m >= 795 && thin ? noPx('今天抱滿 60 天，照規則要賣') : open && m >= 795 ? sell(z, `今天抱滿 60 天，照規則要賣。${m < 805 ? '13:25' : '13:30'} 前要賣掉`, '13:30 收盤還沒賣掉，今天先不用補，明天早上再看這一頁')
-        : open ? out('near', '', '今天抱滿 60 天，要賣，但 13:15 才開始。到時候再打開這一頁') : out('wait', '現在先不要賣，等收盤整理', '今天抱滿 60 天，已經收盤了', ['等下午的收盤通知，照上面寫的做']);
+      if (is60) return out('wait', '現在先不要賣，等收盤整理', '今天抱滿 60 天，已經收盤了', ['等下午的收盤通知，照上面寫的做']);
       if (p.expireTomorrow) return out('near', '', work && m < 810 && p.lastDate < today ? '今天有成交的話就抱滿 60 天。13:15 之後再打開這一頁看要不要賣' : '下一個開盤日就抱滿 60 天，那天 13:15 之後要賣。今天不用動');
-      if (stop && z / stop < 1.02) return out('near', '', `快跌到停損價 ${$(stop)}（現在 ${$(z)}），還不用賣`);
+      if (stop && z / stop < 1.02) return out('near', '', `快跌到停損價 ${$(stop)}（${cur}），還不用賣`);
       return out('calm', '', '');
     });
   }
-  // 同一檔在兩本帳都有：分不清哪些股票可以賣，不能各叫一次
+  // 同一檔在兩本帳都有：分不清哪些股票可以賣。會讓人下單的步驟全部換成先分帳，壞消息（跌破、到期）照樣講
   function crossBook(A, B) {
-    const both = new Set(A.map(x => x.code).filter(c => B.some(y => y.code === c)));
-    return [...A, ...B].map(x => (both.has(x.code) && x.k === 'do' ? { ...x, k: 'ask', act: '先分清楚，再決定要不要賣', why: `${x.why}。但這檔在兩本帳都有，不能確定哪些股票可以賣`, steps: [LOOK, '再看「成交」和手上還剩幾股', '把這個畫面傳給 Claude，分清楚再掛單。先不要自己掛'], fail: '' } : x));
+    const both = new Set(A.map(x => x.code).filter(c => B.some(y => y.code === c))), SPLIT2 = '再看「成交」和手上還剩幾股。這檔在兩本帳都有，先分清楚每一本各剩幾股';
+    return [...A, ...B].map(x => {
+      if (!both.has(x.code)) return x;
+      if (x.k === 'wait') return { ...x, both: true, steps: [...x.steps, '這檔在兩本帳都有：真的要賣之前，先把這個畫面傳給 Claude，分清楚是哪一本的股票'] };
+      if (x.k !== 'do' && !(x.k === 'ask' && (x.cut || x.hot || x.risk))) return { ...x, both: true };
+      return { ...x, both: true, k: 'ask', act: x.hot || x.risk ? '要處理，但先分清楚是哪一本帳' : '先分清楚，再決定要不要賣', why: `${x.why}。但這檔在兩本帳都有，不能確定哪些股票可以賣`,
+        steps: [LOOK, SPLIT2, ...(x.hot || x.risk ? ['今天 Telegram 有這檔的通知，也一起拿來看'] : []), `${x.hot || x.risk ? '馬上' : ''}把這個畫面傳給 Claude，分清楚再掛單。先不要自己掛`], fail: '' };
+    });
   }
 
   // ── 風險：如果波段帳現在全部跌到停損，會再賠多少、會不會把之前賺的吃掉 ──
@@ -285,7 +313,7 @@
     const kept = new Set(d.keep || []), X = crossBook(posItems(S.positions || [], d.price || {}, S.scan, now, W, { prev: S.prevDay || '', asked: S.asked }), orderItems(d.orders, d.live || {}, now, W, alarm))
       // 「還不想賣」只收起自己選的減碼。跌破停損的（risk）和要查清楚的，卡片和步驟都留著
       .map(x => (!x.own || !kept.has(x.code) ? x : x.cut || ['near', 'calm'].includes(x.k) ? { ...x, was: x.cut ? 'do' : x.k, k: 'keep' } : { ...x, mine: true })), of = k => X.filter(x => x.k === k), nm = L => [...new Set(L.map(x => e(x.name)))].join('、');
-    const rest = wk(Date.parse(today)) ? '' : '今天沒有開盤。', todo = [...of('do'), ...of('ask')].sort((a, b) => !!b.hot - !!a.hot), wait = of('wait'), blind = of('blind'), near = of('near'), calm = of('calm'), mine = of('keep');
+    const rest = wk(Date.parse(today)) ? '' : '今天沒有開盤。', todo = [...of('do'), ...of('ask')].sort((a, b) => !!b.hot - !!a.hot), wait = of('wait'), due = wait.filter(x => x.due), blind = of('blind'), near = of('near'), calm = of('calm'), mine = of('keep');
     // 掛單表要更新：過期、沒有、用到今天為止，都算一件要做的事
     const act = { old: '更新掛單表', none: '存一份掛單表', last: '今天之內換一份新的掛單表', lost: '確認掛單表還在不在', chk: '確認掛單表，再存一次', safe: '' }[T.k];
     if (act) todo.push({ k: 'table', name: act, code: '', act: '', why: { old: `現在這張是 ${md(d.orders && d.orders.date)} 的，過期了。沒有換新的，股票漲到或跌到該賣的價錢，Telegram 都不會通知你`, none: '現在沒有表，股票漲到或跌到該賣的價錢，Telegram 不會通知你', last: '現在這張用到今天就過期，之後 Telegram 不會再通知你', lost: '現在讀不到這張表，不知道 Telegram 會不會通知你', chk: '這張表是還原回來的，還沒確認，Telegram 不會照它通知你' }[T.k] + '。' + TABLE,
@@ -301,13 +329,13 @@
     if (odd.length) alert.push(`<b>系統有地方要看一下：</b>${odd.map(x => e(x.name)).join('、')}。打開最下面「給 Claude 看的詳細畫面」，把第一塊傳給 Claude。`);
     const n = todo.length;
     const wd = '日一二三四五六'[new Date(now + 8 * 3600e3).getUTCDay()], when = `<div class="td-when">現在是 ${md(today)}（${wd}）${hhmm(twMin(now))}</div>`, only = n === 1 && todo[0].k === 'table' && tableOff;
-    const top = when + (n ? head(alert.length ? 'bad' : 'act', only && T.k !== 'lost' ? `⛔ 到價通知停了，先做這 1 件事` : `今天有 ${n} 件事要做`, `${rest}${alert.length ? '先看紅框，再' : ''}照下面的順序做。`) : alert.length ? head('bad', '⚠ 先不要買賣，有東西看不清楚', '看下面紅色框框寫什麼。') : wait.length ? head('wait', '現在不用動手，等 Telegram 通知', `${rest}有股票快要到決定的時候了，先不要自己賣。`) : head('ok', '✅ 今天不用做任何事', `${rest}該賣的時候，Telegram 會通知你。通知現在正常，賣價表可以用到 ${md(T.end)}。`));
+    const top = when + (n ? head(alert.length ? 'bad' : 'act', only && T.k !== 'lost' ? `⛔ 到價通知停了，先做這 1 件事` : `今天有 ${n} 件事要做`, `${rest}${alert.length ? '先看紅框，再' : ''}照下面的順序做。`) : alert.length ? head('bad', '⚠ 先不要買賣，有東西看不清楚', '看下面紅色框框寫什麼。') : due.length ? head('wait', `現在不用動，13:15 有 ${due.length} 檔要確認`, `${rest}${nm(due)}今天抱滿 60 天。13:15 再打開這一頁。${wait.length > due.length ? '下面還有股票在等通知，先不要自己賣。' : ''}`) : wait.length ? head('wait', '現在不用動手，等 Telegram 通知', `${rest}有股票快要到決定的時候了，先不要自己賣。`) : head('ok', '✅ 今天不用做任何事', `${rest}該賣的時候，Telegram 會通知你。通知現在正常，賣價表可以用到 ${md(T.end)}。`));
     const hold = (c, t) => `<button class="btn td-keep" type="button" data-keep="${e(c)}">${t}</button>`;
-    const item = (x, i) => `<div class="td-item ${x.k}"><div class="td-t">${i == null ? '' : `<span class="td-n">${i + 1}</span>`}<b>${e(x.name)}</b>${x.code ? ` <small>股票代號 ${e(x.code)}</small>` : ''}</div>${x.act ? `<div class="td-act">${e(x.act)}</div>` : ''}${x.why ? `<div class="td-why">${x.k === 'do' ? '<b>為什麼：</b>' : ''}${e(x.why)}。</div>` : ''}${x.steps.length ? steps(x.steps.map(e)) : ''}${x.fail ? `<div class="td-tip"><b>沒賣掉怎麼辦：</b>${e(x.fail)}。</div>` : ''}${x.lose ? `<div class="td-tip"><b>${x.k === 'do' && x.own ? '剩下的會賠多少' : '最多會再少多少'}：</b>${e(x.lose)}。</div>` : ''}${x.mine ? `<div class="td-tip">🤝 你說過這檔還不想賣，要不要賣由你決定。但已經低於停損價的，還是要照上面核對一次。</div>${hold(x.code, '改成可以賣了')}` : x.own && (x.cut || x.risk) ? hold(x.code, '我還不想賣這檔') : ''}${x.link ? `<a class="btn primary" href="${x.link[0]}">${x.link[1]} →</a>` : ''}</div>`.replace('。。', '。').replace(/ 元 (?=[\u4e00-\u9fff])/g, ' 元');
+    const item = (x, i) => `<div class="td-item ${x.k}"><div class="td-t">${i == null ? '' : `<span class="td-n">${i + 1}</span>`}<b>${e(x.name)}</b>${x.code ? ` <small>股票代號 ${e(x.code)}</small>` : ''}</div>${x.act ? `<div class="td-act">${e(x.act)}</div>` : ''}${x.why ? `<div class="td-why">${x.k === 'do' ? '<b>為什麼：</b>' : ''}${e(x.why)}。</div>` : ''}${x.steps.length ? steps(x.steps.map(e)) : ''}${x.fail ? `<div class="td-tip"><b>沒賣掉怎麼辦：</b>${e(x.fail)}。</div>` : ''}${x.lose ? `<div class="td-tip"><b>${x.k === 'do' && x.own ? '剩下的會賠多少' : '最多會再少多少'}：</b>${e(x.lose)}。</div>` : ''}${x.mine ? `<div class="td-tip">🤝 你說過這檔還不想賣，要不要賣由你決定。但上面寫的還是要核對一次。</div>${hold(x.code, '改成可以賣了')}` : x.own && (x.cut || x.risk) ? hold(x.code, '我還不想賣這檔') : ''}${x.link ? `<a class="btn primary" href="${x.link[0]}">${x.link[1]} →</a>` : ''}</div>`.replace('。。', '。').replace(/ 元 (?=[\u4e00-\u9fff])/g, ' 元');
     const buy = E.go ? `<div class="td-line">🛒 <b>可以買，但不一定要買。</b>這個方法用過去的資料試算，還沒證明會賺錢。<ul>${li(E.list.map(c => `<b>${e(c.name)}</b> ${e(c.code)}：最多用 <b>${W.px(c.limit)} 元</b>買。之後收盤跌破 <b>${W.px(c.stop)} 元</b>就全部賣掉，大約賠 ${((1 - c.stop / c.limit) * 100).toFixed(0)}%，運氣不好會更多`))}</ul></div>` : `<div class="td-line">🚫 <b>不要買新的股票。</b>${e(E.why)}。</div>`;
     const keep = [...near, ...calm], showStop = X.some(x => x.k !== 'calm' && /停損價/.test(x.why));
     const r = v => (typeof v === 'number' && v > 0 ? v : null), plan = T.k === 'ok' || T.k === 'last' ? d.orders.rows.filter((o, i, L) => L.findIndex(y => y.code === o.code) === i).map(o => {
-      if (X.some(x => x.code === o.code && ['ask', 'blind'].includes(x.k))) return `<b>${e(o.name || o.code)}</b>：先核對，先不要照掛單表的價錢掛單${kept.has(o.code) ? '' : ' ' + hold(o.code, '這檔我還不想賣')}`;
+      if (X.some(x => x.code === o.code && (x.both || ['ask', 'blind'].includes(x.k)))) return `<b>${e(o.name || o.code)}</b>：先核對，先不要照掛單表的價錢掛單${kept.has(o.code) ? '' : ' ' + hold(o.code, '這檔我還不想賣')}`;
       const b = [r(o.b1), r(o.b2)].filter(Boolean).map(v => W.px(v) + ' 元'), s = r(o.stop); return `<b>${e(o.name || o.code)}</b>：${[b.length ? `漲到 ${b.join('，再到 ')}，每次賣三分之一` : '', s ? `跌破 ${W.px(s)} 元，等通知說要賣才賣` : ''].filter(Boolean).join('；') || '沒有寫價錢'}${kept.has(o.code) ? '' : ' ' + hold(o.code, '這檔我還不想賣')}`; }) : [];
     const sc = S.scan, tr = ((sc || {}).market || {}).trend, market = tr === 1 || tr === -1 ? `${tr === 1 ? '往上走' : '往下走'}（用 ${md(sc.date)} 收盤算的${D.level === 'bad' || D.level === 'unknown' ? '，可能是舊的' : ''}）` : '看不出來，沒有資料';
     const more = (t, L) => `<h4>${t}</h4><ul>${li(L)}</ul>`;

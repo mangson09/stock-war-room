@@ -18,6 +18,7 @@ on:
     paths: ['picks/*.js', '.github/workflows/daily-picks.yml']
 permissions:
   contents: write
+  pages: write        # 更新名單後請 GitHub 重新發布網站
 concurrency: daily-picks-${{ github.ref }}
 jobs:
   picks:
@@ -57,6 +58,15 @@ jobs:
           git add -A
           git commit -m "每日前三名 $(TZ=Asia/Taipei date +'%Y-%m-%d %H:%M')" || exit 0
           git push origin HEAD:picks-data
+      # 網站裡也放一份，網頁就不用跨到有次數限制的網址去讀。只動 picks/latest.json 這一個檔
+      - name: 放一份到網站
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash picks/publish.sh /tmp/data/picks.json
+          # Actions 推上去的檔案不會自動發布，要另外請 GitHub 發布一次
+          [ ! -f /tmp/published ] || gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
       # 測試分支：假裝 25 個交易日前就開始，結果印在紀錄裡給預覽用，不會進正式紀錄
       - name: 印出測試結果
         if: github.ref != 'refs/heads/main'

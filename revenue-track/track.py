@@ -202,7 +202,7 @@ def main():
         st['cohorts'].append(c); st['cohorts'].sort(key=lambda x: x['D0'])
     def five(code, d):
         try:
-            r = yahoo(f'{code}.{cache[code]}', '1mo', '5m'); q = r['indicators']['quote'][0]
+            r = yahoo(f'{code}.{cache[code]}', '60d', '5m'); q = r['indicators']['quote'][0]
             for i, ts in enumerate(r['timestamp']):
                 if day(ts) == d and q['volume'][i] and q['close'][i]: return dict(time=datetime.fromtimestamp(ts, TW).strftime('%H:%M'), avg=round((q['high'][i] + q['low'][i] + q['close'][i]) / 3, 3), low=round(q['low'][i], 3), high=round(q['high'][i], 3), value=int(q['volume'][i] * q['close'][i]))
         except Exception as e: print('5 分線', code, e)

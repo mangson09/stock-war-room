@@ -65,42 +65,40 @@ const nm = p => `<b>${W.esc(p.name)}</b> <span class="code">${W.esc(p.code)}${p.
 const FIRST = { target: '🎯 壓力價', stop: '🛑 停損價', none: '都沒碰到', gapup: '開盤就超過壓力', gapdown: '開盤就跌破停損' };
 let DB = null, HIS = null;
 
-// 紀錄放在 GitHub。先走平常的網址；連不上、太久沒回應或內容不對，就改走 GitHub 的另一個網址（有些網路會擋其中一個）
-const ALT = 'https://api.github.com/repos/mangson09/stock-war-room/contents/picks.json?ref=picks-data';
+// 讀紀錄：先用網站自己裡面的那份（picks/latest.json，跟網頁同一個地方，打得開網頁就讀得到）。
+// 同時也問 picks-data 分支有沒有更新的；GitHub 對這個網址有次數限制，手機共用網路常被擋（HTTP 429），所以只當輔助。兩個都不行才問 API
+const LOCAL = 'picks/latest.json', ALT = 'https://api.github.com/repos/mangson09/stock-war-room/contents/picks.json?ref=picks-data';
 async function getJson(url, opt = {}) {
   const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000), ...opt });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
-async function getPicks() {
-  const why = [];
-  for (const [url, opt] of [[SRC + '?t=' + Math.floor(Date.now() / 60000)], [ALT, { headers: { Accept: 'application/vnd.github.raw+json' } }]]) {
-    try {
-      const j = await getJson(url, opt);
-      if (!j || !Array.isArray(j.days)) throw new Error('內容不完整');
-      return j;
-    } catch (e) { why.push(e.name === 'TimeoutError' ? '等太久沒回應' : e.message); }
-  }
-  throw new Error(why.join('；備用路線：'));
+const why = e => e.name === 'TimeoutError' ? '等太久沒回應' : e.message;
+async function getPicks(url, opt) {
+  const j = await getJson(url, opt);
+  if (!j || !Array.isArray(j.days)) throw new Error('內容不完整');
+  return j;
 }
 
 async function load() {
-  $('status').innerHTML = '<div class="muted" style="margin-top:14px">讀取中…</div>';
-  const his = getJson('picks/history.json').catch(() => null);
-  try { DB = await getPicks(); } catch (e) {
-    $('status').innerHTML = `<div class="notice err">讀不到追蹤紀錄（${W.esc(e.message)}）。可能是這台電腦的網路擋住 GitHub，請按「↻ 更新」，或改用手機網路打開。${DB ? '下面是上次讀到的資料。' : ''}</div>`;
-    return;
-  }
-  HIS = await his;
-  $('status').innerHTML = '';
-  render();
+  const old = DB, err = [];
+  let got = 0;
+  if (!old) $('status').innerHTML = '<div class="muted" style="margin-top:14px">讀取中…</div>';
+  // 哪一份先到就先顯示，比較新的到了再換上，不會被舊的蓋回去
+  const use = j => { got++; $('status').innerHTML = ''; if (!DB || !(DB.updated > j.updated)) { DB = j; render(); } };
+  const his = HIS ? null : getJson('picks/history.json').then(h => { HIS = h; if (DB) render(); }).catch(() => {});
+  const ask = (url, opt) => getPicks(url, opt).then(use, e => { err.push(why(e)); });
+  await Promise.all([ask(LOCAL + '?t=' + Math.floor(Date.now() / 60000)), ask(SRC)]);
+  if (!got) await ask(ALT, { headers: { Accept: 'application/vnd.github.raw+json' } });
+  if (!got) $('status').innerHTML = `<div class="notice err">讀不到追蹤紀錄（${W.esc(err.join('；'))}）。請過幾分鐘再按「↻ 更新」。${old ? '下面是上次讀到的資料。' : ''}</div>`;
+  await his;
 }
 
 const tt = p => p.tt === 1 ? '<span class="tag long">TT 日線多</span>' : p.tt === -1 ? '<span class="tag short">TT 日線空</span>' : '';
 
 function render() {
   const last = DB.days.filter(d => !d.skipped).pop();
-  $('asof').textContent = last ? `📅 用 ${W.md(last.date)} 收盤資料選出，下一個交易日 8:30 掃描會看到同樣的資料・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}` : '';
+  $('asof').textContent = last ? `📅 用 ${W.md(last.date)} 收盤資料選出，下一個交易日 8:30 掃描會看到同樣的資料・加權指數日線${last.market.trend === 1 ? '多方' : '空方'}${last.late ? '・補選（隔天開盤後才算出來）' : ''}${DB.updated ? `・資料更新 ${new Date(Date.parse(DB.updated) + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ')}` : ''}` : '';
   $('ga').innerHTML = section();
 }
 

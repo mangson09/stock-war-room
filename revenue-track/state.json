@@ -4,8 +4,8 @@
   {
    "month": "2026-10",
    "D0": "2026-11-10",
-   "started_at": "2026-12-29 00:44",
-   "frozen_at": "2026-12-29 00:45",
+   "started_at": "2026-12-29 00:48",
+   "frozen_at": "2026-12-29 00:49",
    "companies": {
     "sii": 1093,
     "otc": 905
@@ -18,7 +18,7 @@
     "7874",
     "7881"
    ],
-   "version": "86da04c",
+   "version": "35d2376",
    "gate": true,
    "index": 98767.01,
    "ma200": 94366.79,
@@ -217,9 +217,10 @@
       "low": 98.2,
       "high": 102.5,
       "shares": 3166000,
-      "value": 310901190,
+      "value": 309185433,
       "most": 324515000,
-      "day_shares": 16748648
+      "day_shares": 16748648,
+      "day_total": 16656218
      },
      "first5_gap": 0.0034,
      "late_open": 106.0,
@@ -232,9 +233,10 @@
       "low": 76.8,
       "high": 79.7,
       "shares": 252051,
-      "value": 19518690,
+      "value": 8001723,
       "most": 19822727,
-      "day_shares": 7591989
+      "day_shares": 7591989,
+      "day_total": 3112350
      },
      "late_ret": -0.2353,
      "now": -0.2105
@@ -256,7 +258,8 @@
       "shares": 686000,
       "value": 27577200,
       "most": 27920200,
-      "day_shares": 1014126
+      "day_shares": 1014126,
+      "day_total": 1024507
      },
      "first5_gap": 0.0083,
      "late_open": 42.900001525878906,
@@ -269,9 +272,10 @@
       "low": 36.25,
       "high": 36.3,
       "shares": 2018,
-      "value": 73152,
-      "most": 73253,
-      "day_shares": 956718
+      "value": 39874,
+      "most": 182879,
+      "day_shares": 956718,
+      "day_total": 521498
      },
      "late_ret": -0.135,
      "now": -0.0942
@@ -291,9 +295,10 @@
       "low": 87.5,
       "high": 92.6,
       "shares": 5497000,
-      "value": 480987500,
+      "value": 476374499,
       "most": 509022191,
-      "day_shares": 8422963
+      "day_shares": 8422963,
+      "day_total": 8342181
      },
      "first5_gap": 0.0389,
      "late_open": 93.69999694824219,
@@ -307,8 +312,9 @@
       "high": 64.3,
       "shares": 350769,
       "value": 22072802,
-      "most": 22328331,
-      "day_shares": 6973156
+      "most": 45276075,
+      "day_shares": 6973156,
+      "day_total": 7746330
      },
      "late_ret": -0.3276,
      "now": -0.2981
@@ -330,7 +336,8 @@
       "shares": 84000,
       "value": 14532000,
       "most": 14784000,
-      "day_shares": 746635
+      "day_shares": 746635,
+      "day_total": 780286
      },
      "first5_gap": 0.0067,
      "late_open": 180.0,
@@ -343,9 +350,10 @@
       "low": 188.0,
       "high": 189.5,
       "shares": 46247,
-      "value": 8694436,
-      "most": 8756186,
-      "day_shares": 1350155
+      "value": 4110405,
+      "most": 14087809,
+      "day_shares": 1350155,
+      "day_total": 638303
      },
      "late_ret": 0.0418,
      "now": 0.0725
@@ -365,9 +373,10 @@
       "low": 512.0,
       "high": 528.0,
       "shares": 1018000,
-      "value": 521216000,
+      "value": 453929583,
       "most": 537504000,
-      "day_shares": 12701337
+      "day_shares": 12701337,
+      "day_total": 11061657
      },
      "first5_gap": 0.0182,
      "late_open": 532.0,
@@ -380,9 +389,10 @@
       "low": 395.5,
       "high": 404.5,
       "shares": 497311,
-      "value": 198152822,
-      "most": 200240529,
-      "day_shares": 15184827
+      "value": 79316891,
+      "most": 277383852,
+      "day_shares": 15184827,
+      "day_total": 6078204
      },
      "late_ret": -0.2456,
      "now": -0.2491
@@ -402,9 +412,10 @@
       "low": 212.0,
       "high": 218.0,
       "shares": 173000,
-      "value": 36676000,
+      "value": 18110901,
       "most": 37714000,
-      "day_shares": 1248463
+      "day_shares": 1248463,
+      "day_total": 616501
      },
      "first5_gap": -0.0023,
      "late_open": 224.0,
@@ -419,7 +430,8 @@
       "shares": 7201,
       "value": 1513710,
       "most": 1517311,
-      "day_shares": 300202
+      "day_shares": 300202,
+      "day_total": 311246
      },
      "late_ret": -0.0167,
      "now": 0.0082
@@ -439,9 +451,10 @@
       "low": 70.5,
       "high": 72.4,
       "shares": 33894000,
-      "value": 2389527000,
+      "value": 2376087160,
       "most": 2453925651,
-      "day_shares": 266270449
+      "day_shares": 266270449,
+      "day_total": 264772817
      },
      "first5_gap": 0.0071,
      "late_open": 80.69999694824219,
@@ -456,7 +469,8 @@
       "shares": 6608556,
       "value": 382349890,
       "most": 386405783,
-      "day_shares": 100477917
+      "day_shares": 100477917,
+      "day_total": 105705245
      },
      "late_ret": -0.2427,
      "now": -0.1772
@@ -478,7 +492,8 @@
       "shares": 1622000,
       "value": 27087401,
       "most": 28222799,
-      "day_shares": 6548974
+      "day_shares": 6548974,
+      "day_total": 6732923
      },
      "first5_gap": 0.0199,
      "late_open": 16.950000762939453,
@@ -491,9 +506,10 @@
       "low": 14.95,
       "high": 15.0,
       "shares": 71128,
-      "value": 1064013,
-      "most": 1066920,
-      "day_shares": 2507910
+      "value": 645183,
+      "most": 1246920,
+      "day_shares": 2507910,
+      "day_total": 1520717
      },
      "late_ret": -0.122,
      "now": -0.1148
@@ -515,7 +531,8 @@
       "shares": 574000,
       "value": 13718599,
       "most": 14005599,
-      "day_shares": 4721277
+      "day_shares": 4721277,
+      "day_total": 4903915
      },
      "first5_gap": 0.0091,
      "late_open": 24.299999237060547,
@@ -540,9 +557,10 @@
       "low": 155.0,
       "high": 163.0,
       "shares": 1996000,
-      "value": 309380000,
+      "value": 306043131,
       "most": 325348000,
-      "day_shares": 7010232
+      "day_shares": 7010232,
+      "day_total": 6934622
      },
      "first5_gap": -0.0063,
      "late_open": 180.5,
@@ -555,9 +573,10 @@
       "low": 118.5,
       "high": 120.5,
       "shares": 61884,
-      "value": 7374591,
+      "value": 7289075,
       "most": 7405533,
-      "day_shares": 1259918
+      "day_shares": 1259918,
+      "day_total": 1245308
      },
      "late_ret": -0.3404,
      "now": -0.2793
@@ -598,9 +617,10 @@
       "low": 98.2,
       "high": 102.5,
       "shares": 3166000,
-      "value": 310901190,
+      "value": 309185433,
       "most": 324515000,
-      "day_shares": 16748648
+      "day_shares": 16748648,
+      "day_total": 16656218
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -614,9 +634,10 @@
       "low": 76.8,
       "high": 79.7,
       "shares": 252051,
-      "value": 19518690,
+      "value": 8001723,
       "most": 19822727,
-      "day_shares": 7591989
+      "day_shares": 7591989,
+      "day_total": 3112350
      },
      "ret": -0.23
     },
@@ -632,7 +653,8 @@
       "shares": 686000,
       "value": 27577200,
       "most": 27920200,
-      "day_shares": 1014126
+      "day_shares": 1014126,
+      "day_total": 1024507
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -646,12 +668,13 @@
       "low": 36.25,
       "high": 36.3,
       "shares": 2018,
-      "value": 73152,
-      "most": 73253,
-      "day_shares": 956718
+      "value": 39874,
+      "most": 182879,
+      "day_shares": 956718,
+      "day_total": 521498
      },
      "ret": -0.1237,
-     "note": "賣出日前 5 分鐘約成交 7 萬元，不到 200 萬，賣價可能偏好"
+     "note": "賣出日前 5 分鐘約成交 4 萬元，不到 200 萬，賣價可能偏好"
     },
     {
      "rank": 3,
@@ -663,9 +686,10 @@
       "low": 87.5,
       "high": 92.6,
       "shares": 5497000,
-      "value": 480987500,
+      "value": 476374499,
       "most": 509022191,
-      "day_shares": 8422963
+      "day_shares": 8422963,
+      "day_total": 8342181
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -680,8 +704,9 @@
       "high": 64.3,
       "shares": 350769,
       "value": 22072802,
-      "most": 22328331,
-      "day_shares": 6973156
+      "most": 45276075,
+      "day_shares": 6973156,
+      "day_total": 7746330
      },
      "ret": -0.3178
     },
@@ -697,7 +722,8 @@
       "shares": 84000,
       "value": 14532000,
       "most": 14784000,
-      "day_shares": 746635
+      "day_shares": 746635,
+      "day_total": 780286
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -711,9 +737,10 @@
       "low": 188.0,
       "high": 189.5,
       "shares": 46247,
-      "value": 8694436,
-      "most": 8756186,
-      "day_shares": 1350155
+      "value": 4110405,
+      "most": 14087809,
+      "day_shares": 1350155,
+      "day_total": 638303
      },
      "ret": 0.0653
     },
@@ -734,9 +761,10 @@
       "low": 512.0,
       "high": 528.0,
       "shares": 1018000,
-      "value": 521216000,
+      "value": 453929583,
       "most": 537504000,
-      "day_shares": 12701337
+      "day_shares": 12701337,
+      "day_total": 11061657
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -750,9 +778,10 @@
       "low": 395.5,
       "high": 404.5,
       "shares": 497311,
-      "value": 198152822,
-      "most": 200240529,
-      "day_shares": 15184827
+      "value": 79316891,
+      "most": 277383852,
+      "day_shares": 15184827,
+      "day_total": 6078204
      },
      "ret": -0.2521
     },
@@ -773,9 +802,10 @@
       "low": 212.0,
       "high": 218.0,
       "shares": 173000,
-      "value": 36676000,
+      "value": 18110901,
       "most": 37714000,
-      "day_shares": 1248463
+      "day_shares": 1248463,
+      "day_total": 616501
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -791,7 +821,8 @@
       "shares": 7201,
       "value": 1513710,
       "most": 1517311,
-      "day_shares": 300202
+      "day_shares": 300202,
+      "day_total": 311246
      },
      "ret": -0.0356,
      "note": "賣出日前 5 分鐘約成交 151 萬元，不到 200 萬，賣價可能偏好"
@@ -813,9 +844,10 @@
       "low": 70.5,
       "high": 72.4,
       "shares": 33894000,
-      "value": 2389527000,
+      "value": 2376087160,
       "most": 2453925651,
-      "day_shares": 266270449
+      "day_shares": 266270449,
+      "day_total": 264772817
      },
      "status": "買到",
      "buy_date": "2026-11-11",
@@ -831,7 +863,8 @@
       "shares": 6608556,
       "value": 382349890,
       "most": 386405783,
-      "day_shares": 100477917
+      "day_shares": 100477917,
+      "day_total": 105705245
      },
      "ret": -0.2065
     }
@@ -839,7 +872,7 @@
    "slots": 10
   }
  ],
- "updated": "2026-12-29 00:44",
+ "updated": "2026-12-29 00:48",
  "test_book": {
   "date": "2026-12-28",
   "cash": 0.88995740808004,

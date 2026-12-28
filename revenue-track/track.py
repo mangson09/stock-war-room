@@ -80,11 +80,12 @@ def bars(r):
     m = r['meta']; t = m.get('regularMarketTime'); p = m.get('regularMarketPrice'); v = m.get('regularMarketVolume')
     if t and p and v and day(t) not in o and datetime.fromtimestamp(t, TW).strftime('%H:%M') >= '13:25': o[day(t)] = (None, m.get('regularMarketDayHigh') or p, m.get('regularMarketDayLow') or p, p, p, v)
     return o
-def first5(sym, d):
+def first5(sym, d, kinds=('1m', '5m')):
     """09:00 到未滿 09:05 的成交。先用 1 分線，抓不到再用 5 分線。None＝這天的資料抓不到；avg 是 None＝有資料但這 5 分鐘沒有成交。
     Yahoo 沒有成交金額：均價＝每根（高＋低＋收）÷3 按量加權；value、most＝全用最低價、最高價算的金額下限與上限"""
     t0 = int(datetime.fromisoformat(d).replace(tzinfo=TW).timestamp())
-    for iv in ('1m', '5m') if time.time() - t0 < 29 * 86400 else ('5m',):      # 1 分線只留約 30 天
+    for iv in kinds:
+        if iv == '1m' and time.time() - t0 > 29 * 86400: continue    # 1 分線只留約 30 天
         try:
             b = get(f'https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={iv}&' + (f'period1={t0}&period2={t0 + 86400}' if iv == '1m' else 'range=60d') + '&includePrePost=false', tries=2); r = json.loads(b)['chart']['result'][0]; q = r['indicators']['quote'][0]
             x = [(ts, *(q[k][i] for k in ('high', 'low', 'close', 'volume'))) for i, ts in enumerate(r.get('timestamp') or []) if day(ts) == d and q['close'][i]]
@@ -202,6 +203,7 @@ def verify(st, P, tr, five):
         c = by.get(i); c = None if c and c.get('late') else c; F = {}
         age = {code: i - cal.index(pos[code]['buy_date']) for code in pos}; due = [code for code in pos if age[code] >= HOLD]
         planned = N - sum(a != HOLD for a in age.values()); fail = 0  # 開盤前就能分配的名額：空位，加上今天剛好到期的；逾期沒賣掉的舊倉照樣占位，當天賣掉也不回填
+        if i == last and any(P.C[i, P.at[x]] > 0 and not P.O[i, P.at[x]] > 0 for x in due + [x['code'] for x in (c['list'][:N] if c and c['gate'] else [])] if x in P.at): B['wait'] = f'{cal[i]} 的開盤價還沒到'; return
         # 要用到的 5 分線先全部抓好；沒抓到就停在前一天，下次再補，太久都補不到才往下走
         ask = [(code, 5) for code in due if traded(i, P.at[code]) and not limit_dn(1 + P.G[i, P.at[code]], 1)]
         if c and c['gate']: ask += [(x['code'], 20) for x in c['list'][:N] if traded(i, P.at.get(x['code'])) and not limit_up(1 + P.G[i, P.at[x['code']]], 1)]
@@ -281,7 +283,7 @@ def seal():
     if new: save(st)
 def save(st): json.dump(st, open(f'{HERE}/state.json', 'w'), ensure_ascii=False, indent=1); open(f'{HERE}/紀錄.md', 'w').write(report(st) + '\n')
 def report(st):
-    p = lambda v: '—' if v is None else f'{v * 100:+.1f}%'; L = ['# 營收創新高、抱 20 天：紙上追蹤', '', f"規則：{st['rule']}", '', '只記錄，不下單。報酬已扣手續費、稅、滑價。僅供參考，最終決策由你自己負責。', '', '「36 個月新高」：過去 36 個月裡至少要有 24 個月有資料，和最高值一樣也算；2 月用 1＋2 月合計算年增。前 5 分鐘均價用 09:00～09:04 的 1 分線按成交量加權（太久抓不到 1 分線就用 5 分線），是近似值；成交金額用最低價估，寧可少算。買進日算第 1 天，抱滿 20 個交易日後的下一個開盤賣。', '']
+    p = lambda v: '—' if v is None else f'{v * 100:+.1f}%'; L = ['# 營收創新高、抱 20 天：紙上追蹤', '', f"規則：{st['rule']}", '', '只記錄，不下單。報酬已扣手續費、稅、滑價。僅供參考，最終決策由你自己負責。', '', '「36 個月新高」：過去 36 個月裡至少要有 24 個月有資料，和最高值一樣也算；2 月用 1＋2 月合計算年增。前 5 分鐘均價用 09:00～09:04 的 1 分線按成交量加權（太久抓不到 1 分線就用 5 分線），是近似值；成交金額用最低價估、量再照日線總量打折，寧可少算。買進日算第 1 天，抱滿 20 個交易日後的下一個開盤賣。', '']
     done = [c for c in st['cohorts'] if c.get('done') and not c.get('test') and not c.get('late') and c['buys']]
     if done:
         a = [b['ret'] for c in done for b in c['buys']]; l = [b['late_ret'] for c in done for b in c['buys'] if 'late_ret' in b]
@@ -346,7 +348,15 @@ def main():
         elif is_late(D0, now, cal[-1]): c['late'] = True; print('注意：名單在開盤後才產生')
         snapshot(c, P, k, need, codes, cur, ly, z, yoy)
         st['cohorts'].append(c); st['cohorts'].sort(key=lambda x: x['D0'])
-    five = lambda code, d: first5(f'{code}.{cache[code]}', d)
+    memo = {}
+    def five(code, d):
+        if (code, d) in memo: return memo[code, d]
+        f = first5(f'{code}.{cache[code]}', d); j = P.at.get(code)
+        if f and f['avg'] and j is not None:                         # Yahoo 分線的量加起來常比日線多，下限照日線比例打折；兩種分線取較大的當上限
+            v = P.V[cal.index(d), j] / P.RAW[cal.index(d), j]; f['day_total'] = int(v) if v > 0 else 0
+            if f['day_shares'] > v > 0: f['value'] = int(f['value'] * v / f['day_shares'])
+            if f['bar'] == '1m' and (g := first5(f'{code}.{cache[code]}', d, ('5m',))): f['most'] = max(f['most'], g['most'])
+        memo[code, d] = f; return f
     if test:                                                        # 順便檢查分線抓不抓得到、股數單位和日線合不合
         for i in (-1, -14):
             for c in [x['code'] for x in st['cohorts'][-1]['list'][:3] if x['code'] in P.at]: j = P.at[c]; print('分線檢查', c, cal[i], five(c, cal[i]), '日線股數', round(P.V[i, j] / P.RAW[i, j]), '開盤', P.RO[i, j])

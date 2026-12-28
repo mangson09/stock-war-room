@@ -159,9 +159,8 @@ export const sweep = (db, { clock, render, send, ledger, token = () => crypto.ra
     const t0 = clock(), same = `id = ? AND status = ? AND tries = ? AND until > ? AND ${OK_NOW}`, key = [n.id, n.status, n.tries, t0, cur.db, cur.run, cur.rev, cur.op];
     if (r.why) { const x = await db.prepare(`UPDATE outbox SET status = 'void', voidAt = ?, why = ? WHERE ${same}`).bind(t0, r.why, ...key).run(); log.push([n.id, x.meta.changes ? 'void' : 'skip']); continue; }
     const owner = token();
-    const [got] = await db.batch([
-      db.prepare(`UPDATE outbox SET status = 'sending', tries = tries + 1, at = ?, owner = ?, sentRev = ?, q = ?, ver = ?, extra = ? WHERE ${same} RETURNING id`).bind(t0, owner, cur.rev, r.q ?? null, r.ver ?? null, extra, ...key),
-      db.prepare('INSERT INTO tries (owner, id, run, rev, extra, q, ver, at) SELECT owner, id, run, sentRev, extra, q, ver, at FROM outbox WHERE owner = ?').bind(owner)]);
+    // 送出紀錄由資料庫在同一刻自己寫
+    const got = await db.prepare(`UPDATE outbox SET status = 'sending', tries = tries + 1, at = ?, owner = ?, sentRev = ?, q = ?, ver = ?, extra = ? WHERE ${same} RETURNING id`).bind(t0, owner, cur.rev, r.q ?? null, r.ver ?? null, extra, ...key).all();
     if (!got.results.length) { log.push([n.id, 'skip']); continue; }      // 別人先拿到，或持倉剛改過、剛停用：這一輪不送，下一輪照新的內容重寫
     await hook('claimed');
     let result, doneAt;
@@ -170,7 +169,7 @@ export const sweep = (db, { clock, render, send, ledger, token = () => crypto.ra
     // 送出前再核對一次：拿到資格之後持倉又改了、停用了、或讀不到，就明確不送，下一輪照新的內容重寫。補核對那一則沒有買賣字，只看是不是還在同一輪
     if (!result) { const c = await load(db).catch(() => null); if (!c || c.mode !== 'live' || c.quiet || (extra ? c.runId !== cur.runId : c.head !== cur.head)) result = 'failed'; }
     if (!result) try { await send(r.text, n); result = 'sent'; } catch (e) { if (e.crash) throw e; result = e.sure ? 'failed' : 'unknown'; }
-    doneAt = clock();      // 平台回答的那一刻，不是這一輪開始的時間
+    doneAt = Math.max(clock(), t0);      // 平台回答的那一刻，不是這一輪開始的時間
     await hook('replied');
     log.push([n.id, await finish(db, n.id, owner, result, doneAt).catch(() => 'unrecorded')]);
     await hook('wrote');
@@ -204,6 +203,11 @@ export async function checkBackup(b, valid) {
   const cur = await parse(b.state).catch(() => bad('主要紀錄壞掉')), z = b.ops.at(-1);
   if (!b.ops.some(o => o.kind === 'import')) bad('還沒有匯入過資料');
   if (cur.head !== b.head || cur.rev !== b.ops.length || b.ops.some((o, i) => o.rev !== i + 1 || (i && (o.baseOp !== b.ops[i - 1].op || o.baseDb !== b.ops[i - 1].db || o.baseRun !== b.ops[i - 1].run))) || headOf(z) !== cur.head || z.sum !== cur.sum) bad('動作紀錄不連續');
+  // 已送的要有送出證據；停寫的確認紀錄要一筆接一筆，最後一筆就是現在確認過的樣子
+  const T = new Map(b.tries.map(t => [t.owner, t])), J = x => { try { return JSON.parse(x); } catch (e) { return null; } };
+  if (b.outbox.some(o => { const t = T.get(o.owner); return !['sent', 'checked'].includes(o.status) ? false : !(t && t.id === o.id && t.run === o.run && t.rev === o.sentRev && t.at === o.at && t.extra === (o.status === 'checked' ? 1 : 0) && t.result === 'sent' && t.doneAt === o.okAt); })) bad('有通知說已送，但沒有送出紀錄');
+  const S = J(b.fence.seen), obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  if (!Array.isArray(S) || S.some((x, i) => !obj(x) || !Number.isInteger(x.at) || !Array.isArray(x.list) || !obj(x.was) || !obj(x.now) || (i && canon(x.was) !== canon(S[i - 1].now))) || (S.length && canon(S.at(-1).now) !== canon(J(b.fence.fixed)))) bad('停寫的確認紀錄不完整');
   try { valid(cur.data); } catch (e) { bad('持倉或掛單表的結構不完整'); }
   return cur;
 }
@@ -247,6 +251,7 @@ export const freeze = hold('freeze'), open = hold('open'), leave = hold('leave')
 // 清理：30 天前的舊版本內容、60 天前的通知（從現在、或最後一次存檔往回算，取比較早的）。動作紀錄本身不刪
 export async function prune(db, now) {
   const r = await db.batch([db.prepare('UPDATE ops SET data = NULL WHERE data IS NOT NULL AND at < ? AND rev < (SELECT rev FROM state)').bind(now - KEEP),
-    db.prepare('DELETE FROM tries WHERE at < MIN(?1, (SELECT at FROM state)) - ?2').bind(now, KEEP_OUT), db.prepare('DELETE FROM outbox WHERE made < MIN(?1, (SELECT at FROM state)) - ?2 AND until < ?1 - ?2').bind(now, KEEP_OUT)]);
+    db.prepare('DELETE FROM outbox WHERE made < MIN(?1, (SELECT at FROM state)) - ?2 AND until < ?1 - ?2').bind(now, KEEP_OUT),
+    db.prepare('DELETE FROM tries WHERE at < MIN(?1, (SELECT at FROM state)) - ?2 AND NOT EXISTS (SELECT 1 FROM outbox WHERE id = tries.id)').bind(now, KEEP_OUT)]);
   return r.map(x => x.meta.changes);
 }

@@ -76,6 +76,7 @@ export const SCHEMA = [
     WHEN NEW.kind = 'retire' AND (json_type(NEW.res, '$.out.swing') IS NOT 'text' OR json_type(NEW.res, '$.out.orders') IS NOT 'text') THEN RAISE(ABORT, 'D1P:data')
     WHEN NEW.kind IN ('import', 'open', 'leave', 'retire', 'settle') AND EXISTS (SELECT 1 FROM fence WHERE alarm IS NOT NULL) THEN RAISE(ABORT, 'D1P:alarm')
     WHEN NEW.kind IN ('import', 'open', 'leave', 'retire') AND (NOT EXISTS (SELECT 1 FROM fence WHERE closed = 1) OR EXISTS (SELECT 1 FROM pens WHERE doneAt IS NULL)) THEN RAISE(ABORT, 'D1P:pens')
+    WHEN NEW.kind = 'import' AND (json_type(NEW.res, '$.fixed.swing') IS NOT 'text' OR json_type(NEW.res, '$.fixed.orders') IS NOT 'text' OR EXISTS (SELECT 1 FROM fence WHERE fixed IS NOT NULL AND fixed IS NOT json_extract(NEW.res, '$.fixed'))) THEN RAISE(ABORT, 'D1P:fixed')
     WHEN NEW.kind IN ('open', 'leave', 'retire') AND EXISTS (SELECT 1 FROM fence WHERE fixed IS NULL) THEN RAISE(ABORT, 'D1P:fixed')
     WHEN NEW.kind IN ('open', 'leave', 'retire') AND json_extract(NEW.res, '$.fixed') IS NOT (SELECT fixed FROM fence) THEN RAISE(ABORT, 'D1P:fixed')
     WHEN NEW.kind = 'settle' AND (s.quiet = 0 OR date(NEW.at / 1000 + 28800, 'unixepoch') <= s.bar) THEN RAISE(ABORT, 'D1P:quiet')
@@ -86,7 +87,7 @@ END`,
   UPDATE state SET db = NEW.db, run = NEW.run, rev = NEW.rev, op = NEW.op, mode = NEW.mode, data = NEW.data, sum = NEW.sum, at = NEW.at,
     quiet = CASE WHEN NEW.kind IN ('restore', 'hush') THEN 1 WHEN NEW.kind = 'settle' THEN 0 ELSE quiet END,
     bar = CASE WHEN NEW.kind IN ('restore', 'hush') THEN MAX(bar, date(NEW.at / 1000 + 28800, 'unixepoch')) ELSE bar END;
-  UPDATE fence SET fixed = json_extract(NEW.res, '$.fixed') WHERE NEW.kind = 'import';
+  UPDATE fence SET fixed = json_extract(NEW.res, '$.fixed') WHERE NEW.kind = 'import' AND fixed IS NULL;
 END`,
   // 舊版本的內容可以清掉（省空間），其他欄位永遠不能改，也不能刪
   `CREATE TRIGGER ops_keep BEFORE UPDATE ON ops BEGIN
@@ -102,6 +103,8 @@ END`,
   `CREATE TRIGGER state_first BEFORE INSERT ON state BEGIN
   SELECT CASE WHEN EXISTS (SELECT 1 FROM state) OR NEW.mode <> 'frozen'
     OR NEW.rev <> COALESCE((SELECT MAX(rev) FROM ops), 0)
+    OR (NEW.rev = 0 AND (EXISTS (SELECT 1 FROM outbox) OR EXISTS (SELECT 1 FROM tries)))
+    OR EXISTS (SELECT 1 FROM outbox o WHERE o.status IN ('sent', 'checked') AND NOT EXISTS (SELECT 1 FROM tries t WHERE t.owner = o.owner AND t.id = o.id AND t.extra = (o.status = 'checked') AND t.run = o.run AND t.rev = o.sentRev AND t.at = o.at AND t.result = 'sent' AND t.doneAt = o.okAt))
     OR (NEW.rev > 0 AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.rev = NEW.rev AND o.op = NEW.op AND o.db = NEW.db AND o.run = NEW.run AND o.sum = NEW.sum)) THEN RAISE(ABORT, 'D1P:direct') END;
 END`,
   `CREATE TRIGGER state_nodel BEFORE DELETE ON state BEGIN SELECT RAISE(ABORT, 'D1P:keep'); END`,
@@ -129,7 +132,7 @@ END`,
   extra INTEGER NOT NULL DEFAULT 0 CHECK (extra IN (0, 1)),
   voidAt INTEGER,
   why TEXT,
-  past INTEGER NOT NULL DEFAULT 0
+  past INTEGER NOT NULL DEFAULT 0 CHECK (past IN (0, 1))
 ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE fence (
   one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -137,19 +140,36 @@ END`,
   closedAt INTEGER,
   fixed TEXT,
   alarm TEXT CHECK (alarm IS NULL OR json_valid(alarm)),
-  seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen))
+  seen TEXT NOT NULL DEFAULT '[]' CHECK (json_type(seen) = 'array'),
+  CHECK (closed = (closedAt IS NOT NULL))
 ) STRICT`,
-  // 只有全新的資料庫能放第一列，之後不能再放、也不能換掉
+  // 只有全新的資料庫能放第一列，之後不能再放、也不能換掉。重建時帶回來的確認紀錄要一筆接一筆、欄位齊全
   `CREATE TRIGGER fence_first BEFORE INSERT ON fence BEGIN
-  SELECT CASE WHEN EXISTS (SELECT 1 FROM fence) OR EXISTS (SELECT 1 FROM state) THEN RAISE(ABORT, 'D1P:keep') END;
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM fence) OR EXISTS (SELECT 1 FROM state) THEN RAISE(ABORT, 'D1P:keep')
+    WHEN EXISTS (SELECT 1 FROM json_each(NEW.seen) x WHERE NOT COALESCE(x.type = 'object' AND json_type(NEW.seen, x.fullkey || '.at') = 'integer' AND json_type(NEW.seen, x.fullkey || '.list') = 'array' AND json_type(NEW.seen, x.fullkey || '.was') = 'object' AND json_type(NEW.seen, x.fullkey || '.now') = 'object'
+      AND (x.key = 0 OR json_extract(x.value, '$.was') = json_extract(NEW.seen, '$[' || MAX(x.key - 1, 0) || '].now')), 0))
+      OR (json_array_length(NEW.seen) > 0 AND json_extract(NEW.seen, '$[#-1].now') IS NOT NEW.fixed) OR (NEW.alarm IS NOT NULL AND (NEW.fixed IS NULL OR json_extract(NEW.alarm, '$.was') IS NOT NEW.fixed)) THEN RAISE(ABORT, 'D1P:keep') END;
 END`,
-  // 確認紀錄只能在最後面加一筆，加的那一筆就是新的「確認過的樣子」。舊的一個字都不能動
-  // 關上就不能再打開。確認過的樣子只有兩種情況能換：剛匯入，或正在確認一個已經列出來的分歧
+  // 每一條都寫成「證明對了才放行」：欄位不見、是空值、型別不對，比較的結果會是空的，一律算不對（COALESCE(…, 0)），不會漏過去
+  //   關上就不能再打開。確認過的樣子只有兩種情況能換：第一次匯入，或正在確認一個已經列出來的分歧
+  //   分歧：從確認過的樣子變成什麼、哪幾個名稱變過。之後又變，只能更新成新的樣子，變過的名稱不能拿掉
+  //   確認：在最後面加恰好一筆，內容就是那個分歧的名稱、原本、現在，再加確認的時間。舊的一個字都不能動，新的樣子就是分歧列的「現在」
   `CREATE TRIGGER fence_guard BEFORE UPDATE ON fence BEGIN
-  SELECT CASE WHEN (OLD.closed = 1 AND NEW.closed = 0) OR (OLD.closedAt IS NOT NULL AND NEW.closedAt IS NOT OLD.closedAt)
-    OR (NEW.seen IS NOT OLD.seen AND NOT (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL AND json_remove(NEW.seen, '$[#-1]') = json(OLD.seen) AND json_extract(NEW.seen, '$[#-1].now') = NEW.fixed))
-    OR (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL AND json_array_length(NEW.seen) <> json_array_length(OLD.seen) + 1)
-    OR (NEW.fixed IS NOT OLD.fixed AND NOT (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL) AND NOT EXISTS (SELECT 1 FROM ops WHERE kind = 'import' AND rev = (SELECT MAX(rev) FROM ops) AND json_extract(res, '$.fixed') = NEW.fixed)) THEN RAISE(ABORT, 'D1P:keep') END;
+  SELECT CASE WHEN (OLD.closed = 1 AND NEW.closed = 0) OR (OLD.closedAt IS NOT NULL AND NEW.closedAt IS NOT OLD.closedAt) THEN RAISE(ABORT, 'D1P:keep')
+    WHEN OLD.alarm IS NOT NULL AND NEW.alarm IS NULL THEN CASE WHEN NOT COALESCE(
+      json_type(NEW.seen, '$[#-1]') = 'object' AND json_remove(NEW.seen, '$[#-1]') = json(OLD.seen) AND json_array_length(NEW.seen) = json_array_length(OLD.seen) + 1
+      AND (SELECT COUNT(*) FROM json_each(NEW.seen, '$[#-1]')) = 4 AND json_type(NEW.seen, '$[#-1].at') = 'integer' AND json_extract(NEW.seen, '$[#-1].at') >= json_extract(OLD.alarm, '$.at')
+      AND json_extract(NEW.seen, '$[#-1].list') = json_extract(OLD.alarm, '$.list') AND json_extract(NEW.seen, '$[#-1].was') = OLD.fixed AND json_extract(NEW.seen, '$[#-1].was') = json_extract(OLD.alarm, '$.was')
+      AND json_extract(NEW.seen, '$[#-1].now') = NEW.fixed AND json_extract(OLD.alarm, '$.now') = NEW.fixed, 0) THEN RAISE(ABORT, 'D1P:keep') END
+    WHEN NEW.seen IS NOT OLD.seen THEN RAISE(ABORT, 'D1P:keep')
+    WHEN NEW.fixed IS NOT OLD.fixed AND (OLD.fixed IS NOT NULL OR NEW.alarm IS NOT NULL OR NOT EXISTS (SELECT 1 FROM ops WHERE kind = 'import' AND rev = (SELECT MAX(rev) FROM ops) AND json_extract(res, '$.fixed') = NEW.fixed)) THEN RAISE(ABORT, 'D1P:keep')
+    WHEN NEW.alarm IS NOT OLD.alarm THEN CASE WHEN NOT COALESCE(
+      json_type(NEW.alarm) = 'object' AND json_type(NEW.alarm, '$.at') = 'integer' AND json_type(NEW.alarm, '$.list') = 'array' AND json_array_length(NEW.alarm, '$.list') > 0
+      AND json_extract(NEW.alarm, '$.was') = OLD.fixed AND json_type(NEW.alarm, '$.now') = 'object' AND (SELECT COUNT(*) FROM json_each(NEW.alarm, '$.now') WHERE key IN ('swing', 'orders', 'runs', 'runsOff') AND type IN ('text', 'null')) = 4 AND (SELECT COUNT(*) FROM json_each(NEW.alarm, '$.now')) = 4
+      AND (OLD.alarm IS NOT NULL OR json_extract(NEW.alarm, '$.was') <> json_extract(NEW.alarm, '$.now')) AND NOT EXISTS (SELECT 1 FROM json_each(NEW.alarm, '$.list') WHERE value NOT IN ('swing', 'orders', 'runs', 'runsOff'))
+      AND NOT EXISTS (SELECT 1 FROM json_each(OLD.alarm, '$.list') o WHERE o.value NOT IN (SELECT value FROM json_each(NEW.alarm, '$.list'))), 0)
+      OR (json_extract(NEW.alarm, '$.was.swing') IS NOT json_extract(NEW.alarm, '$.now.swing') AND NOT EXISTS (SELECT 1 FROM json_each(NEW.alarm, '$.list') WHERE value = 'swing')) OR (json_extract(NEW.alarm, '$.was.orders') IS NOT json_extract(NEW.alarm, '$.now.orders') AND NOT EXISTS (SELECT 1 FROM json_each(NEW.alarm, '$.list') WHERE value = 'orders')) OR (json_extract(NEW.alarm, '$.was.runs') IS NOT json_extract(NEW.alarm, '$.now.runs') AND NOT EXISTS (SELECT 1 FROM json_each(NEW.alarm, '$.list') WHERE value = 'runs')) OR (json_extract(NEW.alarm, '$.was.runsOff') IS NOT json_extract(NEW.alarm, '$.now.runsOff') AND NOT EXISTS (SELECT 1 FROM json_each(NEW.alarm, '$.list') WHERE value = 'runsOff')) THEN RAISE(ABORT, 'D1P:keep') END
+  END;
 END`,
   `CREATE TRIGGER fence_nodel BEFORE DELETE ON fence BEGIN SELECT RAISE(ABORT, 'D1P:keep'); END`,
   `CREATE TABLE pens (
@@ -182,18 +202,21 @@ END`,
   q INTEGER,
   ver TEXT,
   at INTEGER NOT NULL,
-  result TEXT,
-  doneAt INTEGER
+  result TEXT CHECK (result IN ('sent', 'failed', 'unknown', 'expired')),
+  doneAt INTEGER,
+  CHECK ((result IS NULL) = (doneAt IS NULL)),
+  CHECK (doneAt IS NULL OR doneAt >= at)
 ) STRICT, WITHOUT ROWID`,
-  // 送出紀錄：新增時還沒有結果，結果只能補一次，其他欄位不能改（重建歷史時 state 還不存在，照原樣放回來）
+  // 送出紀錄：由資料庫在領到資格的那一刻自己寫（outbox_claim），所以一定有一則正在送、每一欄都一樣的通知。新增時還沒有結果和完成時間，結果只能補一次，其他欄位不能改（重建歷史時 state 還不存在，照原樣放回來）
   `CREATE TRIGGER tries_guard BEFORE INSERT ON tries BEGIN
-  SELECT CASE WHEN EXISTS (SELECT 1 FROM tries WHERE owner = NEW.owner) OR (NEW.result IS NOT NULL AND EXISTS (SELECT 1 FROM state)) THEN RAISE(ABORT, 'D1P:keep') END;
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM tries WHERE owner = NEW.owner) OR (EXISTS (SELECT 1 FROM state) AND (NEW.result IS NOT NULL OR NEW.doneAt IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM outbox o WHERE o.id = NEW.id AND o.status = 'sending' AND o.owner = NEW.owner AND o.run = NEW.run AND o.sentRev = NEW.rev AND o.extra = NEW.extra AND o.q IS NEW.q AND o.ver IS NEW.ver AND o.at = NEW.at))) THEN RAISE(ABORT, 'D1P:keep') END;
 END`,
-  // 先刪掉再放回來，效果跟替換一樣。所以 60 天內的通知和送出紀錄不能刪，只有清理能刪更舊的
-  `CREATE TRIGGER tries_nodel BEFORE DELETE ON tries BEGIN SELECT CASE WHEN OLD.at >= (SELECT at FROM state) - 5184000000 THEN RAISE(ABORT, 'D1P:keep') END; END`,
+  // 先刪掉再放回來，效果跟替換一樣。所以 60 天內的通知和送出紀錄不能刪，只有清理能刪更舊的。通知還在，它的送出紀錄就不能刪
+  `CREATE TRIGGER tries_nodel BEFORE DELETE ON tries BEGIN SELECT CASE WHEN OLD.at >= (SELECT at FROM state) - 5184000000 OR EXISTS (SELECT 1 FROM outbox WHERE id = OLD.id) THEN RAISE(ABORT, 'D1P:keep') END; END`,
   `CREATE TRIGGER outbox_nodel BEFORE DELETE ON outbox BEGIN SELECT CASE WHEN OLD.made >= (SELECT at FROM state) - 5184000000 THEN RAISE(ABORT, 'D1P:keep') END; END`,
   `CREATE TRIGGER tries_keep BEFORE UPDATE ON tries BEGIN
-  SELECT CASE WHEN OLD.result IS NOT NULL OR NEW.result IS NULL OR NEW.owner <> OLD.owner OR NEW.id <> OLD.id OR NEW.run <> OLD.run OR NEW.rev <> OLD.rev OR NEW.extra <> OLD.extra OR NEW.q IS NOT OLD.q OR NEW.ver IS NOT OLD.ver OR NEW.at <> OLD.at THEN RAISE(ABORT, 'D1P:keep') END;
+  SELECT CASE WHEN OLD.result IS NOT NULL OR NEW.result IS NULL OR NEW.doneAt IS NULL OR NEW.doneAt < OLD.at OR NEW.owner <> OLD.owner OR NEW.id <> OLD.id OR NEW.run <> OLD.run OR NEW.rev <> OLD.rev OR NEW.extra <> OLD.extra OR NEW.q IS NOT OLD.q OR NEW.ver IS NOT OLD.ver OR NEW.at <> OLD.at THEN RAISE(ABORT, 'D1P:keep') END;
 END`,
   // 通知只能排在使用中、而且就是現在這一輪、這一版。封鎖中、或事件日期在界線以前的，只能留作廢的紀錄
   `CREATE TRIGGER outbox_guard BEFORE INSERT ON outbox BEGIN
@@ -201,9 +224,40 @@ END`,
     WHEN EXISTS (SELECT 1 FROM outbox WHERE id = NEW.id) THEN RAISE(ABORT, 'D1P:keep')
     WHEN NEW.past = 1 AND EXISTS (SELECT 1 FROM state) THEN RAISE(ABORT, 'D1P:past')
     WHEN NEW.past = 0 AND NEW.status NOT IN ('wait', 'void') THEN RAISE(ABORT, 'D1P:keep')
+    WHEN NEW.past = 0 AND (NEW.tries <> 0 OR NEW.extra <> 0 OR COALESCE(NEW.at, NEW.owner, NEW.sentRev, NEW.q, NEW.ver, NEW.okAt, NEW.unsure) IS NOT NULL OR (NEW.status = 'wait' AND NEW.voidAt IS NOT NULL) OR (NEW.status = 'void' AND NEW.voidAt IS NOT NEW.made)) THEN RAISE(ABORT, 'D1P:keep')
     WHEN NEW.past = 0 AND NOT EXISTS (SELECT 1 FROM state WHERE mode = 'live' AND run = NEW.run AND rev = NEW.rev) THEN RAISE(ABORT, 'D1P:run')
     WHEN NEW.past = 0 AND NEW.status <> 'void' AND EXISTS (SELECT 1 FROM state WHERE quiet = 1 OR NEW.day <= bar) THEN RAISE(ABORT, 'D1P:quiet')
+    WHEN NEW.past = 0 AND NEW.status = 'void' AND NOT EXISTS (SELECT 1 FROM state WHERE quiet = 1 OR NEW.day <= bar) THEN RAISE(ABORT, 'D1P:keep')
   END;
+END`,
+  // 狀態只能照這張表走，沒列到的一律不行。每一種都寫明要有什麼證據
+  //   wait、failed 不變          只是重新排（上面查過就是現在這一版）
+  //   wait、failed、unknown → sending   領到資格：使用中、沒封鎖、就是這一輪這一版、還沒過期、換了新的 owner、次數剛好加一、不知道的只能送核對
+  //   sending、unknown → sent、checked  送出紀錄裡要有同一次、每一欄都一樣、結果是 sent、完成時間相同的那一筆
+  //   sending → failed、void（過期）     送出紀錄裡要有同一次、結果是 failed、expired 的那一筆
+  //   sending → unknown                 一定記下疑問，之後只補核對；同一次的回應晚到才會變成已送
+  //   wait、failed、sending、unknown → void  要有作廢時間和原因；可能送到過的一定記下疑問
+  //   void → wait、unknown              重新排，而且比作廢的時間晚；有疑問的只能回 unknown
+  `CREATE TRIGGER outbox_moves BEFORE UPDATE ON outbox BEGIN
+  SELECT CASE WHEN NOT COALESCE(CASE
+    WHEN NEW.status = OLD.status THEN OLD.status IN ('wait', 'failed')
+    WHEN NEW.status = 'sending' THEN OLD.status IN ('wait', 'failed', 'unknown') AND NEW.owner IS NOT NULL AND NEW.owner IS NOT OLD.owner AND NEW.at < NEW.until AND NEW.tries = OLD.tries + 1 AND NEW.extra = (OLD.status = 'unknown') AND OLD.extra = 0
+      AND EXISTS (SELECT 1 FROM state WHERE mode = 'live' AND quiet = 0 AND bar < NEW.day AND run = NEW.run AND rev = NEW.sentRev)
+    WHEN NEW.status IN ('sent', 'checked') THEN OLD.status IN ('sending', 'unknown') AND NEW.extra = (NEW.status = 'checked') AND NEW.run = (SELECT run FROM state)
+      AND EXISTS (SELECT 1 FROM tries t WHERE t.owner = NEW.owner AND t.id = NEW.id AND t.run = NEW.run AND t.rev = NEW.sentRev AND t.extra = NEW.extra AND t.q IS NEW.q AND t.ver IS NEW.ver AND t.at = NEW.at AND t.result = 'sent' AND t.doneAt = NEW.okAt)
+    WHEN NEW.status = 'failed' THEN OLD.status = 'sending' AND NEW.extra = 0 AND EXISTS (SELECT 1 FROM tries t WHERE t.owner = NEW.owner AND t.id = NEW.id AND t.result = 'failed')
+    WHEN NEW.status = 'unknown' THEN NEW.unsure IS NOT NULL AND (OLD.status = 'sending' OR (OLD.status = 'void' AND OLD.extra = 0 AND NEW.made > OLD.voidAt))
+    WHEN NEW.status = 'void' THEN NEW.voidAt IS NOT NULL AND NEW.why IS NOT NULL AND (OLD.status NOT IN ('sending', 'unknown') OR NEW.unsure IS NOT NULL OR EXISTS (SELECT 1 FROM tries t WHERE t.owner = NEW.owner AND t.id = NEW.id AND t.result = 'expired'))
+    WHEN NEW.status = 'wait' THEN OLD.status = 'void' AND OLD.extra = 0 AND NEW.unsure IS NULL AND NEW.made > OLD.voidAt
+    ELSE 0 END, 0) THEN RAISE(ABORT, 'D1P:step') END;
+  -- 各欄只能在該變的那一步變
+  SELECT CASE WHEN (NEW.status <> 'sending' AND (NEW.owner IS NOT OLD.owner OR NEW.at IS NOT OLD.at OR NEW.sentRev IS NOT OLD.sentRev OR NEW.q IS NOT OLD.q OR NEW.ver IS NOT OLD.ver OR NEW.extra <> OLD.extra))
+    OR (NEW.status <> 'sending' AND NEW.tries <> CASE WHEN OLD.status = 'void' THEN 0 ELSE OLD.tries END)
+    OR (NEW.status NOT IN ('sent', 'checked') AND NEW.okAt IS NOT OLD.okAt)
+    OR (OLD.status <> 'void' AND NEW.until <> OLD.until)
+    OR (NEW.status <> 'void' AND (NEW.voidAt IS NOT OLD.voidAt OR NEW.why IS NOT OLD.why))
+    OR (NEW.unsure IS NOT OLD.unsure AND (OLD.status NOT IN ('sending', 'unknown') OR NEW.unsure IS NOT OLD.at))
+    OR (OLD.status <> 'void' AND NEW.status <> OLD.status AND (NEW.run <> OLD.run OR NEW.rev <> OLD.rev OR NEW.made <> OLD.made OR NEW.need <> OLD.need)) THEN RAISE(ABORT, 'D1P:step') END;
 END`,
   //   重新排同一則（run、rev、made 有變）跟新增一樣，要就是現在這一輪、這一版，而且沒有封鎖
   `CREATE TRIGGER outbox_steps BEFORE UPDATE ON outbox BEGIN
@@ -216,6 +270,10 @@ END`,
     WHEN OLD.status = 'void' AND NEW.status NOT IN ('wait', 'unknown') THEN RAISE(ABORT, 'D1P:void')
     WHEN (OLD.extra = 1 AND NEW.extra = 0) OR (OLD.unsure IS NOT NULL AND NEW.unsure IS NULL) THEN RAISE(ABORT, 'D1P:doubt')
   END;
+END`,
+  // 領到資格和送出紀錄是同一件事：資料庫自己寫，不可能只有其中一邊
+  `CREATE TRIGGER outbox_claim AFTER UPDATE ON outbox WHEN NEW.status = 'sending' AND OLD.status <> 'sending' BEGIN
+  INSERT INTO tries (owner, id, run, rev, extra, q, ver, at) VALUES (NEW.owner, NEW.id, NEW.run, NEW.sentRev, NEW.extra, NEW.q, NEW.ver, NEW.at);
 END`,
 ];
 export const NAMES = SCHEMA.map(x => x.match(/^CREATE (?:TABLE|TRIGGER|INDEX) (\w+)/)[1]);

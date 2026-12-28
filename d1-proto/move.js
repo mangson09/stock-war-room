@@ -87,9 +87,11 @@ async function check(db, kv, clock) {
   if (!F || !F.fixed) return null;
   const was = JSON.parse(F.fixed), now = {}, list = [];
   for (const k of KEYS) { now[k] = await hashOf(await kv.get(k)); if (now[k] !== (was[k] ?? null)) list.push(k); }
-  if (list.length) {
-    const old = F.alarm && JSON.parse(F.alarm);
-    if (!old || canon(old.now) !== canon(now)) await db.prepare('UPDATE fence SET alarm = ? WHERE alarm IS ?').bind(JSON.stringify({ at: clock(), list, was, now }), F.alarm).run();
+  // 已經有分歧之後又變（包括變回原本的），更新成現在的樣子；變過的名稱一直留著
+  const old = F.alarm && JSON.parse(F.alarm);
+  if (old ? canon(old.now) !== canon(now) : list.length) {
+    if (old) for (const k of old.list) if (!list.includes(k)) list.push(k);
+    await db.prepare('UPDATE fence SET alarm = ? WHERE alarm IS ?').bind(JSON.stringify({ at: clock(), list, was, now }), F.alarm).run();
   }
   const a = await db.prepare('SELECT alarm FROM fence').first('alarm');
   return a ? JSON.parse(a) : null;

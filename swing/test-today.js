@@ -1,6 +1,6 @@
 /*
  * 「每天更好用」測試：node swing/test-today.js（假資料，不連網路；要有 Playwright）
- *   掛單表過期的提醒（只講一次）、收盤對照寫最晚用到哪一天、首頁「今天的結論」
+ *   掛單表過期的提醒（只講一次）、收盤對照寫最晚用到哪一天、首頁給不懂股票的人看的那一塊（today.js）
  *   SHOT=資料夾 會順便存截圖
  */
 'use strict';
@@ -48,9 +48,13 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   ok('掛單表狀態：正常、最後一天、過期、空的、還原的、讀不到', k(tbl('2026-12-21', [{}])) === 'ok' && k(tbl('2026-12-18', [{}])) === 'last' && k(tbl('2026-12-17', [{}])) === 'old' && k({ rows: [] }) === 'none' && k({ ...tbl(D, [{}]), chk: 1 }) === 'chk' && k(null) === 'lost' && k({ rows: [{}] }) === 'lost');
   Date.now = () => NOW; const lv = (z, o = {}) => ({ 9999: { z, h: z, l: z, y: 100, t: NOW - 60000, traded: true, ...o } }), it = (r, L, o = {}) => T.orderItems({ ...tbl('2026-12-21', [r]), ...o }, L, NOW, W)[0];
   for (const [name, r, L, o, want] of [
-    ['在停損上面：續抱', { stop: 90, b1: 110 }, lv(100), {}, ''], ['在停損下面：先核對', { stop: 95 }, lv(94), {}, '🔴'], ['今天到過第一批', { stop: 90, b1: 105 }, lv(102, { h: 105 }), {}, '🟠'],
-    ['離停損不到 2%', { stop: 99 }, lv(100), {}, '🟠'], ['沒有價格', { stop: 90 }, {}, {}, '🟡'], ['只有買價', { stop: 95 }, lv(94, { bid: true }), {}, '🟡'], ['昨天的成交價在停損下面', { stop: 95 }, lv(94, { t: at('13:30', PREV) }), {}, '🟡'],
-    ['昨天的最高價不算今天到價', { stop: 80, b1: 105 }, lv(100, { h: 105, t: at('13:30', PREV) }), {}, ''], ['參考價有變動', { stop: 95 }, lv(94), { need: [{ code: '9999', why: '除權息' }] }, '🟡'], ['參考價紀錄讀不到', { stop: 95 }, lv(94), { needLost: true }, '🟡']]) ok('處理帳 ' + name, it(r, L, o).lv === want && !ORDER.test(it(r, L, o).act), it(r, L, o));
+    ['在停損上面：不用動', { stop: 90, b1: 110 }, lv(100), {}, 'calm'], ['在停損下面：先不要賣，等通知', { stop: 95 }, lv(94), {}, 'wait'], ['今天到過第一批：叫你賣三分之一', { stop: 90, b1: 105 }, lv(102, { h: 105 }), {}, 'do'],
+    ['離停損不到 2%', { stop: 99 }, lv(100), {}, 'near'], ['沒有價格', { stop: 90 }, {}, {}, 'blind'], ['只有買價', { stop: 95 }, lv(94, { bid: true }), {}, 'blind'], ['昨天的成交價在停損下面', { stop: 95 }, lv(94, { t: at('13:30', PREV) }), {}, 'ask'],
+    ['昨天的最高價不算今天到價', { stop: 80, b1: 105 }, lv(100, { h: 105, t: at('13:30', PREV) }), {}, 'calm'], ['參考價有變動', { stop: 95 }, lv(94), { need: [{ code: '9999', why: '除權息' }] }, 'ask'], ['參考價紀錄讀不到', { stop: 95 }, lv(94), { needLost: true }, 'ask']]) ok('處理帳 ' + name, it(r, L, o).k === want, it(r, L, o));
+  { const a = it({ stop: 95 }, lv(94)), b = T.orderItems(tbl('2026-12-21', [{ stop: 95 }]), lv(94), NOW, W, false)[0], c = it({ stop: 95, stopBy: 'close' }, lv(94)), d = it({ b1: 104, b2: 109, stop: 90 }, lv(108, { h: 110 }));
+    ok('跌破停損：寫下一個整點，不叫現在賣；通知壞了就改成自己看', /現在先不要賣，等 Telegram 通知/.test(a.act) && /11:00/.test(a.why) && /有通知才賣/.test(a.steps.join()) && /自己打開元大/.test(b.steps.join()) && /等收盤/.test(c.act) && /13:32/.test(c.steps.join()), [a, b, c]);
+    ok('到第二批：寫第二批的價錢，提醒前一批', /109 元/.test(d.act) && /前一次 104 元/.test(d.steps.join()), d); }
+  { const L = lv(102, { h: 105, t: at('13:30') }); Date.now = () => at('13:45'); const late = T.orderItems(tbl('2026-12-21', [{ stop: 90, b1: 105 }]), L, at('13:45'), W)[0]; Date.now = () => NOW; ok('收盤後到過賣價：只請你看成交，不叫你現在掛單', late.k === 'ask' && !/選「限價/.test(late.steps.join()), late); }
   ok('過期的表：不對照', !T.orderItems(old(), lv(94), NOW, W).length);
   const sc = o => ({ date: PREV, buyOk: true, market: { trend: 1, close: 30000, upper: 31000, lower: 29000, flip: PREV }, hold: [], universe: { fresh: 850, want: 860 }, cands: [{ code: '8888', name: '候選甲', limit: 51.5, stop: 46.5, close: 50 }], ...o });
   const st = o => ({ ver: VER, prevDay: PREV, now: NOW, scan: sc(), positions: [], closed: [], cfg: { newBuys: true }, lost: { unsure: 0, failed: 0, void: 0, okAt: NOW - 3600e3 }, beat: { v: 2, ver: VER, at: NOW, idle: {}, bad: {}, ok: Object.fromEntries(Object.keys(S.JOBS).map(k => [k, NOW])) }, ...o }), en = (o, radar) => T.entry({ S: st(o), radar, now: NOW, W });
@@ -63,6 +67,12 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   ok('成績：不到 30 筆不下結論、賠的紅燈、沒有交易寫不知道', T.score(tr(29, () => 5), W).level === 'unknown' && T.score(tr(30, () => -1), W).level === 'bad' && T.score(tr(40, () => 2), W).level === 'ok' && T.score([], W).level === 'unknown' && T.score(undefined, W).level === 'unknown');
   const po = o => ({ id: 'a', code: '9997', name: '範例丙', mkt: 'tse', date: '2026-12-01', price: 100, shares: 1000, A: 4, adj: 1, days: 10, lastDate: PREV, last: 98, stop: 90, initStop: 90, hiClose: 105, ...o });
   const rk = (P, closed, cap = 1e6) => { const f = W.swingCfg; W.swingCfg = () => ({ capital: cap }); const r = T.risk({ positions: P, closed }, {}, W); W.swingCfg = f; return r; };
+  // 網頁的「上一個交易日」是從 Worker 的回覆記下來的，先給它一次
+  { const f = globalThis.fetch, g = globalThis.localStorage; globalThis.localStorage = { getItem: () => 'k', setItem() {} }; globalThis.fetch = async () => new Response(JSON.stringify({ prevDay: PREV })); await W.api('state'); globalThis.fetch = f; globalThis.localStorage = g; }
+  const pi = (o, z, hm = '10:00', L = {}) => { const now = at(hm); Date.now = () => now; const r = T.posItems([po(o)], z == null ? {} : { 9997: { z, y: o.last || 98, u: 107.8, w: 88.2, t: now - 60000, traded: true, ...L } }, { date: PREV }, now, W)[0]; Date.now = () => NOW; return r; };
+  for (const [name, a, want, re] of [['沒事', [{}, 98], 'calm', /./], ['昨天收盤跌破、開盤前', [{ broke: true, last: 88 }, null, '08:30'], 'do', /全部賣掉，價格 88 元.*開盤前掛好.*全部 1,000 股/], ['昨天收盤跌破、盤中用現在的價格', [{ broke: true, last: 88 }, 89], 'do', /價格 89 元.*現在就掛/],
+    ['昨天收盤跌破、收盤後', [{ broke: true, last: 88 }, null, '20:00'], 'do', /下一個開盤日/], ['盤中跌到停損下面：先等', [{}, 89], 'wait', /13:20 再看一次/], ['過 13:20 還在下面', [{}, 89, '13:22'], 'do', /13:30 前要賣掉/], ['過 13:20 但只有買價', [{}, 89, '13:22', { bid: true }], 'blind', /不是最新/], ['要先核對的', [{ chk: 'split', err: '減資', broke: true }, 89], 'ask', /先不要賣/],
+    ['滿 60 天', [{ expire: true }, 98], 'do', /60 天.*13:20 前/], ['天數不能確定', [{ days: 58, unk: 3 }, 98], 'ask', /不是叫你賣/], ['沒有價格', [{ lastDate: '2026-12-15', adj: undefined }, null], 'blind', /看不到/], ['快到停損', [{ last: 91 }, 91], 'near', /還不用賣/]]) { const x = pi(...a), t = [x.act, x.why, ...x.steps].join(' '); ok('波段帳 ' + name, x.k === want && re.test(t + ' '), x); }
   let r = rk([po()], [{ pnl: 20000 }]); ok('風險：跌到停損少 8,000、佔 0.8%、吐回 40%', r.level === 'ok' && /8,000/.test(r.lines[0]) && /0\.8%/.test(r.lines[0]) && /40%/.test(r.lines[1]), r);
   r = rk([po()], [{ pnl: 5000 }]); ok('風險：會把之前賺的全吐回去，要講', r.level === 'warn' && /全部吐回去/.test(r.lines[1]), r);
   ok('風險：達到 10% 紅燈、5% 橘燈、沒設總資金未確認、要核對的不算進去', rk([po()], [], 80000).level === 'bad' && rk([po()], [], 150000).level === 'warn' && rk([po()], [], 0).level === 'unknown' && /沒有算進去/.test(rk([po({ chk: 'split', err: '減資' })], []).lines.join()));
@@ -76,7 +86,7 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   const radar = { v: 1, mode: 'eve', date: PREV, score: 1, state: { icon: '🟡', label: '觀望', lvl: 'yellow' }, tt: { trend: 1 }, head: 'x', A: { swing: 'x', swingMult: 1, swingHeld: '看收盤。', hold: '照掛單表。' }, lights: [], levels: null, cover: { total: 17, n: 17, miss: [], missW: 0, weak: false } };
   const book = { '9001': [94, 100], '9002': [104, 100], '9003': [100, 100], '9997': [98, 98] }, names = { 9001: '範例甲', 9002: '範例乙', 9003: '範例丁' };
   const orders = date => ({ ...tbl(date, [{ code: '9001', name: '範例甲', b1: 108, stop: 95 }, { code: '9002', name: '範例乙', b1: 104, b2: 109, stop: 92 }, { code: '9003', name: '範例丁', b1: 109, stop: 91 }]) });
-  async function page(file, d, shot, w = 390) {
+  async function page(file, d, shot, w = 390, all = false) {
     PK = d.picks || {}; const now = d.now || NOW, ctx = await b.newContext({ viewport: { width: w, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1 });
     await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
     const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.clock.install({ time: now });
@@ -87,22 +97,37 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
       return u.pathname === '/swing/state' ? J(d.st) : u.pathname === '/radar/state' ? J({ radar }) : u.pathname === '/orders' ? (d.orders ? J(d.orders) : J({ error: '讀不到' }, 503)) : ask.length ? J({ msgArray: ask.filter(c => book[c]).map(c => Q('10:00', D, [[c, ...book[c]]])[0]).map(m => ({ ...m, tlong: String(now - 30000) })) }) : J({ error: 'x' }, 501);
     });
     await p.goto(base + file); await p.clock.runFor(400); await p.waitForTimeout(600);
-    if (SHOT && shot) await (file === 'index.html' && !d.full ? p.screenshot({ path: `${SHOT}/${shot}.png`, clip: await p.evaluate(() => { const r = document.getElementById('today').getBoundingClientRect(); return { x: 0, y: 0, width: innerWidth, height: r.bottom + scrollY + 16 }; }), fullPage: true }) : p.screenshot({ path: `${SHOT}/${shot}.png` }));
+    if (SHOT && shot) await (file === 'index.html' && !d.full ? p.screenshot({ path: `${SHOT}/${shot}.png`, clip: await p.evaluate(() => { const r = document.querySelector('.td-more').getBoundingClientRect(); return { x: 0, y: 0, width: innerWidth, height: r.bottom + scrollY + 16 }; }), fullPage: true }) : p.screenshot({ path: `${SHOT}/${shot}.png` }));
+    if (all) await p.evaluate(() => { document.querySelector('.td-more').open = true; });
+    if (all && SHOT) await p.locator('.td-more').screenshot({ path: `${SHOT}/${all}.png` });
+    if (all) { await p.clock.runFor(61000); await p.waitForTimeout(300); if (!await p.evaluate(() => document.querySelector('.td-more').open)) errs.push('重畫之後自己收起來了'); }
     const t = await p.evaluate(() => (document.getElementById('today') || document.getElementById('orders-top')).innerText); const over = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     await ctx.close(); return t + (errs.length ? '【頁面錯誤】' + errs.join() : '') + (over ? '【超出螢幕】' : '');
   }
   const no = { newBuys: false }, live = o => st({ cfg: no, positions: [po()], closed: tr(6, i => (i % 2 ? 6 : -3)).map((x, i) => ({ ...x, id: i, code: '9990', name: '舊', pnl: i % 2 ? 9000 : -4000 })), scan: sc({ hold: Object.keys(names).map(c => ({ code: c, name: names[c], close: 100, trend: 1, upper: 110, lower: 90, flip: PREV })) }), ...o });
-  t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }, '1_平常的一天');
-  ok('平常：不適合進場、空手、逐檔講怎麼辦、三檔只觀察、不列價位', /今天不適合進場/.test(t) && /空手/.test(t) && /範例甲 9001 準備處理，先核對/.test(t) && /範例乙 9002 減碼 1\/3/.test(t) && /續抱：.*範例丙.*範例丁/.test(t) && /觀察甲/.test(t) && /勝率 42%/.test(t) && /照著買沒有賺/.test(t) && /今天沒有要買的/.test(t) && /總經雷達用 12\/21 收盤/.test(t) && !/候選甲|51\.5/.test(t) && !/頁面錯誤|超出螢幕/.test(t), t);
-  ok('最該處理的排第一個', t.indexOf('範例甲 9001') < t.indexOf('範例乙 9002'), t);
-  t = await page('index.html', { st: live(), orders: orders('2026-12-16'), picks }, '2_掛單表過期'); ok('過期：首頁紅色寫出來，不照舊價位判斷', /掛單表過期了（12\/16 的，過了 6 天）/.test(t) && /存到 Worker/.test(t) && !/範例甲 9001/.test(t) && /請自己看券商 App/.test(t) && !/續抱：.*範例丁/.test(t), t);
-  t = await page('index.html', { st: live(), orders: orders('2026-12-18'), picks }, '3_掛單表最後一天'); ok('最後一天：先講，照樣逐檔判斷', /只用到今天/.test(t) && /範例甲 9001/.test(t), t);
-  t = await page('index.html', { st: live(), picks: {} }); ok('掛單表、前三名讀不到：寫讀不到，其他照常', /掛單表讀不到/.test(t) && /前三名讀不到/.test(t) && /今天不適合進場/.test(t) && !/頁面錯誤/.test(t), t);
-  t = await page('index.html', { st: null }); ok('整個讀不到：今天先不操作', /讀不到資料，今天先不操作/.test(t) && !/續抱/.test(t), t);
-  t = await page('index.html', { st: live({ cfg: { newBuys: true } }), orders: orders('2026-12-21'), picks }); ok('以後解除限制：才列限價和停損，目標價和預期報酬寫沒有', /候選甲 8888：限價 ≤ 51\.5/.test(t) && /目標價：沒有/.test(t) && /還沒證明/.test(t), t);
-  radar.A.swingMult = 0; t = await page('index.html', { st: live({ cfg: { newBuys: true } }), orders: orders('2026-12-21'), picks }); radar.A.swingMult = 1; ok('首頁真的有用到雷達：偏空就不進場', /總經雷達偏空/.test(t) && !/51\.5/.test(t), t);
-  t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }, '4_電腦畫面', 1280); ok('電腦寬度正常', !/頁面錯誤|超出螢幕/.test(t), t);
-  t = await page('holdings.html', { st: live(), orders: orders('2026-12-16') }, '5_處理帳過期'); ok('處理帳頁最上面講過期', /掛單表過期了/.test(t) && !/頁面錯誤/.test(t), t);
+  // 沒解釋的術語不能出現在不用點開的地方（「」裡的是頁面和按鈕的名字，照畫面寫）
+  const JARGON = /波段帳|處理帳|Worker|日線|K 棒|K 線|減碼|續抱|參考價|翻多|翻空|掃描|雷達|多方|空方|停損線|第一批|第二批|保留線|除權息|推播|排程|心跳/, plain = t => { const m = t.replace(/「[^」]*」/g, '').match(JARGON); return m ? m[0] : ''; }, clean = t => !/頁面錯誤|超出螢幕/.test(t) && !plain(t);
+  const calm = { '9001': [100, 100], '9002': [100, 100], '9003': [100, 100] }, keep = { ...book }, set = b => { for (const k of Object.keys(names)) book[k] = b[k]; };
+  const quiet = { ...orders('2026-12-21'), rows: orders('2026-12-21').rows.map(r => ({ ...r, b1: 109, b2: null, stop: 90 })) };
+  set(calm); t = await page('index.html', { st: live(), orders: quiet, picks }, '1_沒事的一天'); ok('沒事：第一句就是不用做任何事，也寫不要買', /12\/22（二）10:00\s+✅ 今天不用做任何事/.test(t) && /用到 12\/25/.test(t) && /不用動：.*範例丙.*範例甲/.test(t) && /不要買新的股票/.test(t) && !/⛔/.test(t) && clean(t), plain(t) + t);
+  t = await page('index.html', { st: live(), orders: quiet, picks }, null, 390, '4_點開想看更多'); ok('點開才看得到：等到多少錢、最壞賠多少、三檔、有沒有賺；每分鐘重畫不會自己收起來', /漲到 109 元，每次賣三分之一；跌破 90 元/.test(t) && /8,000/.test(t) && /觀察甲/.test(t) && /100 次有 42 次賺，平均每次賠 0\.11%/.test(t) && /不建議照著買/.test(t) && !/頁面錯誤/.test(t), t);
+  ok('三檔在沒點開時看不到，也沒有價位', !/觀察甲/.test(await page('index.html', { st: live(), orders: quiet, picks })));
+  set(keep); t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }, '2_有事要做');
+  ok('有事：寫幾件、哪一檔、做什麼、多少錢、怎麼做', /今天有 1 件事要做/.test(t) && /範例乙 股票代號 9002\s+賣掉三分之一，價格 104 元/.test(t) && /看這檔今天的「成交」/.test(t) && /範例甲 股票代號 9001\s+現在先不要賣，等 Telegram 通知/.test(t) && /停損價＝/.test(t) && clean(t), plain(t) + t);
+  t = await page('index.html', { st: live(), orders: orders('2026-12-16'), picks }, '3_掛單表過期'); ok('過期：紅框寫通知停了、哪幾檔看不出來，要做的事是換表和步驟，不寫不用做事', /到價通知停了，先做這 1 件事/.test(t) && /範例甲、範例乙、範例丁現在該不該賣，這裡看不出來/.test(t) && /更新掛單表/.test(t) && /對話裡說「更新掛單表」/.test(t) && !/不用做任何事|價格 104/.test(t) && clean(t), plain(t) + t);
+  t = await page('index.html', { st: live(), orders: orders('2026-12-18'), picks }); ok('最後一天：叫你今天換表，其他照樣判斷', /今天之內換一份新的掛單表/.test(t) && /範例乙 股票代號 9002/.test(t) && clean(t), plain(t) + t);
+  t = await page('index.html', { st: live(), orders: { rows: [] }, picks }); ok('沒有表：也算一件事', /存一份掛單表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
+  t = await page('index.html', { st: live(), picks: {} }); ok('掛單表讀不到：講出來，不說沒事', /讀不到這張表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
+  set(calm); for (const [name, o, re] of [['排程停了', { beat: { ...st().beat, at: NOW - 40 * 60000 } }, /Telegram 通知可能收不到/], ['推播沒送到', { lost: { unsure: 1, failed: 0, void: 0, okAt: NOW } }, /Telegram 通知可能收不到/], ['資料太舊', { scan: { ...live().scan, date: '2026-12-17' } }, /資料可能是舊的/], ['名單不完整', { scan: { ...live().scan, partial: ['缺上櫃'] } }, /系統有地方要看一下/]]) { t = await page('index.html', { st: live(o), orders: quiet, picks }); ok(`沒有要賣的、但${name}：不說沒事，紅框講`, /先不要買賣/.test(t) && re.test(t) && !/不用做任何事/.test(t) && !/頁面錯誤/.test(t), t); }
+  t = await page('index.html', { st: live(), orders: { ...quiet, rows: quiet.rows.slice(0, 2) }, picks }); ok('有一檔沒寫在表裡：講出來，不說沒事', /範例丁沒有寫在掛單表裡/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
+  book['9003'] = undefined; t = await page('index.html', { st: live(), orders: quiet, picks }); ok('有一檔看不到價格：叫你自己看，不算在不用動', /看不出該不該賣/.test(t) && !/不用動：[^\n]*範例丁/.test(t) && clean(t), plain(t) + t); set(keep);
+  t = await page('index.html', { st: null }); ok('整個讀不到：先不要買也不要賣', /現在看不到資料，先不要買也不要賣/.test(t) && !/不用動/.test(t), t);
+  t = await page('index.html', { st: live({ maint: true }), orders: quiet, picks }); ok('停用中：不給任何動作', /戰情室停用中/.test(t) && !/賣掉|不用動/.test(t), t);
+  set(calm); t = await page('index.html', { st: live({ cfg: { newBuys: true } }), orders: quiet, picks }); ok('以後解除暫停：寫最多多少錢買、跌破多少賣，也寫還沒證明會賺', /候選甲 8888：最多用 51\.5 元買/.test(t) && /46\.5 元/.test(t) && /還沒證明會賺錢/.test(t) && clean(t), plain(t) + t);
+  radar.A.swingMult = 0; t = await page('index.html', { st: live({ cfg: { newBuys: true } }), orders: quiet, picks }); radar.A.swingMult = 1; ok('首頁真的有用到雷達：不好就不買', /不要買新的股票。整個股市的狀況不好/.test(t) && !/51\.5/.test(t), t);
+  { const sat = at('10:00', '2026-12-26'), fri = '2026-12-25'; t = await page('index.html', { now: sat, st: live({ now: sat, prevDay: fri, scan: { ...live().scan, date: fri }, positions: [po({ lastDate: fri })], beat: { ...st().beat, at: sat, ok: Object.fromEntries(Object.keys(S.JOBS).map(k => [k, sat])) } }), orders: { ...quiet, date: fri, set: fri + 'T06:00:00.000Z' }, picks }); ok('星期六：寫今天沒有開盤', /今天沒有開盤/.test(t), t); } set(keep);
+  t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }, '5_電腦畫面', 1280); ok('電腦寬度正常', clean(t), t);
+  t = await page('holdings.html', { st: live(), orders: orders('2026-12-16') }, '6_貼表的頁面'); ok('處理帳頁最上面講過期', /掛單表過期了/.test(t) && !/頁面錯誤/.test(t), t);
   t = await page('holdings.html', { st: live(), orders: orders('2026-12-21') }); ok('處理帳頁：表正常就不多一條', t.trim() === '', t);
   await b.close(); srv.close();
   log(bad ? `${n} 項，${bad} 項不符` : `${n} 項，全部通過`); process.exit(bad ? 1 : 0);

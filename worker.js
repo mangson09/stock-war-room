@@ -2093,7 +2093,7 @@ async function ordersWatch(env, now, J = NOJ) {
     if (src !== 'open') return;
     const mark = `${o.date}/${o.set || ''}`, was = await env.KV.get('ordersOld', 'json').catch(() => null), same = was && was.mark === mark && realDay(was.day) && was.day <= today && (Date.parse(today) - Date.parse(was.day)) / 86400000 < OLD_AGAIN_DAYS;
     const rec = same ? { mark, day: was.day, low: Array.isArray(was.low) ? was.low : [] } : { mark, day: null, low: [] };
-    if (!same) fire('old', `🟡【處理帳・掛單表過期，提醒已經停了】${tableAge(o, R, today)}。\n超過 ${ORDERS_MAX_AGE_DAYS} 天，第一批、第二批、停損的提醒和 13:32 收盤對照都停了。監控股的翻多、翻空提醒照常。\n要恢復：重新算好掛單價，到處理帳頁按「存到 Worker」。還沒更新之前，請自己看券商 App。\n這張表 ${OLD_AGAIN_DAYS} 天內不再重複提醒，首頁會一直寫著。\n${DISCLAIMER}`, { ev: rt });
+    if (!same) fire('old', `🟡【處理帳・掛單表過期，提醒已經停了】${tableAge(o, R, today)}。\n超過 ${ORDERS_MAX_AGE_DAYS} 天，第一批、第二批、停損的提醒和 13:32 收盤對照都停了。監控股的翻多、翻空提醒照常。\n怎麼恢復：① 跟 Claude 說「更新掛單表」 ② 把他給的表貼到處理帳頁 ③ 按「存到 Worker」。\n換好之前，請自己打開券商 App 看。\n這張表 ${OLD_AGAIN_DAYS} 天內不再重複提醒，首頁會一直寫著。\n${DISCLAIMER}`, { ev: rt });
     const under = o.rows.filter(r => { const lv = live[r.code] || {}; return r.stop && !rec.low.includes(r.code) && lv.z != null && !quoteDoubt(lv.t, rt) && lv.z < r.stop; });
     for (const [k, codes] of missGroups('rchk', under.map(r => r.code), [...Object.keys(fired), ...Object.keys((fired.tr && fired.tr.k) || {})])) {
       const L = codes.map(c => under.find(r => r.code === c)).map(r => { const lv = live[r.code], D = refDoubt(refRow(r, o), lv, R, today); return `・${r.name} ${r.code} 現價 ${px(lv.z)}，低於過期掛單表的停損價 ${px(r.stop)}${D.why ? '。' + D.why : ''}`; });

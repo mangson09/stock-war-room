@@ -23,7 +23,7 @@ const radar = { v: 1, mode: 'eve', date: day(1), score: 3, state: { icon: '🟢'
   const ok = (name, c, x) => { n++; if (!c) bad++; say(c ? '✓' : '✗', name, c ? '' : '\n   ' + String(x).slice(0, 500)); };
   async function open(page, st, o = {}) {
     const ctx = await b.newContext({ viewport: { width: o.w || 390, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1, acceptDownloads: true });
-    await ctx.addInitScript(o.init || (() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); }));
+    await ctx.addInitScript(o.init || (() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('homeMore', '1'); localStorage.setItem('ttRisk', '{"capital":1000000}'); }));
     ctx.setDefaultTimeout(5000);
     const p = await ctx.newPage(), errs = [], calls = [];
     p.on('pageerror', e => errs.push(e.message));

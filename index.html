@@ -18,14 +18,13 @@
 </header>
 
 <div class="container">
-  <div class="notice warn">⚠️ <b>免責聲明：</b>本頁所有名單、價位和提醒都是照規則自動計算的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
-  <h2>👉 今天的結論</h2>
   <div id="today"></div>
   <div id="status"></div>
+  <div class="notice warn">⚠️ <b>免責聲明：</b>本頁所有名單、價位和提醒都是照規則自動計算的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
+
+  <details id="more"><summary>🔧 給 Claude 看的詳細畫面（你可以不用打開）</summary>
   <div id="health"></div>
   <div id="regime"></div>
-
-  <h2 style="margin-top:34px">📂 下面是細節 <span class="sub">上面看得懂就可以不用往下看</span></h2>
 
   <h2>📡 總經雷達・綜合判斷 <span class="sub" id="radar-sub"></span></h2>
   <div id="radar"></div>
@@ -38,6 +37,7 @@
 
   <h2>📦 處理帳・日線狀態 <span class="sub">舊持股，不加碼，只看出場（詳細看「處理帳」頁）</span></h2>
   <div id="hold"></div>
+  </details>
 </div>
 <div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 今日戰情</div>
 
@@ -68,16 +68,21 @@ function renderHealth() {
 }
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 // 最上面「今天的結論」（today.js）：掛單表、處理帳現價、每日前三名另外讀，讀不到只影響自己那一格
-let SELL = [], ORD = null, OLIVE = {}, PICK = null, PAST = null, PICK_AT = 0;
+let ORD,      // undefined = 還沒讀到第一次、null = 讀不到
+  OLIVE = {}, PICK = null, PAST = null, PICK_AT = 0;
 function renderToday() {
   const at = [...Object.values(LIVE), ...Object.values(OLIVE)].map(x => x.t || 0);
-  $('today').innerHTML = TODAY.html({ S, err: ERR, wait: !ERR, sell: SELL, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now() }, W);
+  const box = $('today'), open = !!box.querySelector('.td-more[open]');
+  box.innerHTML = TODAY.html({ S, err: ERR, wait: S ? ORD === undefined : !ERR, merged: MERGED, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now() }, W);
+  if (open) box.querySelector('.td-more').open = true;      // 每分鐘重畫，不要把打開的收起來
 }
+// 等太久就當作讀不到，不能一直停在「讀取中」
+const within = (p, ms = 8000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('等太久')), ms))]);
 async function loadOrders(my) {
   let o = null, L = {};
-  try { o = await W.call('/orders'); } catch (e) { /* 讀不到就是不知道，畫面會寫 */ }
+  try { o = await within(W.call('/orders')); } catch (e) { /* 讀不到就是不知道，畫面會寫 */ }
   // 表上沒有寫上市或上櫃，兩邊都問，問錯的那邊不會回資料
-  if (o && Array.isArray(o.rows) && o.rows.length) try { L = await W.livePrices(o.rows.flatMap(r => [{ code: r.code, mkt: 'tse' }, { code: r.code, mkt: 'otc' }])); } catch (e) { /* 沒有價格 */ }
+  if (o && Array.isArray(o.rows) && o.rows.length) try { L = await within(W.livePrices(o.rows.flatMap(r => [{ code: r.code, mkt: 'tse' }, { code: r.code, mkt: 'otc' }]))); } catch (e) { /* 沒有價格 */ }
   if (my !== SEQ) return;
   ORD = o; OLIVE = L; renderToday();
 }
@@ -134,7 +139,7 @@ async function load() {
   try { n = await W.api('state'); } catch (e) { err = e; }
   clearTimeout(slow);
   if (my !== SEQ) return;
-  S = n; ERR = err; SELL = []; renderHealth();
+  S = n; ERR = err; renderHealth();
   if (S) loadOrders(my); else { ORD = null; OLIVE = {}; }
   loadPicks();
   if (err) {
@@ -197,7 +202,7 @@ function render() {
   const buyNote = !sc ? '還沒有收盤掃描資料' : gaps.length ? `名單不完整，今天不列買進名單：${W.esc(gaps.join('；'))}` : !sc.buyOk ? '大盤空方，今天不買' : !free ? '8 格都滿了，不買' : !list.length ? '今天沒有符合條件的股票' : '';
   // 3. 處理帳
   const H = sc ? sc.hold || [] : [];
-  SELL = sell; renderToday();
+  renderToday();
   const hLong = H.filter(h => h.trend === 1), hShort = H.filter(h => h.trend === -1);
 
   $('todo').innerHTML = `
@@ -212,7 +217,7 @@ function render() {
     ${sc && sc.holdErr ? `<li>⚠ ${W.esc(sc.holdErr)}，下面的處理帳不完整</li>` : ''}
     <li>日線多 ${hLong.length} 檔：${hLong.map(h => W.esc(h.name)).join('、') || '無'}</li>
     <li>日線空 ${hShort.length} 檔：反彈到減碼價分批賣 1/3，不要殺低</li>
-    <li class="muted">盤中到價會不會提醒，要看掛單表有沒有過期，寫在最上面「今天的結論」</li>
+    <li class="muted">盤中到價會不會提醒，要看掛單表有沒有過期，寫在最上面</li>
   </ul><div class="actions"><a class="btn" href="holdings.html">看處理帳 →</a></div></div>`;
 
   $('hold').innerHTML = H.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>日線</th><th>翻空出場價</th><th>翻多門檻</th><th>上次翻轉</th></tr>
@@ -229,6 +234,9 @@ function renderTimeline() {
   $('timeline').innerHTML = STEPS.map(([a, b, t, txt]) => `<div class="t ${wk && m >= a && m < b ? 'now' : ''}"><b>${t}</b><br>${txt}</div>`).join('');
 }
 
+// 詳細畫面打開過，下次就照樣打開（只記在這台裝置）
+$('more').open = localStorage.getItem('homeMore') === '1';
+$('more').addEventListener('toggle', () => localStorage.setItem('homeMore', $('more').open ? '1' : '0'));
 load();
 let tick = 0;
 setInterval(() => { if (W.marketOpen() || ++tick % 5 === 0) load(); else { renderTimeline(); renderHealth(); } }, 60000);     // 收盤後每 5 分鐘也重讀一次，限制改了、資料讀不到都會反映

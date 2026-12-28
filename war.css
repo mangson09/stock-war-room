@@ -86,3 +86,22 @@ th:first-child, td:first-child { text-align: left; }
 .muted { color: var(--text3); }
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
 @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } .rows { grid-template-columns: 64px 1fr; } }
+
+/* 首頁最上面（today.js）：字大、一件事一格 */
+.td-head { margin-top: 16px; padding: 20px 18px; border-radius: 12px; border: 2px solid var(--border2); background: var(--bg2); }
+.td-head.ok { border-color: var(--long); } .td-head.act, .td-head.wait { border-color: var(--yellow); } .td-head.bad { border-color: var(--red); }
+.td-when { margin: 14px 4px -6px; font-size: 14px; color: var(--text2); }
+.td-big { font-size: 26px; font-weight: 700; line-height: 1.4; }
+.td-sub { margin-top: 6px; font-size: 16px; color: var(--text2); line-height: 1.7; }
+.td-alert { margin-top: 12px; padding: 12px 16px; border: 2px solid var(--red); border-radius: 10px; font-size: 16px; line-height: 1.7; color: #fecaca; }
+.td-alert > div + div { margin-top: 8px; }
+.td-item { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--yellow); border-radius: 10px; background: var(--card); font-size: 16px; line-height: 1.7; }
+.td-item.do { border: 2px solid var(--red); } .td-item.wait { border-color: var(--border2); }
+.td-t { font-size: 20px; } .td-t small { font-size: 13px; color: var(--text3); }
+.td-n { display: inline-block; width: 28px; height: 28px; line-height: 28px; margin-right: 8px; border-radius: 50%; background: var(--yellow); color: #111; text-align: center; font-size: 16px; font-weight: 700; }
+.td-act { font-size: 22px; font-weight: 700; color: #fcd34d; line-height: 1.5; }
+.td-why { color: var(--text2); } .td-item ol { margin: 6px 0 8px 24px; } .td-item .btn { font-size: 17px; padding: 10px 18px; }
+.td-line { margin-top: 12px; padding: 0 4px; font-size: 16px; line-height: 1.7; } .td-line ul { margin-left: 24px; }
+.td-note { margin-top: 10px; padding: 0 4px; font-size: 14px; color: var(--text2); }
+.td-more, #more { margin-top: 18px; } .td-more summary, #more > summary { cursor: pointer; font-size: 15px; color: var(--text2); padding: 8px 4px; }
+.td-more h4 { margin: 12px 4px 4px; font-size: 15px; } .td-more ul { margin-left: 24px; font-size: 14px; line-height: 1.8; color: var(--text2); }

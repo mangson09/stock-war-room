@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-28-c7';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-28-d10';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -137,6 +137,7 @@
   // 名單完不完整、持有天數的寫法：跟 worker.js 的 scanGaps、daysText 同一套，改這裡要一起改
   function scanGaps(sc) { return sc && Array.isArray(sc.partial) ? sc.partial.map(String) : []; }
   function daysText(p) {
+    if (p.dchk) return `第 ${p.days || 1} 天${p.dayOn ? `（到 ${p.dayOn.slice(5).replace('-', '/')} 為止確認的）` : ''}，之後的天數待核`;
     const unk = p.unk || 0, no = Math.max(0, (p.skip || 0) - unk), cal = p.date && p.lastDate ? Math.round((Date.parse(p.lastDate) - Date.parse(p.date)) / 86400000) + 1 : 0;
     return `第 ${p.days} 天${no ? `，另有 ${no} 天停牌或沒成交，不算` : ''}${unk ? `，${unk} 天待核` : ''}${cal > 0 ? `，日曆 ${cal} 天` : ''}`;
   }
@@ -159,6 +160,33 @@
       add(!merged ? 'unknown' : !s.ver ? 'unknown' : merged === s.ver ? 'ok' : 'bad', 'Worker 版本', !s.ver ? '線上是舊版，沒有版本號' : `線上 ${s.ver}${!merged ? '，查不到已合併的版本，未確認是不是同一版' : merged === s.ver ? '，跟已合併的一樣' : `，已合併的是 ${merged}，還沒貼到 Cloudflare`}`);
       const sc = s.scan, g = scanGaps(sc);
       add(!sc ? 'unknown' : g.length ? 'bad' : sc.universe && sc.universe.want ? 'ok' : 'unknown', '收盤掃描', !sc ? '還沒有掃描結果' : `${md(sc.date)} 的資料${sc.made ? `，${hm(Date.parse(sc.made))} 算好` : ''}，${g.length ? '不完整：' + g.join('；') : sc.universe && sc.universe.want ? `${sc.universe.fresh} / ${sc.universe.want} 檔有當天資料` : '沒有完整度紀錄，未確認'}`);
+      if (s.runsBad) add('unknown', '開市和休市的紀錄', '讀不到，不能確認最近每一天的結果，持有天數也會先待核');
+      if (s.runs) {
+        const day = new Date(now + 8 * 3600e3).toISOString().slice(0, 10), r = s.runs.find(x => x.d === day), due = Date.parse(day + 'T15:15:00+08:00'), q = root.STATES.runScore(s.runs, now), t = x => hm(x).slice(6);
+        const wd = new Date(now + 8 * 3600e3).getUTCDay() % 6, today = !wd || now < due - 35 * 60000 ? ['info', '今天的掃描 14:40 開始'] : !r ? [now >= due ? 'bad' : 'unknown', '今天沒有觸發紀錄'] : r.man && r.day !== 'open' ? ['ok', '你確認過今天休市'] : r.ok ? [r.ok < due ? 'ok' : 'bad', `今天 ${t(r.ok)} 推播平台接受合格的收盤整理${r.ok < due ? '' : '，比 15:15 晚'}`] : r.okWas && !r.calc ? ['bad', `今天 ${t(r.okWas)} 送到的那一份，後來開市或休市的依據改過，不再算合格，要重新掃描`] : r.calc ? [now >= due ? 'bad' : 'unknown', `今天 ${t(r.calc)} 算好合格的結果，但還不能確認有送到`] : r.miss ? ['bad', '今天的結果缺資料'] : now >= due ? ['bad', '今天還沒有結果'] : ['info', '今天的掃描進行中'];
+        // 準時成績記的是「那時候送到的那一版」；現在存的不是那一版、或持倉後來改過，要分開講
+        const sent = r && r.ok && r.okv, now2 = sc && sc.date === day ? (s.okNow === false && sc.okAt ? '。送出之後持倉有改過，現在的結果不能再當成合格，要重新算' : s.okNow === false ? '。現在存的那一份缺資料，要重新算' : sent && sc.rid && sc.rid !== r.okv ? '。送出之後結果又更新過，現在的內容以波段帳頁為準' : '') : '';
+        if (now2 && s.okNow === false && today[0] === 'ok') today[0] = 'bad';
+        if (sent) today[1] += now2;
+        if (s.okCopy === false) add('unknown', '合格結果的保護副本', '沒有存到。結果本身是對的，但萬一被別的寫入蓋掉，就沒有備份可以補回來');
+        if (wd && s.mktOpen === false && (s.positions || []).length && now >= due - 315 * 60000 && now < due && !(r && (r.man || r.day === 'open')) && !s.runs.some(x => x.d === day && x.man)) L.push({ level: 'info', name: md(day), text: '還沒有看到今天開盤的行情。確定今天休市的話可以先按，今天就不會再推播行情待核；之後看到今天的成交，會自動改回開盤', off: day });
+        add(today[0], '今天的收盤結果', `${!wd ? '週末不掃描' : today[1]}${q.n ? `。最近 ${q.n} 個平日（確認有開盤 ${q.open} 天${q.unk ? `、不能確認是不是休市 ${q.unk} 天` : ''}${q.gap ? `、沒有紀錄 ${q.gap} 天` : ''}）：15:15 前有明確通知 ${q.told} 天（包含延遲和缺資料的警告），15:15 前送到合格結果 ${q.ok} 天` : ''}`);
+        if (r && r.over) add('info', md(day), `你在 ${t(r.over.man)} 按過「確認休市」，後來看到今天有開盤的資料，已經改回開盤，提醒和掃描照常`);
+        if (r && r.old) add('bad', '收盤掃描的版本', '掃描程式和 Worker 的版本對不上，今天送來的結果沒有收。兩邊要更新到同一版');
+        // 休市紀錄不會自動清掉，所以只列最近 100 天、或現在的持倉還會用到的
+        const since = [new Date(Date.parse(day) - 100 * 864e5).toISOString().slice(0, 10), ...(s.positions || []).map(p => String(p.date || ''))].sort()[0];
+        for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day && x.d >= since)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消（取消之後，靠它算的天數會變成待核）', off: x.d, undo: true });
+        const hurt = d => { const n = (s.positions || []).filter(p => p.dchk && p.dchk.includes(md(d))).map(p => p.name); return n.length ? `。等這一天的依據：${n.join('、')}的持有天數` : ''; };
+        const sick = s.runs.filter(x => x.odd).map(x => x.d);
+        for (const d of sick) L.push({ level: 'unknown', name: md(d), text: '這一天的休市紀錄壞掉了，看不出你有沒有確認過，靠這一天的持有天數先待核。這一天不能直接按，請照操作說明「休市紀錄壞掉」處理' + hurt(d) });
+        for (const x of q.days.filter(x => x.st !== 'open' && !sick.includes(x.d))) L.push({ level: 'unknown', name: md(x.d), text: (x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市') + hurt(x.d), off: x.d });
+        // 持倉在等某個平日的依據，那天卻不在上面（比較久以前，或沒有觸發紀錄）：一樣給按鈕，不然沒有地方可以確認
+        const full = m => { const y = +day.slice(0, 4), k = `${m[1]}-${m[2]}`; return `${`${y}-${k}` > day ? y - 1 : y}-${k}`; }, near = d => Date.parse(day) - Date.parse(d) <= 45 * 864e5;
+        const wait = (s.positions || []).map(p => String(p.dchk || '').match(/^(\d\d)\/(\d\d) .*(也沒有確認過休市|休市確認取消了|那次確認已經取消)/)).filter(m => m && (near(full(m)) || !m[3].startsWith('也'))).map(full);      // 取消過的，超過 45 天也能重新確認
+        for (const d of [...new Set(wait)].sort()) if (!L.some(x => x.off === d) && !sick.includes(d)) L.push({ level: 'unknown', name: md(d), text: '不能確認這一天是不是休市' + hurt(d), off: d });
+      }
+      if ('canAsk' in s && !s.canAsk) add('bad', '主動觸發', 'Cloudflare 沒有設定 GH_TOKEN，Worker 不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程（可能晚好幾個小時）');
+      if (s.editLost && s.editLost.length) add('bad', '波段帳的修改', `${s.editLost.map(x => `${hm(x.at)} 的${{ buy: '已買', sell: '已賣', edit: '修改', delete: '刪除' }[x.do] || '修改'}（${x.name} ${x.code}）`).join('、')}可能沒有存進去，請到波段帳頁看一次，沒有的話重新按`);
       const l = s.lost || {}, no = (l.unsure || 0) + (l.failed || 0) + (l.void || 0);
       add(no ? 'bad' : l.okAt ? 'ok' : 'unknown', '推播', (no ? `今天有 ${no} 則沒送到或不確定。` : '') + (l.okAt ? `平台最後一次接受是 ${hm(l.okAt)}` : '沒有成功送出的紀錄'));
     }
@@ -170,7 +198,7 @@
   async function mergedVer() { try { const r = await fetch('worker.js', { cache: 'no-store' }); return r.ok ? ((await r.text()).match(/^const VERSION = '([^']+)'/m) || [])[1] || null : null; } catch (e) { return null; } }
   function healthHtml(h) {
     const T = { ok: ['🟢', '系統正常'], bad: ['🔴', '系統異常'], unknown: ['⚪', '有項目未確認，不能當成正常'], info: ['・', ''] };
-    return `<details class="notice${h.level === 'bad' ? ' err' : ''}" id="health-box"${h.level === 'ok' ? '' : ' open'}><summary style="cursor:pointer"><b>${T[h.level][0]} ${T[h.level][1]}</b></summary><ul style="margin:6px 0 0;padding-left:18px">${h.list.map(x => `<li>${T[x.level][0]} <b>${x.name}</b>：${esc(x.text)}</li>`).join('')}</ul><div class="muted" style="margin-top:4px">這一塊由網頁自己判斷，不是 Worker 說的。只有打開這一頁、或收盤掃描跑的時候才會檢查，不是全天候監看。</div></details>`;
+    return `<details class="notice${h.level === 'bad' ? ' err' : ''}" id="health-box"${h.level === 'ok' ? '' : ' open'}><summary style="cursor:pointer"><b>${T[h.level][0]} ${T[h.level][1]}</b></summary><ul style="margin:6px 0 0;padding-left:18px">${h.list.map(x => `<li>${T[x.level][0]} <b>${x.name}</b>：${esc(x.text)}${x.off ? ` <button type="button" class="day-off" data-d="${esc(x.off)}"${x.undo ? ' data-undo="1">取消休市' : '>確認休市'}</button>` : ''}</li>`).join('')}</ul><div class="muted" style="margin-top:4px">這一塊由網頁自己判斷，不是 Worker 說的。只有打開這一頁、或收盤掃描跑的時候才會檢查，不是全天候監看。</div></details>`;
   }
   // 13:30 收盤了沒（收盤後不能再寫「13:20 還在下面就賣」）
   function closedToday(more = 0) { const d = new Date(clock() + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes() >= 810 + more; }
@@ -184,15 +212,18 @@
   // 滿 60 天：掃描已確認的（expire）照規則賣；今天盤中才剛滿的，要有可靠的成交價，收盤後改等收盤整理
   //   回傳 '' = 還沒滿、'sell' = 照規則賣、其他文字 = 先不要賣的原因
   function dueState(p, lv) {
+    if (p.dchk) return root.STATES && root.STATES.dueNow(p) ? 'sell' : '';      // 天數待核的，只留以前確認過的到期，不推出新的
     if (p.expire) return 'sell';
     if (heldDays(p, lv) < 60) return '';
     return quoteDoubt(lv) || (closedToday() ? '今天已收盤，等收盤整理確認' : 'sell');
   }
 
   // 確定有成交的天數還沒滿 60，加上待核的天數才滿：只能請人核對
-  function dueMaybe(p, lv) { return root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
+  function dueMaybe(p, lv) { return p.dchk ? '' : root.STATES && !p.expire && root.STATES.dayCount(p, 60, heldDays(p, lv) - (p.days || 1)) === 'maybe' ? `有 ${p.unk} 天查不到有沒有成交，可能已經滿 60 天` : ''; }
+  // 持有天數待核：原因、原本的、這次算出來的（跟推播同一套文字）
+  function dayWait(p) { return p.dchk && root.STATES ? root.STATES.waitText(p) : ''; }
   // 收盤跌破的寫法，跟 worker.js 的 brokeTxt 同一個意思
-  function brokeTxt(p) { return `收盤跌破停損線 ${px(p.stop)}${p.brokeOn && p.brokeOn !== p.lastDate ? `（${md(p.brokeOn)} 就跌破了，還沒處理${p.zero ? `；${md(p.lastDate)} 整天沒有成交` : ''}）` : ''}`; }
+  function brokeTxt(p) { return `收盤跌破停損線 ${px(p.stop)}${p.brokeOn && p.brokeOn !== p.lastDate ? `（${md(p.brokeOn)} 就跌破了，還沒處理${p.zero ? `；${md(p.lastDate)} 整天沒有成交${p.lt && p.lp ? `，最後成交 ${md(p.lt)} 收 ${px(p.lp)}` : ''}` : ''}）` : ''}`; }
 
   // 即時價（證交所基本市況報導，透過 Worker 代抓）
   async function livePrices(list) {
@@ -260,10 +291,10 @@
       : s.locked ? '剛從停用恢復，正在清掉舊提醒，1～2 分鐘內不會有停損提醒。' : '';
     return t ? `<div class="notice err">⚠ ${t}</div>` : '';
   }
-  // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）
+  // 今天是第幾天：今天真的有成交才多算一天（停牌不算進 60 天）。天數待核的停在上次確認的那一天
   function heldDays(p, lv) {
     const today = todayYmd(), live = lv && lv.traded && lv.t && new Date(lv.t + 8 * 3600e3).toISOString().slice(0, 10) === today;
-    return (p.days || 1) + (live && p.lastDate && p.lastDate < today ? 1 : 0);
+    return (p.days || 1) + (!p.dchk && live && p.lastDate && p.lastDate < today ? 1 : 0);
   }
   // 現在該看的停損線（盤中遇到除權息先換算，14:45 收盤掃描後會正式更新）
   function liveStop(p, lv) {
@@ -287,6 +318,6 @@
       pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0) };
   }
 
-  root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, brokeTxt, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
+  root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, dayWait, brokeTxt, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
 })(typeof window !== 'undefined' ? window : globalThis);

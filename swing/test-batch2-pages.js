@@ -24,7 +24,7 @@ const quote = (z, o = {}) => ({ msgArray: [{ c: '9999', z: String(z), y: '98', u
   // d = { st, radar, live, orders }；st 是 null 就是連不上
   async function open(page, d, shot) {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SHOT ? 2 : 1 });
-    await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
+    await ctx.addInitScript(() => { localStorage.setItem('warKey', 'k'); localStorage.setItem('homeMore', '1'); localStorage.setItem('ttRisk', '{"capital":1000000}'); });
     const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.clock.install({ time: d.now || NOW });
     await p.route(u => !u.href.startsWith(base), r => {
       const u = new URL(r.request().url()), J = (x, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(x) });

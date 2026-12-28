@@ -86,3 +86,33 @@ th:first-child, td:first-child { text-align: left; }
 .muted { color: var(--text3); }
 .footer { text-align: center; padding: 30px 20px 40px; color: var(--text3); font-size: 12px; line-height: 1.8; }
 @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } .rows { grid-template-columns: 64px 1fr; } }
+
+/* 首頁最上面（today.js）：字大、一件事一格 */
+.td-head { margin-top: 16px; padding: 20px 18px; border-radius: 12px; border: 2px solid var(--border2); background: var(--bg2); }
+.td-head.ok { border-color: var(--long); } .td-head.act, .td-head.wait { border-color: var(--yellow); } .td-head.bad { border-color: var(--red); }
+.td-when { margin: 14px 4px -6px; font-size: 14px; color: var(--text2); }
+.td-big { font-size: 26px; font-weight: 700; line-height: 1.4; }
+.td-sub { margin-top: 6px; font-size: 16px; color: var(--text2); line-height: 1.7; }
+.td-alert { margin-top: 12px; padding: 12px 16px; border: 2px solid var(--red); border-radius: 10px; font-size: 16px; line-height: 1.7; color: #fecaca; }
+.td-alert > div + div { margin-top: 8px; }
+.td-item { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--yellow); border-radius: 10px; background: var(--card); font-size: 16px; line-height: 1.7; }
+.td-item.do { border: 2px solid var(--red); } .td-item.wait { border-color: var(--border2); }
+.td-t { font-size: 20px; } .td-t small { font-size: 13px; color: var(--text3); }
+.td-n { display: inline-block; width: 28px; height: 28px; line-height: 28px; margin-right: 8px; border-radius: 50%; background: var(--yellow); color: #111; text-align: center; font-size: 16px; font-weight: 700; }
+.td-act { font-size: 22px; font-weight: 700; color: #fcd34d; line-height: 1.5; }
+.td-why { color: var(--text2); } .td-item ol { margin: 6px 0 8px 24px; } .td-item .btn { font-size: 17px; padding: 10px 18px; }
+.td-line { margin-top: 12px; padding: 0 4px; font-size: 16px; line-height: 1.7; } .td-line ul { margin-left: 24px; }
+.td-note { margin-top: 10px; padding: 0 4px; font-size: 14px; color: var(--text2); }
+.td-more, #more { margin-top: 18px; } .td-more summary, #more > summary { cursor: pointer; font-size: 15px; color: var(--text2); padding: 8px 4px; }
+.td-more h4 { margin: 12px 4px 4px; font-size: 15px; } .td-more ul { margin-left: 24px; font-size: 14px; line-height: 1.8; color: var(--text2); }
+.td-tip { margin-top: 6px; font-size: 15px; color: var(--text2); } .td-tip b { color: var(--text); }
+.td-keep { margin: 8px 0 2px; font-size: 14px !important; padding: 6px 12px !important; }
+#today.busy { position: relative; } #today.busy > * { visibility: hidden; } #today.busy::before { content: '⏳ 正在更新，等一下'; position: absolute; top: 12px; left: 4px; font-size: 22px; font-weight: 700; }
+.td-way { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: 10px; font-size: 16px; line-height: 1.7; } .td-way h3 { margin: 0 0 6px; font-size: 17px; }
+.td-step { padding: 8px 10px; border-left: 3px solid var(--border2); } .td-step small { color: var(--text3); } .td-step.now { border-color: var(--long); background: var(--card); } .td-step.past { opacity: .55; }
+.td-market { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: 10px; font-size: 16px; line-height: 1.7; } .td-market h3 { margin: 0 0 4px; font-size: 17px; }
+.td-age { font-size: 14px; color: var(--text2); } .td-age.warn { color: #fcd34d; } .td-age.bad, .td-age.unknown { padding: 8px 12px; border: 2px solid var(--red); border-radius: 8px; font-size: 16px; color: #fecaca; }
+.td-face { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border2); } .td-face h4 { margin: 0; font-size: 17px; } .td-face h4 small { font-weight: 400; font-size: 13px; color: var(--text3); } .td-face.off .td-say { color: var(--text2); }
+.td-raw { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.7; color: var(--text2); } .td-raw b { color: var(--text); font-weight: 600; }
+.td-raw li { padding-left: 22px; text-indent: -22px; } .td-face.off .td-raw { opacity: .6; }
+.td-ask summary { cursor: pointer; padding: 8px 0; } .td-ask > div { padding: 0 0 8px 16px; color: var(--text2); } .td-ask b { color: #fcd34d; }

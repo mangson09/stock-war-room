@@ -105,6 +105,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 .risk-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .risk-form label { display: flex; flex-direction: column; font-size: 12px; color: var(--text2); }
 .risk-form input { width: 120px; margin: 2px 0 0; }
+#war-nav { display: flex; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } .plan-row { grid-template-columns: 58px 1fr; } }
 </style>
 </head>
@@ -127,6 +128,8 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 </header>
 
 <div class="container">
+
+  <div id="orders-top"></div>
 
   <div class="notice" style="border-color:var(--short);font-size:13px;">
     <b>📦 處理帳（舊持股）：不加碼、不開新倉，不佔波段帳的 8 格。</b><br>
@@ -206,6 +209,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 <script src="risk.js"></script>
 <script src="states.js"></script>
 <script src="war.js"></script>
+<script src="today.js"></script>
 <script>
 // ══════════════════════════════════════════════
 // 設定
@@ -789,15 +793,20 @@ function tableOld(o) {
   return !(o.rows || []).length ? '' : n > 4 ? `⚠ 這張表已經過了 ${n} 天，第一批、第二批和停損都不會照表提醒，請重新算好再存。` : n > 0 ? `這張表過了 ${n} 天（超過 4 天就停止提醒）。` : '';
 }
 let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
+// 頁面最上面講掛單表還有沒有效。開著不關、過了一天也會自己變
+let ORDERS_NOW = null, TOP_ERR = false;
+function topErr() { ORDERS_NOW = null; TOP_ERR = true; document.getElementById('orders-top').innerHTML = '<div class="notice err">⚠ 現在讀不到掛單表，不知道 Telegram 會不會提醒你。等 5 分鐘再按「重新讀取」，還是不行就把畫面傳給 Claude。</div>'; }
+function showTop(o) { TOP_ERR = false; ORDERS_NOW = o; document.getElementById('orders-top').innerHTML = o ? TODAY.tableBanner(o, WAR.todayYmd()) : ''; }
+setInterval(() => { if (!TOP_ERR) showTop(ORDERS_NOW); }, 60000);
 async function loadOrders() {
   const st = document.getElementById('orders-status');
   try {
     const o = await ordersCall();
     ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    showNeed(o);
-    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `${tableOld(o)}目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
-  } catch (e) { st.textContent = '⚠ ' + e.message; }
+    showNeed(o); showTop(o);
+    st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set && !(o.rows || []).length ? '⚠ 目前是空白的表（0 檔），不會有任何到價提醒' : o.set ? `${o.needLost || (o.need || []).length ? '⚠ 還有沒確認的，看下面紅框。' : ''}${tableOld(o)}目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的，${o.rows.length} 檔）` : '目前是空白的表（0 檔）';
+  } catch (e) { st.textContent = '⚠ ' + e.message; topErr(); }
 }
 // 參考價變動（減資、分割、除權息）或沒有收盤價可以比對的，要在這裡確認過，才會恢復照表提醒。確認只對這一次存的表有效
 function showNeed(o) {
@@ -805,16 +814,31 @@ function showNeed(o) {
   document.getElementById('orders-need').innerHTML = o.needLost ? '<div class="notice err">⚠ 參考價變動的紀錄讀不到，不能確認這張表的價位有沒有換算過。</div>'
     : !L.length ? '' : `<div class="notice err"><b>⚠ 這幾檔要先核對，確認之前只會請你核對，不會照表提醒：</b>${L.map(x => `<label style="display:block;margin-top:6px"><input type="checkbox" class="orders-conv" data-code="${WAR.esc(x.code)}" data-d="${WAR.esc(x.d)}" data-ref="${Number(x.ref)}"> <b>${WAR.esc(x.name)} ${WAR.esc(x.code)}</b>：${WAR.esc(x.why)}<br>${x.chg ? `我已經照 ${WAR.md(x.d)} 的參考價 ${WAR.px(x.ref)} 換算過上面的價位` : `我已經到券商 App 看過，${WAR.md(x.d)} 參考價 ${WAR.px(x.ref)} 沒有除權息、減資或分割，或已經換算好`}</label>`).join('')}<div style="margin-top:6px">先改好上面的價位、勾選，再按「存到 Worker」。</div></div>`;
 }
+// 存完一定再讀一次，跟送出去的逐檔比對。日期、檔數、價位都一樣，又沒有要確認的，才出現 ✅
+const rowKey = r => [r.code, r.b1, r.b2, r.keep, r.stop, r.stopBy === 'close' ? 'close' : '1h'].map(v => v == null ? '' : v).join('|');
+let BLANK_AT = 0;      // 框框是空的：10 秒內再按一次才會真的清掉
 async function saveOrders() {
   const st = document.getElementById('orders-status');
+  let sent = false;
   try {
-    const rows = parseOrders(document.getElementById('orders-text').value);
-    const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN, conv: [...document.querySelectorAll('.orders-conv:checked')].map(x => ({ code: x.dataset.code, d: x.dataset.d, ref: Number(x.dataset.ref) })) });
-    showNeed(o);
+    const rows = parseOrders(document.getElementById('orders-text').value), date = WAR.todayYmd();
+    if (!rows.length && Date.now() - BLANK_AT > 10000) { BLANK_AT = Date.now(); st.textContent = '⚠ 沒有存。框框裡是空的，要先貼上整份表。真的要清掉整張表，10 秒內再按一次「存到 Worker」'; return; }
+    BLANK_AT = 0; st.textContent = '⏳ 正在存，等一下';
+    const conv = [...document.querySelectorAll('.orders-conv:checked')].map(x => ({ code: x.dataset.code, d: x.dataset.d, ref: Number(x.dataset.ref) }));
+    const w = await ordersCall({ date, rows, base: ORDERS_SEEN, conv });
+    sent = true;
+    const read = async () => { const o = await ordersCall(); return { o, same: o.date === date && o.set === w.set && (o.rows || []).map(rowKey).join() === rows.map(rowKey).join() }; };
+    let { o, same } = await read();
+    for (let i = 0; i < 2 && !same; i++) { await new Promise(f => setTimeout(f, 3000)); ({ o, same } = await read()); }      // 剛存好的，有時要幾秒才讀得到
+    showNeed(o); showTop(o);
     ORDERS_SEEN = o.set || '';
+    if (!same) { st.textContent = '⚠ 還不能確定有存好：再讀一次，跟你貼的不一樣。框框裡的先留著，等 1 分鐘再按「重新讀取」看看，還是不對就把畫面傳給 Claude'; return; }
     document.getElementById('orders-text').value = ordersToText(o);
-    st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;
-  } catch (e) { st.textContent = '⚠ ' + e.message; }
+    st.textContent = !rows.length ? '⚠ 已清空，現在是 0 檔，不會有任何到價提醒' : o.chk ? '⚠ 存了，但戰情室還沒恢復，這張表現在不會提醒'
+      : o.needLost ? `⚠ 存了 ${rows.length} 檔，但參考價紀錄讀不到，還不能確定都會提醒。等 5 分鐘再按「重新讀取」`
+      : (o.need || []).length ? `⚠ 存了 ${rows.length} 檔，但還有 ${o.need.length} 檔要確認，確認前不會照表提醒。看下面紅框`
+      : `✅ 已存 ${rows.length} 檔（${WAR.md(date)} 的表），再讀一次核對過了。請看檔數和 Claude 給你的一樣，盤中碰到價位會推播`;
+  } catch (e) { st.textContent = sent ? '⚠ 送出去了，但再讀一次時讀不到，還不能確定有存好。等 1 分鐘再按「重新讀取」' : '⚠ ' + e.message; }
 }
 loadOrders();
 loadAll(true);

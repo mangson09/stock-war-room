@@ -14,7 +14,9 @@
   const node = typeof module !== 'undefined' && module.exports;
   const K = node ? require('./bars.js') : root.TBARS;
   const DAY = 86400000, MIN = 60000;
-  const LAG = 270;                       // 官方每日收盤多半下午才公布；18:00 以前還沒到算「等更新」，之後算缺資料
+  const LAG = 270;                       // 一般情況：收盤後 270 分鐘（18:00）以前還沒到算「等更新」，之後算缺資料
+  // 證交所的開放資料隔天早上約 5:20 才更新，櫃買約 16:00、偶爾更晚（2026-12-28 實測）。所以只差最近一個交易日時，
+  // 一律算「等更新」，照樣顯示官方已公布那一天的結果；差到兩個交易日，或這中間有除權息，才照舊待核
   const num = x => { const v = parseFloat(String(x == null ? '' : x).replace(/,/g, '')); return Number.isFinite(v) ? v : null; };
   // 民國 1151221、115/12/21 → 2026-12-21。看不懂就回傳空字串
   const roc = x => { const m = /^(\d{3})\/?(\d{2})\/?(\d{2})$/.exec(String(x || '').trim()); return m ? `${+m[1] + 1911}-${m[2]}-${m[3]}` : ''; };
@@ -83,10 +85,17 @@
     const seq = [...bars].map(([k, v]) => [K.ymdOf(k), v[0].c]).filter(([, c]) => c > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1)), jumps = [];
     if (!/^00/.test(code)) seq.forEach(([d, c], i) => { if (i > (born > data.from ? 5 : 0) && Math.abs(c / seq[i - 1][1] - 1) > 0.11 && !Object.keys(events).some(e => e > seq[i - 1][0] && e <= d)) { jumps.push(d); events[d] = { unknown: true, known: known(d) }; } });
     const evCover = ahead ? today : data.to;
+    const miss = days.filter(y => y > D && K.dayMs(y) + 810 * MIN <= now), turned = Object.keys(events).some(d => d > D && d <= today);
+    const waiting = miss.length === 1 && !turned, end1 = waiting ? K.dayMs(miss[0]) + 810 * MIN : 0, lag = waiting ? Math.max(LAG, Math.floor((now - end1) / MIN) + 1) : LAG;
+    // 還沒公布那一天的 Yahoo 收盤，只拿來先試算（draft），另外標明未確認，不進正式判斷
+    const y1 = waiting && !idle.has(miss[0]) ? [].concat(p.bars.get(K.slotsOf(miss[0], 'd1')[0].start) || []) : [];
+    const wait = waiting ? { day: miss[0], c: y1.length === 1 && y1[0].c > 0 ? y1[0].c : null } : null;
+    const k1 = wait && wait.c != null ? K.slotsOf(wait.day, 'd1')[0] : null, bars2 = k1 && new Map(bars).set(k1.start, [{ ...y1[0], arr: k1.end, src: k1.end }]);
     const base = { closed, cover: data.calTo, events, evCover };
     return {
-      inp: { kind: /^00/.test(code) ? 'etf' : 'stock', d1: { tf: 'd1', days, bars, noTrade, ...base, lag: LAG }, h1: { tf: 'h1', days: days.slice(-1), bars: new Map(), ...base, lag: 0 } },
-      name: off.name, day: D, match, late: [...new Set(late)], jumps, odd: p.odd, nulls: p.nulls.filter(k => K.ymdOf(k) >= first && k !== k0).map(K.ymdOf), noTradeDay: !(off.c > 0),
+      inp: { kind: /^00/.test(code) ? 'etf' : 'stock', d1: { tf: 'd1', days, bars, noTrade, ...base, lag }, h1: { tf: 'h1', days: days.slice(-1), bars: new Map(), ...base, lag: 0 } },
+      draft: k1 && { kind: /^00/.test(code) ? 'etf' : 'stock', d1: { tf: 'd1', days, bars: bars2, noTrade, ...base, lag }, h1: { tf: 'h1', days: days.slice(-1), bars: new Map(), ...base, lag: 0 } },
+      name: off.name, day: D, wait, match, late: [...new Set(late)], jumps, odd: p.odd, nulls: p.nulls.filter(k => K.ymdOf(k) >= first && k !== k0).map(K.ymdOf), noTradeDay: !(off.c > 0),
     };
   }
   const api = { assemble, official, listDay, readAhead, roc, LAG };

@@ -10,6 +10,9 @@
   };
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`, when = m => (m === 'otc' ? '櫃買中心通常當天下午 4 點多公布，有時會更晚' : '證交所通常隔天早上 5 點半左右才公布');
+  // 60 分鐘這一版還沒開放，卡片上不重複寫待核
+  const no60 = s => s.replace(/，60 分鐘(資料待核|尚無可信紀錄)/, '');
   let view = null, cur = null, round = 0, items = [];
 
   // 代號：四碼股票或 00 開頭的 ETF。看不懂的不猜，回報是哪幾個
@@ -43,14 +46,15 @@
         if (!TLIVE.official(list, it.code, 'tse')) { mkt = 'otc'; list = await off('otc', 'list'); if (!TLIVE.official(list, it.code, 'otc')) { it.st = 'none'; return; } }
         const [yahoo, rowsAhead] = await Promise.all([get(Y(it.code, mkt)), off(mkt, 'ahead').catch(() => null)]), ahead = TLIVE.readAhead(rowsAhead), now = Date.now();
         const r = TLIVE.assemble({ yahoo, list, ahead, code: it.code, mkt, data: TDATA, now });
-        Object.assign(it, { st: 'ok', mkt, r, ahead: !!ahead, c: TCARD.build(r.inp, now) });
+        Object.assign(it, { st: 'ok', mkt, r, ahead: !!ahead, c: TCARD.build(r.inp, now), d: r.draft && TCARD.build(r.draft, now) });
       } catch (e) { it.st = 'fail'; }
       finally { if (live()) { rows(); if (!cur && it.st === 'ok' && it === items.find(x => x.st === 'ok')) show(it.code); } }
     };
     const q = [...items]; await Promise.all([0, 1, 2].map(async () => { while (q.length && live()) await one(q.shift()); }));
     if (!live()) return;
     const n = s => items.filter(x => x.st === s).length, t = new Date(Date.now() + 288e5).toISOString();
-    $('say').innerHTML = `${n('ok') ? `讀取時間 ${+t.slice(5, 7)}/${+t.slice(8, 10)} ${t.slice(11, 16)}。` : ''}${n('fail') ? `${n('fail')} 檔這次讀不到，沒有用舊資料代替。` : ''}代號只存在這台裝置。<br><button type="button" class="again" id="again">重新讀取</button>`;
+    const old = [...new Set(items.filter(x => x.st === 'ok' && x.r.wait && !x.c.pending).map(x => `${md(x.r.day)} 收盤的結果，${md(x.r.wait.day)} 的官方資料還沒公布`))];
+    $('say').innerHTML = `${old.length ? `<b style="color:#fcd34d">現在看到的是 ${old.map(esc).join('；')}。</b><br>` : ''}${n('ok') ? `讀取時間 ${+t.slice(5, 7)}/${+t.slice(8, 10)} ${t.slice(11, 16)}。` : ''}${n('fail') ? `${n('fail')} 檔這次讀不到，沒有用舊資料代替。` : ''}代號只存在這台裝置。<br><button type="button" class="again" id="again">重新讀取</button>`;
     $('again').onclick = () => load(codes);
   }
 
@@ -58,8 +62,8 @@
     $('rows').innerHTML = items.map(it => {
       const nm = `<span><b>${esc(it.r ? it.r.name : it.code)}</b><small>${it.r ? esc(it.code) : '&nbsp;'}</small></span>`;
       if (it.st !== 'ok') return `<div class="titem" style="cursor:default">${nm}<span class="st c-wait">${{ load: '讀取中…', none: '找不到這個代號', fail: '<i></i>讀不到資料' }[it.st]}</span><span></span></div>`;
-      const c = it.c, p = l => (l && !l.miss ? l.price : '－');
-      return `<button type="button" class="titem" data-code="${esc(it.code)}" aria-pressed="${it.code === cur}">${nm}<span class="st c-${c.chips.d1[1]}"><i></i>${esc(c.chips.d1[0])}<small>轉好 ${p(c.good)}・轉壞 ${p(c.bad)}</small></span><span class="px">${c.price ? esc(c.price.text) : '－'}<small>${c.price ? esc(c.price.at) + ' 收' : '待核'}</small></span></button>`;
+      const c = it.c, w = it.r.wait, d = !c.pending && it.d && !it.d.pending ? it.d : null, p = l => (l && !l.miss ? l.price : '－');
+      return `<button type="button" class="titem" data-code="${esc(it.code)}" aria-pressed="${it.code === cur}">${nm}<span class="st c-${c.chips.d1[1]}"><i></i>${esc(c.chips.d1[0])}<small>${c.pending ? esc(no60(c.headline)) : `轉好 ${p(c.good)}・轉壞 ${p(c.bad)}`}</small>${d ? `<small style="color:#fcd34d">${md(w.day)} 先試算：${esc(d.chips.d1[0])}（未確認）</small>` : ''}</span><span class="px">${c.price ? esc(c.price.text) : '－'}<small>${c.price ? esc(c.price.at) + ' 收' : '待核'}</small></span></button>`;
     }).join('');
   }
 
@@ -72,17 +76,18 @@
   function show(code) {
     const it = items.find(x => x.code === code && x.st === 'ok'); if (!it) return;
     cur = code; const c = view = it.c, r = it.r; rows(); $('main').classList.remove('hide'); $('more').classList.remove('hide');
-    const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}　<b>${esc(t)}</b></span>`, tone = c.chips.d1[1], md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
+    const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}　<b>${esc(t)}</b></span>`, tone = c.chips.d1[1], w = r.wait && !c.pending ? r.wait : null, t = w && it.d && !it.d.pending ? it.d : null, facts = c.facts.filter(f => !/^60 分鐘資料也?待核。$/.test(f));
     const src = [`最近一天（${md(r.day)}）用${it.mkt === 'otc' ? '櫃買中心' : '證交所'}公布的收盤${r.noTradeDay ? '，那天沒有成交' : r.match === true ? '，跟 Yahoo 相同' : r.match === false ? '，跟 Yahoo 不同，以官方為準' : ''}。`,
       r.late.length && `${r.late.map(md).join('、')} 有除權息或減資，還沒有官方參考價，所以先待核。`, r.jumps.length && `${r.jumps.map(md).join('、')} 的收盤一天差超過一成，又查不到除權息，資料可能有誤，所以待核。`, !it.ahead && '官方除權息預告這次讀不到，不能確定最近有沒有除權息，所以待核。'].filter(Boolean);
     $('card').className = 'box' + (c.risk ? ' t-risk' : tone === 'wait' ? ' t-wait' : '');
-    $('card').innerHTML = `<p class="lab"><b style="color:var(--text);font-size:18px">${esc(r.name)}</b>　${esc(code)}</p><div class="chips" style="margin-top:6px">${chip('日線', c.chips.d1)}${chip('60 分鐘', c.chips.h1)}</div>
-      <div class="head">${esc(c.headline)}</div>
+    $('card').innerHTML = `<p class="lab"><b style="color:var(--text);font-size:18px">${esc(r.name)}</b>　${esc(code)}</p><div class="chips" style="margin-top:6px">${chip('日線', c.chips.d1)}${chip('60 分鐘', ['這一版還沒開放', 'flat'])}</div>
+      <div class="head">${esc(no60(c.headline))}</div>
+      ${w ? `<div class="fake" style="margin:0 0 14px"><b>這是 ${md(r.day)} 收盤的結果，還沒算進 ${md(w.day)}。</b>${when(it.mkt)}，之後按「重新讀取」就會更新。${t ? `<br>先用 Yahoo 的 ${md(w.day)} 收盤 ${w.c} 元試算：<b>${t.chips.d1[0] === c.chips.d1[0] ? `還是「${esc(c.chips.d1[0])}」，沒有變` : `會變成「${esc(t.chips.d1[0])}」`}</b>。還沒跟官方核對，不算確認。` : ''}</div>` : ''}
       ${level('轉好', c.good)}
       ${c.price ? `<div class="lv now"><span class="k">最近收盤</span><span class="v">${esc(c.price.text)} 元</span><span class="m">${esc(c.price.note)}</span></div>` : ''}
       ${level('轉壞', c.bad)}
-      ${c.facts.length ? `<div class="facts">${c.facts.map(f => `<p>${esc(f)}</p>`).join('')}</div>` : ''}
-      <div class="time">${esc(c.time)}</div>
+      ${facts.length ? `<div class="facts">${facts.map(f => `<p>${esc(f)}</p>`).join('')}</div>` : ''}
+      <div class="time">${esc(no60(c.time).replace('今天的日線等更新', w ? `${md(w.day)} 的日線等官方公布` : '今天的日線等更新'))}</div>
       <div class="src">${src.map(x => `<p>${esc(x)}</p>`).join('')}</div>
       <p class="disc">⚠️ 僅供參考。價位是判讀條件，不代表一定成交，也不是買賣指示。</p>`;
     const ul = a => `<ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, m = c.more, st = a => ul(a.length ? a.map(e => `${e.at}　${e.text}${e.late ? `（${e.late}）` : ''}`) : ['這段期間沒有變化']);

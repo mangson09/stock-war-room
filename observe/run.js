@@ -31,6 +31,20 @@ async function get(k) {      // 最多三次；抓不到要記原因，不能當
   }
   o.done = tw(); return { o, j: null };
 }
+// 試跑「probe」：只看其他公開清單讀不讀得到、是哪一天的、有幾檔。不存內容
+async function probe() {
+  const ymd8 = T.replace(/-/g, ''), P = { openapi: URLS.tse, legacyAll: URLS.tseWeb, rwdAll: 'https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY_ALL?response=json', miIndex: `https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${ymd8}&type=ALLBUT0999&response=json`, miIndexOld: `https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&date=${ymd8}&type=ALLBUT0999`, tpexWeb: URLS.otcWeb };
+  const o = { date: T, at: tw(), src: {} };
+  for (const [k, u] of Object.entries(P)) {
+    const x = o.src[k] = { at: tw() };
+    try {
+      const r = await fetch(u, { headers: UA, signal: AbortSignal.timeout(45e3) }), t = await r.text();
+      Object.assign(x, { http: r.status, type: r.headers.get('content-type'), lastMod: r.headers.get('last-modified'), len: t.length, done: tw() });
+      try { const j = JSON.parse(t); x.keys = Object.keys(j).slice(0, 12); x.jdate = j.date; x.stat = j.stat; const tb = (j.tables || [j]).map(y => ({ title: String(y.title || '').slice(0, 40), fields: y.fields, rows: (y.data || []).length, stocks: (y.data || []).filter(a => /^[1-9]\d{3}$/.test(String(a[0]).trim())).length })).filter(y => y.stocks > 100); x.tables = tb; } catch (e) { const L = t.split('\n'); x.head = L[0].slice(0, 120); x.lines = L.length; x.stocks = L.filter(a => /^"?(=")?(\d{7}"?,"?)?[1-9]\d{3}"/.test(a)).length; x.dates = [...new Set((t.match(/^"?1\d{6}(?=")/gm) || []))].slice(0, 3); }
+    } catch (e) { x.err = e.name; x.done = tw(); }
+  }
+  fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(path.join(__dirname, 'output', 'probe-' + T + '.json'), JSON.stringify(o, null, 1)); return o;
+}
 const base = {}, snaps = [], runs = [];
 const out = { v: 1, date: T, mode: Q.mode, code: process.env.CAND_SHA || '', started: tw(), runCreated: process.env.RUN_CREATED ? tw(Date.parse(process.env.RUN_CREATED)) : '', rounds: runs };
 async function round(plan) {
@@ -82,14 +96,15 @@ function finish() {      // 每一輪都用「到目前為止最後一份當天�
   };
 }
 function save(msg) {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(out, null, 1));
+  fs.mkdirSync(path.dirname(FILE), { recursive: true }); if (Q.mode !== 'probe') fs.writeFileSync(FILE, JSON.stringify(out, null, 1));
   if (!process.env.GITHUB_ACTIONS) return;
   const g = (...a) => spawnSync('git', a, { cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 60e3 }).status === 0, b = process.env.GITHUB_REF_NAME;
-  g('add', FILE); g('commit', '-m', `唯讀觀測 ${T} ${msg}`);
+  g('add', 'observe/output'); g('commit', '-m', `唯讀觀測 ${T} ${msg}`);
   for (let i = 0; i < 3 && !g('push', 'origin', 'HEAD:' + b); i++) g('pull', '--rebase', 'origin', b);
 }
 const PLAN = DRY ? ['試跑1', '試跑2'] : ['14:35', '14:40', '14:45', '14:50', '14:55', '15:00', '15:05', '15:10', '15:15', '15:20', '15:30', '15:40', '15:50', '16:00', '16:10', '16:20', '16:30'];
 (async () => {
+  if (Q.mode === 'probe') { await probe(); save('來源檢查'); return; }
   if (!DRY && twDay() !== T) { console.log('日期不對，不跑'); process.exitCode = 1; return; }
   for (const p of PLAN) {
     if (!DRY) {

@@ -241,7 +241,7 @@ for (const sc of X.SCENES.slice(0, 6)) { const m = X.build(sc), c = A.diagnose(F
       if (EV.stable(u.reg) !== EV.stable(u2.reg)) diff++; Object.values(u.reg.rounds).forEach(v => { const e = v.log[v.log.length - 1]; if (v.state === '結束' && !(e.by && (e.by.bar || (e.by.event && e.by.event.length)))) loose++; });
     });
   }
-  ok('RND', `亂序 ${checks} 次：與到達排列無關`, order === 0, order); ok('RND', `拿掉未來紀錄 ${checks} 次：整張卡相同`, future === 0, future); ok('RND', `警戒亮著 ${litN} 次：沒有無故消失；逐輪對照身分、世代、狀態、理由都相同；結案都寫得出依據`, gone === 0 && diff === 0 && loose === 0 && litN > checks / 4, [gone, diff, loose].join());
+  ok('RND', '亂序：與到達排列無關', order === 0, `${checks} 次，不同 ${order}`); ok('RND', '拿掉未來紀錄：整張卡相同', future === 0, `${checks} 次，不同 ${future}`); ok('RND', '警戒亮著：沒有無故消失；逐輪對照身分、世代、狀態、理由都相同；結案都寫得出依據', gone === 0 && diff === 0 && loose === 0 && litN > checks / 4, `亮著 ${litN} 次，${[gone, diff, loose].join()}`);
 }
 
 // ── 暖機：三個起算日，目前狀態相同 ──

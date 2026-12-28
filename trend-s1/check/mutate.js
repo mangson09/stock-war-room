@@ -185,7 +185,7 @@ const M = [
   ['ZH1 空太久照算（原 90 秒，30zj 起 30 秒）', 'check/soak.js', 'if (Math.max(dw, dm) >= GAP)', 'if (false)'],
   ['ZH1 剛好到界線不算中斷（原 90 秒，30zj 起 30 秒）', 'check/soak.js', '>= GAP', '> GAP'],
   ['ZH1 時鐘倒退照算', 'check/soak.js', 'if (dw < 0 || dm < 0)', 'if (false)'],
-  ['ZH1 算完以後不看時鐘', 'check/soak.js', 'if (!look()) break;', ''],
+  ['ZH1 算完以後不看時鐘', 'check/soak.js', 'still = look();', 'still = true;'],
   ['ZH1 等待回來不看時鐘', 'check/soak.js', 'if (look()) { gap', '{ gap'],
   ['ZH1 中斷也當通過', 'check/soak.js', "gap || short.length ? 'incomplete'", "short.length ? 'incomplete'"],
   ['ZH1 份量不足也當通過', 'check/soak.js', "gap || short.length ? 'incomplete'", "gap ? 'incomplete'"],
@@ -195,7 +195,7 @@ const M = [
   ['ZH1 不檢查每段取樣', 'check/soak.js', 'if (lack.length)', 'if (false)'],
   ['ZH1 沒開記憶體回收也收', 'check/soak.js', 'if (p.full && !o.gc)', 'if (false)'],
   ['ZH1 不檢查實際經過時間', 'check/soak.js', 'if (o.ran.mono < p.total ||', 'if (false && o.ran.mono < p.total &&'],
-  ['ZH1 記憶體上升不管', 'check/soak.js', 'if (!gap && !fail && r && r.up)', 'if (false)'],
+  ['ZH1 記憶體上升不管', 'check/soak.js', 'if (slots.length === p.slots && !fail && r && r.up)', 'if (false)'],
   ['ZH1 連續超過 5 秒不停', 'check/soak.js', 'if (++row >= 3)', 'if (++row >= 1e9)'],
   ['ZH1 答案不同不管', 'check/soak.js', 'else if (v !== first[k])', 'else if (false)'],
   ['ZH1 被中止也當通過', 'check/soak.js', "(env.stopped && env.stopped() ? '被外面中止' : '')", "''"],
@@ -216,9 +216,9 @@ const M = [
   ['ZH2 一處都沒跑也退出 0', 'check/mutate.js', 'process.exitCode = 2; return;', 'return;'],
   ['ZH2 有中斷也提早停', 'check/mutate.js', 'if (m && G.hits(t, book ? G.BOOKISH : []).length) break;', 'if (m && G.named(t, book ? G.BOOKISH : []).length) break;'],
   // ── 30zj 驗收工具第二輪 ──
-  ['ZJ1 界線放回 90 秒，又不看閒置', 'check/soak.js', 'GAP = 30000', 'GAP = 90000', ['check/soak.js', 'gap = idle(p, last, t.mono());', ''], ['check/soak.js', 'if (rests.length) bad', 'if (false) bad']],
-  ['ZJ1 兩處都不看閒置', 'check/soak.js', 'gap = idle(p, last, t.mono());', '', ['check/soak.js', 'if (rests.length) bad', 'if (false) bad']],
-  ['ZJ1 只在跑完才看閒置，當場不停', 'check/soak.js', 'gap = idle(p, last, t.mono());', ''],
+  ['ZJ1 界線放回 90 秒，又不看閒置', 'check/soak.js', 'GAP = 30000', 'GAP = 90000', ['check/soak.js', 'gap = idle(p, last, t.mono()); if (!gap) sample();', 'sample();'], ['check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', 'if (slots.length > c) look();'], ['check/soak.js', 'if (rests.length) bad', 'if (false) bad']],
+  ['ZJ1 兩處都不看閒置', 'check/soak.js', 'gap = idle(p, last, t.mono()); if (!gap) sample();', 'sample();', ['check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', 'if (slots.length > c) look();'], ['check/soak.js', 'if (rests.length) bad', 'if (false) bad']],
+  ['ZJ1 只在跑完才看閒置，當場不停', 'check/soak.js', 'gap = idle(p, last, t.mono()); if (!gap) sample();', 'sample();', ['check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', 'if (slots.length > c) look();']],
   ['ZJ1 跑完不再獨立看閒置', 'check/soak.js', 'if (rests.length) bad', 'if (false) bad'],
   ['ZJ1 連算閒置放寬到 10 秒', 'check/soak.js', 'HOLE = 5000', 'HOLE = 10000'],
   ['ZJ1 常態閒置放寬到 20 秒', 'check/soak.js', 'REST = 10000', 'REST = 20000'],
@@ -251,6 +251,56 @@ const M = [
   ['ZJ4 同一支有中斷也算抓到', 'check/gauge.js', 'const cut = t => t.cuts > 0 ||', 'const cut = t =>'],
   ['ZJ4 沒跑滿也算抓到', 'check/gauge.js', '|| !t.full || !!t.signal', '|| !t.done || !!t.signal'],
   ['ZJ4 suite.js 不完整也退出 0', 'check/suite.js', 'process.exitCode = bad.length ? 1 : 0;', ''],
+  // ── 30zl 驗收工具第三輪 ──
+  ['ZL1 一次算太慢不管（兩處）', 'check/soak.js', 'if (ms >= LONG) gap =', 'if (false) gap =', ['check/soak.js', 'if (c.top >= LONG)', 'if (false)']],
+  ['ZL1 一次太慢只在跑完才看', 'check/soak.js', 'if (ms >= LONG) gap =', 'if (false) gap ='],
+  ['ZL1 跑完不再獨立看單次太慢', 'check/soak.js', 'if (c.top >= LONG)', 'if (false)'],
+  ['ZL1 單次放寬到 30 秒', 'check/soak.js', 'LONG = 15000', 'LONG = 30000'],
+  ['ZL1 剛好 15 秒放行', 'check/soak.js', 'if (ms >= LONG)', 'if (ms > LONG)', ['check/soak.js', 'c.top >= LONG', 'c.top > LONG']],
+  ['ZL1 累積太慢不管（兩處）', 'check/soak.js', 'else if (extra > SPARE)', 'else if (false)', ['check/soak.js', 'if (c.sum > SPARE)', 'if (false)']],
+  ['ZL1 累積太慢只在跑完才看', 'check/soak.js', 'else if (extra > SPARE)', 'else if (false)'],
+  ['ZL1 跑完不再獨立看累積', 'check/soak.js', 'if (c.sum > SPARE)', 'if (false)'],
+  ['ZL1 累積放寬到 30 秒', 'check/soak.js', 'SPARE = 10000', 'SPARE = 30000'],
+  ['ZL1 累積跨輪加在一起', 'check/soak.js', 'if (c !== turn) {', 'if (false) {'],
+  ['ZL1 累積剛好 10 秒也擋', 'check/soak.js', 'else if (extra > SPARE)', 'else if (extra >= SPARE)'],
+  ['ZL1 算到一半中斷就不看答案', 'check/soak.js', 'if (err) fail =', 'if (!still) break; if (err) fail ='],
+  ['ZL1 有太慢或中斷就蓋掉失敗', 'check/soak.js', "const state = fail ? 'fail' : gap", "const state = fail && !gap ? 'fail' : gap"],
+  ['ZL2 取樣以後、定案以前都不再看', 'check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', '', ['check/soak.js', 'if (!gap) { await env.nap(0); look(); }', '']],
+  ['ZL2 取樣以後不馬上看', 'check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', ''],
+  ['ZL2 定案以前不再看', 'check/soak.js', 'if (!gap) { await env.nap(0); look(); }', ''],
+  ['ZL2 取樣花的時間不算閒置', 'check/soak.js', 'if (slots.length > c && look()) gap = idle(p, last, t.mono());', 'if (slots.length > c && look()) last = t.mono();'],
+  ['ZL2 記憶體上升又被中止就降級', 'check/soak.js', 'if (slots.length === p.slots && !fail', 'if (!gap && !fail'],
+  ['ZL2 離開前不看中止', 'check/long-run.js', "if (stop && o.state === 'pass')", 'if (false)'],
+  ['ZL2 定案後不等訊號就離開', 'check/long-run.js', 'await turn(0); done = o;', 'done = o;'],
+  ['ZL2 還沒離開就先寫通過', 'check/soak.js', '`規則都符合（', '`規則都符合，通過（'],
+  ['ZL2 不寫結束紀錄', 'check/long-run.js', 'console.log(`結束紀錄', 'String(`結束紀錄'],
+  ['ZL2 核對不看訊號', 'check/long-go.js', 'if (o.signal) bad', 'if (false) bad'],
+  ['ZL2 核對不看外面中止', 'check/long-go.js', 'if (o.stopped) bad', 'if (false) bad'],
+  ['ZL2 核對不看對方收過中止', 'check/long-go.js', 'if (r.stopped) bad', 'if (false) bad'],
+  ['ZL2 有兩筆結束紀錄也行', 'check/long-go.js', 'recs.length !== 1', '!recs.length'],
+  ['ZL2 結束紀錄後面還有字也行', 'check/long-go.js', 'else if (!lines[lines.length - 1].startsWith(HEAD))', 'else if (false)'],
+  ['ZL2 結束紀錄沒寫完整也行', 'check/long-go.js', "else if (!o.text.endsWith('\\n'))", 'else if (false)'],
+  ['ZL2 別次的結束紀錄也收', 'check/long-go.js', 'if (r.id !== o.id)', 'if (false)'],
+  ['ZL2 分鐘數不同也收', 'check/long-go.js', 'if (r.minutes !== o.minutes)', 'if (false)'],
+  ['ZL2 退出碼對不上也收', 'check/long-go.js', 'if (r.code !== o.code)', 'if (false)'],
+  ['ZL2 紀錄寫未完成也收', 'check/long-go.js', "if (r.state !== 'pass' || r.code !== 0)", 'if (false)'],
+  ['ZL2 逐次紀錄少了也收', 'check/long-go.js', 'if (hits.length !== r.runs)', 'if (false)'],
+  ['ZL2 取樣段數不對也收', 'check/long-go.js', 'if (slots.some((x, i) => x.slot !== i + 1) || slots.length !== r.slots)', 'if (false)'],
+  ['ZL2 不拿逐次紀錄重算', 'check/long-go.js', 'bad.push(...enough(', 'void (enough('],
+  ['ZL2 重算不看記憶體', 'check/long-go.js', 'if (m && m.up)', 'if (false)'],
+  ['ZL2 舊的輸出檔照樣寫', 'check/long-go.js', 'if (fs.existsSync(f)) quit(', 'if (false) quit(', ['check/long-go.js', "fs.openSync(file, 'wx')", "fs.openSync(file, 'w')"]],
+  ['ZL2 long-go.js 一律退出 0', 'check/long-go.js', 'process.exitCode = v.code;', 'process.exitCode = 0;'],
+  ['ZL3 完全不對名單', 'check/gauge.js', 'flaws.push(...roll(list, ROSTER[file] || []));', ''],
+  ['ZL3 名單上沒有的也收', 'check/gauge.js', 'if (odd.length) bad.push(', 'if (false) bad.push('],
+  ['ZL3 重複的也收', 'check/gauge.js', 'if (twice.length) bad.push(', 'if (false) bad.push('],
+  ['ZL3 少了也收', 'check/gauge.js', 'if (lack.length) bad.push(', 'if (false) bad.push('],
+  ['ZL3 順序不同也收', 'check/gauge.js', 'if (!bad.length && keys.some((k, i) => k !== want[i]))', 'if (false)'],
+  ['ZL3 只對編號、不對文字', 'check/gauge.js', 'key: `${m[2]}　${m[3]}`', "key: (Object.values(ROSTER).flat().find(x => x.startsWith(`${m[2]}　`)) || m[2])"],
+  ['ZL3 細節也當成身分', 'check/gauge.js', '(.+?)(?:　→ .*)?$/, brief', '(.+)$/, brief'],
+  ['ZL3 原測試不逐條核對', 'check/old.js', 'bad = roll(l, ', 'bad = [].concat() || roll(l, '],
+  ['ZL3 原測試不看退出碼', 'check/old.js', 'if (code !== 0)', 'if (false)'],
+  ['ZL3 原測試不看結尾摘要', 'check/old.js', 'if (end !== `通過', 'if (false && end !== `通過'],
+  ['ZL3 原測試有沒過的也行', 'check/old.js', 'if (no.length)', 'if (false)'],
   // ── 頁面 ──
   ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
   ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
@@ -263,7 +313,7 @@ const M = [
 ];
 const G = require('./gauge.js');
 const run = (file, tmp, args) => new Promise(r => { let out = '', end = false; const fin = o => { if (!end) { end = true; r({ out, ...o }); } }, p = spawn(process.execPath, [path.join(__dirname, file), ...args, '--all'], { env: { ...process.env, S1DIR: tmp, S1CHECK: path.join(tmp, 'check') } }); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('error', e => fin({ c: null, fault: e.message })); p.on('close', (c, signal) => fin({ c, signal })); });
-const PAGE = /^頁面/, TOOLS = ['soak.js', 'gauge.js', 'long-run.js', 'mutate.js', 'suite.js', 'test-min.js', 'square.js'], pkg = [dir, __dirname].flatMap(d => fs.readdirSync(d).filter(f => /\.(js|html)$/.test(f)).sort().map(f => fs.readFileSync(path.join(d, f)))), code = pkg.reduce((h, b) => h.update(b), require('crypto').createHash('sha256')).digest('hex');
+const PAGE = /^頁面/, TOOLS = ['soak.js', 'gauge.js', 'roster.js', 'long-run.js', 'long-go.js', 'old.js', 'roster-old.js', 'mutate.js', 'suite.js', 'test-min.js', 'square.js'], pkg = [dir, __dirname].flatMap(d => fs.readdirSync(d).filter(f => /\.(js|html)$/.test(f)).sort().map(f => fs.readFileSync(path.join(d, f)))), code = pkg.reduce((h, b) => h.update(b), require('crypto').createHash('sha256')).digest('hex');
 // m 是 null：沒改的對照，每一支都要跑
 const one = async (m, page) => {
   const [name, ...first] = m || ['未改'], edits = first.length ? [first.slice(0, 3), ...first.slice(3)] : [], home = fs.mkdtempSync(path.join(os.tmpdir(), 's1-')), tmp = path.join(home, 'trend-s1'), tidy = o => { fs.rmSync(home, { recursive: true, force: true }); return o; };
@@ -272,7 +322,7 @@ const one = async (m, page) => {
   // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到。產生不出來就記原因，跟帳有關的斷言不採用
   let book = ''; if (edits.some(e => !e[0].startsWith('check/'))) { const b = await run('make-book.js', tmp, []); if (b.c === 0 && /const BOOK = \{\n[\s\S]*\n  \};/.test(b.out)) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); else book = b.fault || (b.out.match(/^\S*Error.*$/m) || [])[0] || `退出 ${b.signal || b.c}`; }
   // 先跑跟這一處同一輪的測試；有一支完整、零中斷、斷言抓到，就不必再跑其他的。沒抓到才全部跑完
-  const own = { ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
+  const own = { ZL: 'test-zl.js', ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js --quick' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
   // 有單獨核對的（ZFS、ZD5A、ZD5B）排最前面
   const rank = f => (f === own ? 1 : f === `test-min.js ${name.split(' ')[0]}` ? 2 : 0), list = page ? G.PAGE : G.CORE.slice().sort((a, b) => rank(b) - rank(a));
   for (const file of list) { const [f, ...a] = file.split(' '), t = G.read(file, await run(f, tmp, a)); tests.push(t); if (m && G.hits(t, book ? G.BOOKISH : []).length) break; }

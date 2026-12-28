@@ -127,13 +127,14 @@ def settle(st, P, tr, five):
         e = cal.index(c['D0']) + 1
         if e > last or not c['gate']: c['done'] = not c['gate']; c.setdefault('buys', []); continue
         if not c.get('buys'):
-            free = N - sum(1 for _, s in busy if s is None or s > cal[e]); held = {k for k, s in busy if s is None or s > cal[e]}; c['buys'] = []; c['skipped'] = []
-            for x in c['list']:
+            free = N - sum(1 for _, s in busy if s is None or s > cal[e]); held = {k for k, s in busy if s is None or s > cal[e]}; c['buys'] = []; c['skipped'] = []; seen = 0      # seen：扣掉已持有後的順位；超過空位數的就是開盤後才遞補
+            for rk, x in enumerate(c['list'], 1):
                 if len(c['buys']) >= free: break
                 j = P.at.get(x['code'])
                 why = '已持有' if x['code'] in held else '沒有開盤價' if j is None or not P.O[e, j] > 0 else '開盤漲停，買不到' if limit_up(1 + P.G[e, j], 1) else None
-                if why: c['skipped'].append(dict(code=x['code'], name=x['name'], why=why)); continue
-                c['buys'].append(dict(code=x['code'], name=x['name'], buy_date=cal[e], open=float(P.RO[e, j]), gap=round(float(P.G[e, j]), 4), sell_date=None))
+                seen += why != '已持有'
+                if why: c['skipped'].append(dict(rank=rk, code=x['code'], name=x['name'], why=why)); continue
+                c['buys'].append(dict(rank=rk, filled=seen > free, code=x['code'], name=x['name'], buy_date=cal[e], open=float(P.RO[e, j]), gap=round(float(P.G[e, j]), 4), sell_date=None))
             c['buy_date'] = cal[e]
         for b in c['buys']:
             j = P.at.get(b['code'])
@@ -160,9 +161,10 @@ def report(st):
     for c in reversed(st['cohorts']):
         L += [f"## {c['month']} 營收{'（測試，不計入成績）' if c.get('test') else ''}", '', f"名單產生：{c['frozen_at']}；大盤條件：{'過' if c['gate'] else '沒過，這批不買'}；合格 {c['qualified']} 檔", '']
         if c.get('buys'):
-            L += ['| 代號 | 名稱 | 買進日 | 開盤價 | 開盤跳空 | 前 5 分鐘均價比開盤 | 賣出日 | 報酬（未賣為目前） | 晚一天買 |', '|---|---|---|---|---|---|---|---|---|'] + [f"| {b['code']} | {b['name']} | {b['buy_date']} | {b['open']:.2f} | {p(b['gap'])} | {p(b.get('first5_gap'))} | {b['sell_date'] or '持有中'} | {p(b.get('ret', b.get('now')))} | {p(b.get('late_ret'))} |" for b in c['buys']]
+            L += ['| 順位 | 代號 | 名稱 | 買進日 | 開盤價 | 開盤跳空 | 前 5 分鐘均價比開盤 | 賣出日 | 報酬（未賣為目前） | 晚一天買 |', '|---|---|---|---|---|---|---|---|---|---|'] + [f"| {b.get('rank', '')}{'（遞補）' if b.get('filled') else ''} | {b['code']} | {b['name']} | {b['buy_date']} | {b['open']:.2f} | {p(b['gap'])} | {p(b.get('first5_gap'))} | {b['sell_date'] or '持有中'} | {p(b.get('ret', b.get('now')))} | {p(b.get('late_ret'))} |" for b in c['buys']]
             if c.get('skipped'): L += ['', '買不到或跳過：' + '、'.join(f"{s['code']} {s['name']}（{s['why']}）" for s in c['skipped'])]
         elif c['gate']: L += ['等開盤後記錄。名單前 10 名：' + '、'.join(f"{x['code']} {x['name']}" for x in c['list'][:N])]
+        if c.get('buys') and all('ret' in b for b in c['buys']): L += ['', f"全部 10 檔位置平均：遞補版 {p(sum(b['ret'] for b in c['buys']) / N)}；不遞補（買不到就空著）{p(sum(b['ret'] for b in c['buys'] if not b.get('filled')) / N)}"]
         L += ['', f"同期間大盤 {p(c.get('bench'))}；晚一天 {p(c.get('late_bench'))}", '']
     return '\n'.join(L)
 

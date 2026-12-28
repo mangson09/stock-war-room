@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-28-c7';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-28-e1';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -207,7 +207,7 @@
       const T = root.STATES, at = tradeAt(m), v = T.tradedOf(m.v), p = T.realPos(m.z), odd = (p == null && !T.noVal(m.z)) || (v === false && !T.noVal(m.z)), real = String(m.ts) === '1' || odd || (at && !T.inSession(at, closeMs(at))) ? null : p, range = !(T.noVal(m.h) && T.noVal(m.l));
       const traded = real != null || v === true, fin = real != null && v === true && !!at && T.closeOk(at, closeMs(at)), trd = !at || odd ? undefined : real != null ? true : v === false && range ? undefined : v, bid = real == null;
       const z = bid ? T.realPos(String(m.b || '').split('_')[0]) : real;   // 剛好沒成交時用買價
-      if (z != null) out[m.c] = { z, bid, traded, trd, fin, y: T.realPos(m.y), u: T.realPos(m.u), w: T.realPos(m.w), t: at };
+      if (z != null) out[m.c] = { z, bid, traded, trd, fin, y: T.realPos(m.y), u: T.realPos(m.u), w: T.realPos(m.w), h: T.realPos(m.h), l: T.realPos(m.l), t: at };
     }
     return out;
   }
@@ -289,4 +289,5 @@
 
   root.WAR = { PAGE_VER, stateOf, scanGaps, daysText, coverNote, health, healthHtml, mergedVer, closeWord, dueState, dueMaybe, brokeTxt, stopNote, renderNav, worker, getKey, setKey, api, call, NO_BUY, canBuy, radarSafe, tick, px, idx, pct, money, sharesTxt, esc, md, todayYmd, swingCfg, setSwingCfg, swingSize, cashLeft, livePrices, quoteDoubt, closedToday, pushNote, exRatio, liveStop, needCheck, heldDays, marketOpen, stats };
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', renderNav);
+  root.WAR.now = clock;      // 用 Worker 校正過的時間（today.js 用）
 })(typeof window !== 'undefined' ? window : globalThis);

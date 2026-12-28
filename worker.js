@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-28-c7';
+const VERSION = '2026-12-28-e1';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -1835,7 +1835,10 @@ async function radarKick(env, now, J = NOJ) {
 //   最低 ≤ 停損 → 提醒「規則看收盤，先不賣」
 //   10:00、11:00、12:00、13:00 每根 1 小時 K 收完：停損看 1 小時收盤的，用「那一根已收完的 K 棒」的收盤價判斷；查不到就說待核
 //   13:32 收盤後：一則總結（每檔收盤 vs 保留線、停損）
-const ORDERS_MAX_AGE_DAYS = 4;   // 表超過 4 天沒更新就不推（避免用很舊的價位）
+const ORDERS_MAX_AGE_DAYS = 4;   // 表超過 4 天沒更新就不推（避免用很舊的價位）。today.js 的 MAX_AGE 要一樣（測試會比對）
+const OLD_AGAIN_DAYS = 7;        // 同一張過期的表，隔幾天再講一次
+// 這張表最晚哪一個平日還會提醒（跟 today.js 的 lastDay 同一套）。沒有休市表，所以只看平日
+function lastTableDay(date) { let t = Date.parse(date) + ORDERS_MAX_AGE_DAYS * 86400000; while ([0, 6].includes(new Date(t).getUTCDay())) t -= 86400000; return new Date(t).toISOString().slice(0, 10); }
 async function ordersApi(request, env, cors) {
   const res = (o, status = 200) => jsonRes(cors, o, status);
   const no = await guard(request, env, cors);
@@ -2084,17 +2087,23 @@ async function ordersWatch(env, now, J = NOJ) {
   const say = v => (v == null ? '現在沒有成交價' : `現價 ${px(v)}`);
 
   const R = await refRead(env, now), halts = await haltSet(env, now);
-  // 過期的表：以前是安靜地不提醒，現在要講。只在看到今天有開盤時講，過期很久的只有星期一講
-  //   價位不能再照做，但現在的成交價低於表上的停損價時，還是請你核對
+  // 過期的表：只在看到今天有開盤時講。同一張表講一次，之後每 7 天再講一次，不會每天吵（首頁和處理帳頁會一直寫著）
+  //   價位不能再照做，但現在的成交價低於表上的停損價時，還是請你核對：同一分鐘的併成一則，每檔每次循環只講一次
   if (expired) {
     if (src !== 'open') return;
-    const n = (Date.parse(today) - Date.parse(o.date)) / 86400000;
-    if (n <= 14 || T.dow === 1) fire('old', `🟡【處理帳・掛單表過期】${tableAge(o, R, today)}。\n超過 ${ORDERS_MAX_AGE_DAYS} 天就不會照這張表提醒第一批、第二批和停損。\n請重新算好掛單價，到處理帳頁按「存到 Worker」。還沒更新之前，請自己看券商 App。\n${DISCLAIMER}`, { ev: rt });
-    for (const row of o.rows) {
-      const lv = live[row.code] || {}, D = refDoubt(refRow(row, o), lv, R, today);
-      if (row.stop && lv.z != null && !quoteDoubt(lv.t, rt) && lv.z < row.stop) fire(`${row.code}:rchk:${row.stop}`, `🟠【處理帳・請先核對】${row.name} ${row.code} 現價 ${px(lv.z)}，低於過期掛單表的停損價 ${px(row.stop)}。\n${D.why ? D.why + '\n' : ''}表是 ${o.date.slice(5).replace('-', '/')} 的，價位可能已經不適用。請到券商 App 核對，再自己決定。\n${DISCLAIMER}`, { ev: lv.t });
+    const mark = `${o.date}/${o.set || ''}`, was = await env.KV.get('ordersOld', 'json').catch(() => null), same = was && was.mark === mark && realDay(was.day) && was.day <= today && (Date.parse(today) - Date.parse(was.day)) / 86400000 < OLD_AGAIN_DAYS;
+    const rec = same ? { mark, day: was.day, low: Array.isArray(was.low) ? was.low : [] } : { mark, day: null, low: [] };
+    if (!same) fire('old', `🟡【處理帳・掛單表過期，提醒已經停了】${tableAge(o, R, today)}。\n超過 ${ORDERS_MAX_AGE_DAYS} 天，第一批、第二批、停損的提醒和 13:32 收盤對照都停了。監控股的翻多、翻空提醒照常。\n要恢復：重新算好掛單價，到處理帳頁按「存到 Worker」。還沒更新之前，請自己看券商 App。\n這張表 ${OLD_AGAIN_DAYS} 天內不再重複提醒，首頁會一直寫著。\n${DISCLAIMER}`, { ev: rt });
+    const under = o.rows.filter(r => { const lv = live[r.code] || {}; return r.stop && !rec.low.includes(r.code) && lv.z != null && !quoteDoubt(lv.t, rt) && lv.z < r.stop; });
+    for (const [k, codes] of missGroups('rchk', under.map(r => r.code), [...Object.keys(fired), ...Object.keys((fired.tr && fired.tr.k) || {})])) {
+      const L = codes.map(c => under.find(r => r.code === c)).map(r => { const lv = live[r.code], D = refDoubt(refRow(r, o), lv, R, today); return `・${r.name} ${r.code} 現價 ${px(lv.z)}，低於過期掛單表的停損價 ${px(r.stop)}${D.why ? '。' + D.why : ''}`; });
+      fire(k, `🟠【處理帳・請先核對】\n${L.join('\n')}\n表是 ${o.date.slice(5).replace('-', '/')} 的，價位可能已經不適用。請到券商 App 核對，再自己決定。\n${DISCLAIMER}`, { ev: rt });
     }
-    return deliver(env, 'ordersFired', fired, msgs, today, { before, now, why: () => '條件已經不成立' });
+    await deliver(env, 'ordersFired', fired, msgs, today, { before, now, why: () => '條件已經不成立' });
+    // 確定送到的才記下來。這一筆寫不進去，最多是明天再講一次
+    const low = [...new Set([...rec.low, ...Object.keys(fired).filter(k => k.startsWith('rchk:') && fired[k] === today).flatMap(k => k.slice(5).split('+'))])], day = same ? rec.day : fired.old === today ? today : null;
+    if (day && (!same || low.length !== rec.low.length)) await putKV(env, 'ordersOld', JSON.stringify({ mark, day, low })).catch(e => console.log('過期提醒的紀錄寫不進去', errKind(e)));
+    return;
   }
 
   // 從備份還原、還沒重新確認的表：舊價位可能早就碰過，不給動作。只在現在的成交價低於停損時提醒核對
@@ -2246,7 +2255,9 @@ async function ordersWatch(env, now, J = NOJ) {
       L.push(`・${row.name} ${row.code} 收 ${px(lv.z)}${lv.y ? `（${((lv.z / lv.y - 1) * 100).toFixed(1)}%）` : ''}｜${t.join('｜')}`);
     }
     if (src === 'unknown') L.push(MAYBE_HOLIDAY);
-    L.push('明天的掛單價要重算：新表貼到處理帳頁的「📌 掛單價推播」。', DISCLAIMER);
+    const end = lastTableDay(o.date), last = today >= end;
+    if (last) L.splice(1, 0, '⏰ 這張掛單表只用到今天。沒有存新表的話，下一個交易日起，到價和停損都不會提醒。');
+    L.push(`${last ? '' : `這張表最晚用到 ${end.slice(5).replace('-', '/')}。`}明天的掛單價要重算：新表貼到處理帳頁的「📌 掛單價推播」。`, DISCLAIMER);
     msgs.push(['sum', L.join('\n'), { ev: rt, doubt: checkText(`處理帳收盤對照 ${today.slice(5).replace('-', '/')}`, C, '處理帳頁') }]);
   }
   await deliver(env, 'ordersFired', fired, msgs, today, { before, now, why: k => {

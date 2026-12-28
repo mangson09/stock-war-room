@@ -105,6 +105,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 .risk-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .risk-form label { display: flex; flex-direction: column; font-size: 12px; color: var(--text2); }
 .risk-form input { width: 120px; margin: 2px 0 0; }
+#war-nav { display: flex; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } .plan-row { grid-template-columns: 58px 1fr; } }
 </style>
 </head>
@@ -127,6 +128,8 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 </header>
 
 <div class="container">
+
+  <div id="orders-top"></div>
 
   <div class="notice" style="border-color:var(--short);font-size:13px;">
     <b>📦 處理帳（舊持股）：不加碼、不開新倉，不佔波段帳的 8 格。</b><br>
@@ -206,6 +209,7 @@ table.log th { color: var(--text3); font-weight: 500; background: var(--bg2); }
 <script src="risk.js"></script>
 <script src="states.js"></script>
 <script src="war.js"></script>
+<script src="today.js"></script>
 <script>
 // ══════════════════════════════════════════════
 // 設定
@@ -789,13 +793,17 @@ function tableOld(o) {
   return !(o.rows || []).length ? '' : n > 4 ? `⚠ 這張表已經過了 ${n} 天，第一批、第二批和停損都不會照表提醒，請重新算好再存。` : n > 0 ? `這張表過了 ${n} 天（超過 4 天就停止提醒）。` : '';
 }
 let ORDERS_SEEN;     // 畫面上這份表的存檔時間。沒讀到就沒有，Worker 不會讓你用空白表清掉
+// 頁面最上面講掛單表還有沒有效。開著不關、過了一天也會自己變
+let ORDERS_NOW = null;
+function showTop(o) { ORDERS_NOW = o; document.getElementById('orders-top').innerHTML = o ? TODAY.tableBanner(o, WAR.todayYmd()) : ''; }
+setInterval(() => showTop(ORDERS_NOW), 60000);
 async function loadOrders() {
   const st = document.getElementById('orders-status');
   try {
     const o = await ordersCall();
     ORDERS_SEEN = o.set || '';
     if (o.rows && o.rows.length) document.getElementById('orders-text').value = ordersToText(o);
-    showNeed(o);
+    showNeed(o); showTop(o);
     st.textContent = o.chk === 'safe' ? '⚠ 戰情室在安全模式：這份表只能看，所有價位都不會提醒' : o.chk ? `⚠ 這份表是從備份還原的，還沒確認，第一批、第二批都不會提醒。請看過每個價位，再按「存到 Worker」` : o.set ? `${tableOld(o)}目前的表：${o.date}（${new Date(o.set).toLocaleString('zh-TW', { hour12: false })} 存的）` : '目前是空白的表（0 檔）';
   } catch (e) { st.textContent = '⚠ ' + e.message; }
 }
@@ -810,7 +818,7 @@ async function saveOrders() {
   try {
     const rows = parseOrders(document.getElementById('orders-text').value);
     const o = await ordersCall({ date: WAR.todayYmd(), rows, base: ORDERS_SEEN, conv: [...document.querySelectorAll('.orders-conv:checked')].map(x => ({ code: x.dataset.code, d: x.dataset.d, ref: Number(x.dataset.ref) })) });
-    showNeed(o);
+    showNeed(o); showTop(o);
     ORDERS_SEEN = o.set || '';
     document.getElementById('orders-text').value = ordersToText(o);
     st.textContent = `✅ 已存 ${o.rows.length} 檔，盤中碰到價位會推播`;

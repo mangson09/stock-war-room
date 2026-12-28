@@ -19,9 +19,13 @@
 
 <div class="container">
   <div class="notice warn">⚠️ <b>免責聲明：</b>本頁所有名單、價位和提醒都是照規則自動計算的技術面參考，不構成投資建議。買賣決定和風險由你自己負責。</div>
+  <h2>👉 今天的結論</h2>
+  <div id="today"></div>
   <div id="status"></div>
   <div id="health"></div>
   <div id="regime"></div>
+
+  <h2 style="margin-top:34px">📂 下面是細節 <span class="sub">上面看得懂就可以不用往下看</span></h2>
 
   <h2>📡 總經雷達・綜合判斷 <span class="sub" id="radar-sub"></span></h2>
   <div id="radar"></div>
@@ -40,6 +44,7 @@
 <script src="risk.js"></script>
 <script src="states.js"></script>
 <script src="war.js"></script>
+<script src="today.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const W = WAR;
@@ -59,8 +64,32 @@ function renderHealth() {
   $('health').innerHTML = W.healthHtml(h);
   if (open !== null && h.level === 'ok' && HL === 'ok') $('health-box').open = open;      // 一直正常時，照你上次點開或收起的樣子；從不正常變正常就收起來
   HL = h.level;
+  renderToday();
 }
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
+// 最上面「今天的結論」（today.js）：掛單表、處理帳現價、每日前三名另外讀，讀不到只影響自己那一格
+let SELL = [], ORD = null, OLIVE = {}, PICK = null, PAST = null, PICK_AT = 0;
+function renderToday() {
+  const at = [...Object.values(LIVE), ...Object.values(OLIVE)].map(x => x.t || 0);
+  $('today').innerHTML = TODAY.html({ S, err: ERR, wait: !ERR, sell: SELL, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now() }, W);
+}
+async function loadOrders(my) {
+  let o = null, L = {};
+  try { o = await W.call('/orders'); } catch (e) { /* 讀不到就是不知道，畫面會寫 */ }
+  // 表上沒有寫上市或上櫃，兩邊都問，問錯的那邊不會回資料
+  if (o && Array.isArray(o.rows) && o.rows.length) try { L = await W.livePrices(o.rows.flatMap(r => [{ code: r.code, mkt: 'tse' }, { code: r.code, mkt: 'otc' }])); } catch (e) { /* 沒有價格 */ }
+  if (my !== SEQ) return;
+  ORD = o; OLIVE = L; renderToday();
+}
+async function loadPicks() {
+  if (Date.now() - PICK_AT < 600000) return;
+  PICK_AT = Date.now();
+  const get = async u => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  const [a, b] = await Promise.all(['picks/latest.json', 'picks/history.json'].map(u => get(u).catch(() => null)));
+  if (a) PICK = a; else PICK_AT = 0;
+  if (b) PAST = b;
+  renderToday();
+}
 async function loadRadar() {
   try {
     const r = await fetch(W.worker() + '/radar/state', { cache: 'no-store', headers: { 'X-Key': W.getKey() } });
@@ -105,7 +134,9 @@ async function load() {
   try { n = await W.api('state'); } catch (e) { err = e; }
   clearTimeout(slow);
   if (my !== SEQ) return;
-  S = n; ERR = err; renderHealth();
+  S = n; ERR = err; SELL = []; renderHealth();
+  if (S) loadOrders(my); else { ORD = null; OLIVE = {}; }
+  loadPicks();
   if (err) {
     $('status').innerHTML = `<div class="notice err">${err.code === 'nokey' || err.code === 'badkey'
       ? `${err.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
@@ -118,7 +149,7 @@ async function load() {
     if (my !== SEQ) return;
     LIVE = L; render();
   }
-  radar.then(renderRadar);     // 限制設定讀到之後再畫一次
+  radar.then(() => { renderRadar(); renderToday(); });     // 限制設定讀到之後再畫一次
 }
 
 function render() {
@@ -166,6 +197,7 @@ function render() {
   const buyNote = !sc ? '還沒有收盤掃描資料' : gaps.length ? `名單不完整，今天不列買進名單：${W.esc(gaps.join('；'))}` : !sc.buyOk ? '大盤空方，今天不買' : !free ? '8 格都滿了，不買' : !list.length ? '今天沒有符合條件的股票' : '';
   // 3. 處理帳
   const H = sc ? sc.hold || [] : [];
+  SELL = sell; renderToday();
   const hLong = H.filter(h => h.trend === 1), hShort = H.filter(h => h.trend === -1);
 
   $('todo').innerHTML = `
@@ -180,7 +212,7 @@ function render() {
     ${sc && sc.holdErr ? `<li>⚠ ${W.esc(sc.holdErr)}，下面的處理帳不完整</li>` : ''}
     <li>日線多 ${hLong.length} 檔：${hLong.map(h => W.esc(h.name)).join('、') || '無'}</li>
     <li>日線空 ${hShort.length} 檔：反彈到減碼價分批賣 1/3，不要殺低</li>
-    <li class="muted">盤中碰到減碼價、出場價時 Telegram 會提醒</li>
+    <li class="muted">盤中到價會不會提醒，要看掛單表有沒有過期，寫在最上面「今天的結論」</li>
   </ul><div class="actions"><a class="btn" href="holdings.html">看處理帳 →</a></div></div>`;
 
   $('hold').innerHTML = H.length ? `<div class="table-wrap"><table><tr><th>股票</th><th>收盤</th><th>日線</th><th>翻空出場價</th><th>翻多門檻</th><th>上次翻轉</th></tr>

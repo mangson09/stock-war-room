@@ -197,7 +197,7 @@ const ACT = /賣 1\/3|現在掛|掛零股限價|動作：|全部賣/;
     // 長假：表是假期前最後一天的，日曆 11 天、中間沒有開盤
     E = mk({ orders: OLD({ date: '2026-12-11' }), ref: ref(100, '2026-12-11', ['2026-12-10', '2026-12-11']) }); E.rows = Q(100, 100, T('09:05')); await ow(E, '09:05'); ok('長假後第一天：日曆天數和開盤天數分開寫', /過了 11 天，中間有 0 天開盤/.test(E.sent[0] || '') && /上一次看到開盤是 12\/11/.test(E.sent[0]), E.sent);
     E = mk({ orders: OLD() }); E.rows = []; await ow(E, '09:05'); await ow(E, '13:29'); ok('過期、今天沒有看到開盤：不吵', !E.sent.length, E.sent);
-    E = mk({ orders: OLD({ date: '2026-11-20' }) }); E.rows = Q(100, 100, T('09:05')); await ow(E, '09:05'); ok('過期超過兩週：星期二不再講', !E.sent.length, E.sent);
+    E = mk({ orders: OLD({ date: '2026-11-20' }) }); E.rows = Q(100, 100, T('09:05')); await ow(E, '09:05'); await ow(E, '09:06'); await ow(E, '09:05', NEXT); ok('過期超過兩週：講一次，隔天不再講（細節在 test-today.js）', E.sent.length === 1, E.sent);
     E = mk({ orders: orders({ stop: 95 }, { date: '2026-12-18' }), ref: ref(100) }); E.rows = Q(100, 100, T('09:05')); await ow(E, '09:05'); ok('4 天以內（中間隔週末）：照常，不說過期', !E.sent.length, E.sent);
   });
 

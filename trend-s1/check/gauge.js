@@ -11,10 +11,10 @@ const ROSTER = require('./roster.js');
 const SUITES = {
   'test-zf.js': ['ZF 補充（30zf）', 52, true], 'test-zd.js': ['ZD 補充（30zd）', 53, true], 'test-zb.js': ['ZB 補充（30zb）', 54, true], 'test-z.js': ['Z 補充（30z）', 73, true], 'test-x.js': ['X 補充', 70, false],
   'test-s1.js': ['S1', 143, false, '完整組：矩陣 65 列有測，沒有跳過'], 'test-s1.js --quick': ['S1', 141, false, '快速組：矩陣 64 列有測，跳過 1 列（V5-11，重負載的量測）。不能當成完整驗收'],
-  'test-zh.js': ['ZH 補充（30zh）', 32, true], 'test-zj.js': ['ZJ 補充（30zj）', 32, true], 'test-zl.js': ['ZL 補充（30zl）', 28, true], 'test-zn.js': ['ZN 補充（30zn）', 69, true], 'test-zp.js': ['ZP 補充（30zp）', 116, true], 'test-min.js ZFS': ['單獨核對 ZFS', 3, true], 'test-min.js ZD5A': ['單獨核對 ZD5A', 3, true], 'test-min.js ZD5B': ['單獨核對 ZD5B', 3, true], 'test-page.js': ['頁面入口', 65, false],
+  'test-zh.js': ['ZH 補充（30zh）', 32, true], 'test-zj.js': ['ZJ 補充（30zj）', 32, true], 'test-zl.js': ['ZL 補充（30zl）', 28, true], 'test-zn.js': ['ZN 補充（30zn）', 69, true], 'test-zp.js': ['ZP 補充（30zp）', 116, true], 'test-zr.js': ['ZR 補充（30zr）', 133, true], 'test-min.js ZFS': ['單獨核對 ZFS', 3, true], 'test-min.js ZD5A': ['單獨核對 ZD5A', 3, true], 'test-min.js ZD5B': ['單獨核對 ZD5B', 3, true], 'test-page.js': ['頁面入口', 65, false],
 };
 // 改壞測試的兩組各要跑哪些
-const CORE = ['test-zf.js', 'test-zd.js', 'test-zb.js', 'test-z.js', 'test-x.js', 'test-s1.js --quick', 'test-zh.js', 'test-zj.js', 'test-zl.js', 'test-zn.js', 'test-zp.js', 'test-min.js ZFS', 'test-min.js ZD5A', 'test-min.js ZD5B'], PAGE = ['test-page.js'];
+const CORE = ['test-zf.js', 'test-zd.js', 'test-zb.js', 'test-z.js', 'test-x.js', 'test-s1.js --quick', 'test-zh.js', 'test-zj.js', 'test-zl.js', 'test-zn.js', 'test-zp.js', 'test-zr.js', 'test-min.js ZFS', 'test-min.js ZD5A', 'test-min.js ZD5B'], PAGE = ['test-page.js'];
 // 矩陣只說明有沒有測到，不是行為的斷言；V5-11 是量測
 const NOT = ['矩陣', 'V5-11'];
 // 一條一項：狀態、編號、文字。文字後面「　→ 」接的是細節，不算身分

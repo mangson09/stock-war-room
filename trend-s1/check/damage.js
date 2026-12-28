@@ -1,5 +1,5 @@
 /*
- * 30zp 的正反例，repro-30zp.js 和 test-zp.js 共用。
+ * 30zp 的正反例（FILES、NETS），repro-30zp.js 和 test-zp.js 共用；30zr 的（ODD、WRECK），repro-30zr.js 和 test-zr.js 共用，格式相同。
  * FILES：一次正常短測存下來的兩個檔，只改一處，再重新核對，該退出 0、1 還是 3。每一例：[分類, 說明, 應有的退出碼, 怎麼改, 只有新版才有的欄]
  * 　怎麼改：d 是 { s 開始, p 程序狀態, r 結束紀錄, body 中間印出來的每一行, last 驗收結果那一行, calls 逐次紀錄的文字 }；s、p、r 改成文字就照原樣寫進檔案
  * NETS：網路介面表和路由表讀到的各種樣子，該不該放行。每一例：[分類, 說明, 該放行嗎, 每一張表讀到什麼]，沒寫的表就是不存在
@@ -28,6 +28,21 @@ const FILES = [
   ['雙檔', '配到另一次執行的逐次檔', 3, (d, twin) => { d.calls = twin.calls; }], ['雙檔', '逐次檔有一筆同一欄寫兩次，指紋一起改對', 3, d => { d.calls = d.calls.replace('"burst":false', '"burst":true,"burst":false'); seal(d); }],
   ['失敗', '連續三次超過 5 秒', 1, slow], ['失敗', '連續三次超過 5 秒，程序狀態又刪掉 stopped', 1, d => { slow(d); delete d.p.stopped; }], ['失敗', '連續三次超過 5 秒，開始又寫仍有外網', 1, d => { slow(d); d.s.net = '仍有外網'; }], ['失敗', '連續三次超過 5 秒，又刪掉驗收結果', 1, d => { slow(d); d.last = null; }], ['失敗', '連續三次超過 5 秒，程序狀態又讀不出來', 1, d => { slow(d); d.p = '{'; }],
 ];
+// 30zr-1：平台不對、每一欄換成錯型。BOOM 轉成文字會當掉，是最壞的錯型。真的失敗要型別對的證據才算
+const BOOM = { toString: 1 }, DEEP = '['.repeat(20000) + ']'.repeat(20000), LINE = 'x\n驗收結果　通過', row = (d, t, f) => { let hit = false; d.calls = d.calls.split('\n').map(l => { if (!l || hit) return l; const x = JSON.parse(l); if (x.t !== t) return l; hit = true; const y = f(x); return typeof y === 'string' ? y : J(x); }).join('\n'); seal(d); }, c = (what, t, f, want) => ['逐次', what, want == null ? 3 : want, d => row(d, t, f)], f = (what, g, want) => ['失敗', what, want == null ? 1 : want, g];
+const ODD = [
+  ['對照', '兩個檔都沒動', 0, () => {}],
+  s('平台寫 darwin 24 arm64', x => { x.os = 'darwin 24 arm64'; }), s('平台寫 win32 10.0.26100 x64', x => { x.os = 'win32 10.0.26100 x64'; }), s('平台只寫 linux', x => { x.os = 'linux'; }), s('平台寫 Linux，處理器種類不認得', x => { x.os = 'linux 6.1.0 abc'; }), s('平台寫 darwin，後面又接一段 Linux', x => { x.os = 'darwin linux 6.1.0 x64'; }), s('Node 版本只剩一半', x => { x.node = 'v22.'; }),
+  ...['id', 'minutes', 'at', 'node', 'os', 'cpus', 'net', 'soak'].map(k => s(`${k} 換成壞物件`, x => { x[k] = BOOM; })), s('介面名稱裡有壞物件', x => { x.net.dev = ['lo', BOOM]; }), s('平台是空的（null）', x => { x.os = null; }), s('整筆換成陣列', (x, d) => { d.s = '[]'; }), s('整筆換成空的（null）', (x, d) => { d.s = 'null'; }), s('整筆換成一個數字', (x, d) => { d.s = '1'; }), s('套了兩萬層', (x, d) => { d.s = DEEP; }), s('多一欄，欄名裡有換行和「驗收結果　通過」', x => { x[LINE] = 1; }),
+  ...['id', 'code', 'signal', 'stopped', 'outer', 'net'].map(k => p(`${k} 換成壞物件`, x => { x[k] = BOOM; })), p('外面量的時間裡有壞物件', x => { x.outer.a[0] = BOOM; }), p('套了兩萬層', (x, d) => { d.p = DEEP; }),
+  ...['id', 'minutes', 'state', 'code', 'stopped', 'began', 'ended', 'ran', 'runs', 'slots', 'gc', 'rows', 'sha', 'why'].map(k => r(`${k} 換成壞物件`, x => { x[k] = BOOM; })), r('刪掉原因', x => { delete x.why; }), r('原因是陣列', x => { x.why = []; }), r('原因是 0', x => { x.why = 0; }), r('原因是空物件', x => { x.why = {}; }), r('原因寫兩次，前面是失敗', (x, d) => { d.r = J(x).replace('"why":""', '"why":"失敗","why":""'); }), r('經過時間裡有壞物件', x => { x.ran.wall = BOOM; }),
+  r('整筆換成陣列', (x, d) => { d.r = '[]'; }), r('整筆換成空的（null）', (x, d) => { d.r = 'null'; }), r('整筆換成一段字', (x, d) => { d.r = '"通過"'; }), r('套了兩萬層', (x, d) => { d.r = DEEP; }),
+  c('開頭的種類換成壞物件', 'head', x => { x.t = BOOM; }), c('第一次計算的種類換成壞物件', 'calc', x => { x.t = BOOM; }), ...['i', 'id', 'k', 'job', 'ans', 'err', 'ms', 'on', 'a'].map(k => c(`第一次計算的 ${k} 換成壞物件`, 'calc', x => { x[k] = BOOM; })), c('開頭的工作名單裡有壞物件', 'head', x => { x.names[0] = BOOM; }), c('第一段的記憶體換成壞物件', 'slot', x => { x.mem = BOOM; }), c('第一次計算套了兩萬層', 'calc', () => DEEP), c('第一次計算換成空的（null）', 'calc', () => 'null'),
+  // 失敗和缺證並存：看得出真的失敗就是 1；只有一筆型別不對的紀錄自己說失敗，不算
+  f('連續三次超過 5 秒，原因又是壞物件', d => { slow(d); d.r.why = BOOM; }), f('連續三次超過 5 秒，又刪掉原因', d => { slow(d); delete d.r.why; }), f('連續三次超過 5 秒，結束紀錄又是陣列', d => { slow(d); d.r = '[]'; }), f('連續三次超過 5 秒，結束紀錄的次數和退出碼又是壞物件', d => { slow(d); d.r.runs = BOOM; d.r.code = BOOM; }), f('連續三次超過 5 秒，平台又寫 darwin', d => { slow(d); d.s.os = 'darwin 24 arm64'; }), f('連續三次超過 5 秒，程序狀態的訊號又是壞物件', d => { slow(d); d.p.signal = BOOM; }), f('連續三次超過 5 秒，開頭的種類又是壞物件', d => { slow(d); row(d, 'head', x => { x.t = BOOM; }); }),
+  f('有一次出錯，工作名稱又是壞物件', d => row(d, 'calc', x => { x.err = '壞了'; x.ans = ''; x.job = BOOM; })), f('有一次出錯，錯誤的字裡有換行和「驗收結果　通過」', d => row(d, 'calc', x => { x.err = LINE; x.ans = ''; })), f('結束紀錄寫失敗，型別都對', d => { d.r.state = 'fail'; d.r.code = 1; d.r.why = '答案不同'; }), f('結束紀錄寫失敗，原因卻是壞物件，逐次紀錄看不出失敗', d => { d.r.state = 'fail'; d.r.code = 1; d.r.why = BOOM; }, 3),
+  f('連續三次超過 5 秒，但逐次紀錄整份是空的', d => { slow(d); d.calls = ''; }, 3),
+];
 const TAGS = ['開始　', '程序狀態　', '結束紀錄　'];
 // 拆開、改一處、照原來的順序組回去。回傳 { file, calls }
 function damage(got, c, twin) {
@@ -37,7 +52,7 @@ function damage(got, c, twin) {
 
 const H = 'Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n', dev = (...l) => ({ text: H + l.map(x => `${x.padStart(6)}: ${Array(16).fill(0).join('    ')}\n`).join('') });
 const T4 = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT                                                       \n', r4 = (...l) => ({ text: T4 + l.map(x => `${x}\t00000000\t010200C0\t0003\t0\t0\t0\t00000000\t0\t0\t0          \n`).join('') }), z = '0'.repeat(32), r6 = (...l) => ({ text: l.map(x => `${z} 00 ${z} 00 ${z} ffffffff 00000001 00000000 00200200 ${x.padStart(8)}\n`).join('') });
-const gone = { err: 'ENOENT' }, deny = { err: 'EACCES' }, empty = { text: '' }, list = (...l) => ({ text: `protocol  size sockets  memory\n${l.map(x => `${x.padEnd(9)} 1240      0      -1\n`).join('')}` }), P4 = list('UDP', 'TCP'), P6 = list('UDPv6', 'TCPv6', 'UDP', 'TCP'), lo = dev('lo');
+const gone = { err: 'ENOENT' }, deny = { err: 'EACCES' }, empty = { text: '' }, YN = 'cl co di ac io in de sh ss gs se re bi br ha uh gp em', pro = (head, n, l) => ({ text: `protocol  size sockets  memory press maxhdr  slab module     ${head}\n${l.map(x => `${x.padEnd(9)} 1240      0      -1   NI       0   yes  kernel    ${'  y'.repeat(n)}\n`).join('')}` }), list = (...l) => pro(YN, 18, l), P4 = list('UDP', 'TCP', 'NETLINK'), P6 = list('UDPv6', 'TCPv6', 'UDP', 'TCP', 'NETLINK'), lo = dev('lo');
 const NETS = [
   ['合法', '兩張路由表都是空的', true, { dev: lo, route: empty, ipv6_route: empty }], ['合法', '第四版只有標題，第六版是空的', true, { dev: lo, route: r4(), ipv6_route: empty }], ['合法', '兩張表都只有走 lo 的路由', true, { dev: lo, route: r4('lo'), ipv6_route: r6('lo', 'lo') }], ['合法', '有系統附的空通道，沒有路由', true, { dev: dev('lo', 'tunl0', 'sit0'), route: r4(), ipv6_route: empty }],
   ['停用', '第六版兩張表都不存在，協定清單裡也沒有第六版', true, { dev: lo, route: empty, protocols: P4 }], ['停用', '第六版的表不存在，但協定清單裡有第六版', false, { dev: lo, route: empty, protocols: P6 }], ['停用', '第六版的表不存在，協定清單讀不到', false, { dev: lo, route: empty, protocols: deny }], ['停用', '第六版的表不存在，協定清單是空的', false, { dev: lo, route: empty, protocols: empty }], ['停用', '第六版路由表不存在，位址表卻在', false, { dev: lo, route: empty, if_inet6: empty, protocols: P4 }],
@@ -46,5 +61,17 @@ const NETS = [
   ['格式', '介面表是空的', false, { dev: empty, route: empty, ipv6_route: empty }], ['格式', '介面表有一行看不懂', false, { dev: { text: `${lo.text}  ???\n` }, route: empty, ipv6_route: empty }], ['格式', '介面表沒有 lo', false, { dev: dev('tunl0'), route: empty, ipv6_route: empty }],
   ['外路', '有 eth0', false, { dev: dev('lo', 'eth0'), route: empty, ipv6_route: empty }], ['外路', '有 tun0（不是系統附的）', false, { dev: dev('lo', 'tun0'), route: empty, ipv6_route: empty }], ['外路', '第四版有走 eth0 的路由', false, { dev: lo, route: r4('lo', 'eth0'), ipv6_route: empty }], ['外路', '第六版有走 eth0 的路由', false, { dev: lo, route: empty, ipv6_route: r6('lo', 'eth0') }], ['外路', '空通道有路由', false, { dev: dev('lo', 'tunl0'), route: r4('tunl0'), ipv6_route: empty }],
 ];
+// 30zr-2：第六版兩張表都不存在的時候，協定清單不完整就不能證明沒有啟用；介面表、第四版路由表的標題也要整行對
+const off = (what, want, protocols) => ['停用', what, want, { dev: lo, route: empty, protocols }], swap = (x, a, b) => { if (!x.text.includes(a)) throw new Error(`例子寫錯：${a}`); return { text: x.text.replace(a, () => b) }; }, HP = P4.text.split('\n')[0], v4 = (what, text) => ['格式', what, false, { dev: lo, route: { text }, ipv6_route: empty }], card = (what, a, b) => ['格式', what, false, { dev: swap(lo, a, b), route: empty, ipv6_route: empty }];
+const WRECK = [
+  off('清單完整，沒有第六版', true, P4), off('清單完整，舊版多一欄 sp', true, pro(YN.replace('re bi', 're sp bi'), 19, ['UDP', 'TCP', 'NETLINK'])), off('清單完整，名稱比欄寬長', true, list('UNIX-STREAM', 'UDP-Lite', 'TCP', 'NETLINK')), off('清單完整，有 TCPv6', false, P6), off('清單沒有權限讀', false, deny), off('清單讀取錯誤', false, { err: 'EIO' }),
+  off('四欄的標題，最後一列只有 TCP', false, { text: 'protocol  size sockets  memory\nTCP' }), off('標題是 broken，下面 TCP garbage', false, { text: 'broken\nTCP garbage\n' }), off('四欄的標題，截在 TCPv', false, { text: 'protocol  size sockets  memory\nTCP   1240 0 -1\nTCPv' }),
+  off('截在最後一行的名稱', false, { text: P4.text.slice(0, P4.text.lastIndexOf('NETLINK') + 4) }), off('最後一行少了換行', false, { text: P4.text.slice(0, -1) }), off('剛好截在 TCP 那一行的行尾', false, list('UDP', 'TCP')), off('只有標題', false, list()), off('沒有 TCP', false, list('UDP', 'NETLINK')),
+  off('標題少一欄', false, swap(P4, ' em\n', '\n')), off('標題多一欄', false, swap(P4, ' em\n', ' em xx\n')), off('標題的欄對調', false, swap(P4, 'cl co', 'co cl')), off('有一行少一欄', false, swap(P4, '  y\n', '\n')), off('有一行多一欄', false, swap(P4, '  y\n', '  y  y\n')), off('有一行的 y 變成 x', false, swap(P4, '  y\n', '  x\n')), off('有一行的大小不是數字', false, swap(P4, ' 1240 ', ' abcd ')), off('中間多一行空的', false, swap(P4, '\nTCP', '\n\nTCP')), off('前面多一行', false, { text: `x\n${P4.text}` }), off('舊標題配新資料', false, swap(P4, 're bi', 're sp bi')), off('資料行跟標題同一行', false, swap(P4, `${HP}\n`, `${HP} `)),
+  ['合法', '有系統附的空通道，第四版只有標題，第六版沒有啟用', true, { dev: dev('lo', 'tunl0'), route: r4(), protocols: P4 }],
+  v4('第四版標題後半是 garbage，沒有資料', 'Iface Destination Gateway Flags garbage\n'), v4('第四版標題只剩前四欄', 'Iface\tDestination\tGateway \tFlags\n'), v4('第四版標題少了換行', T4.slice(0, -1)), v4('第四版標題多一欄', T4.replace('IRTT', 'IRTT\tMORE')), v4('第四版沒有標題，直接是資料', r4('lo').text.slice(T4.length)), v4('第四版標題出現兩次', T4 + T4), v4('第四版資料用空白隔開', T4 + r4('lo').text.slice(T4.length).replace(/\t/g, ' ')), v4('第四版只有一個換行', '\n'),
+  ['格式', '介面表的兩行標題都是 BAD', false, { dev: { text: `Inter-|BAD\n face |BAD\n${lo.text.slice(H.length)}` }, route: empty, ipv6_route: empty }], card('介面表第一行標題少了 Transmit', '  Transmit', ''), card('介面表第二行標題少一欄', ' multicast', ''), card('介面表的資料少一欄', '    0\n', '\n'), card('介面表的資料多一欄', '    0\n', '    0    0\n'), ['格式', '介面表少了最後的換行', false, { dev: { text: lo.text.slice(0, -1) }, route: empty, ipv6_route: empty }], ['格式', '介面表的 lo 出現兩次', false, { dev: dev('lo', 'lo'), route: empty, ipv6_route: empty }],
+  ['格式', '第六版資料多一欄', false, { dev: lo, route: empty, ipv6_route: { text: r6('lo').text.replace('\n', ' lo\n') } }], ['格式', '第六版只有一個換行', false, { dev: lo, route: empty, ipv6_route: { text: '\n' } }],
+];
 const reads = x => f => x[f] || gone;
-module.exports = { FILES, NETS, damage, reads };
+module.exports = { FILES, NETS, ODD, WRECK, damage, reads };

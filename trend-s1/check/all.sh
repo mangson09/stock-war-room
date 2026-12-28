@@ -15,9 +15,9 @@ if [ $part != page ]; then
   # 原測試凍結不改，old.js 從外面核對退出碼、結尾摘要和印出來的每一條
   for d in trend trend-s1; do for t in test review-30h review-30j review-30l review-30n review-30p review-30r; do run trend-s1/check/old.js $d $t; done; done
   # suite.js 會核對標題、項數、逐條數目和唯一的結尾摘要，再拿 roster.js 逐條核對是哪一項
-  for t in test-x test-z test-zb test-zd test-zf test-zh test-zj test-zl test-zn test-zp; do run trend-s1/check/suite.js $t.js; done
+  for t in test-x test-z test-zb test-zd test-zf test-zh test-zj test-zl test-zn test-zp test-zr; do run trend-s1/check/suite.js $t.js; done
   for p in ZFS ZD5A ZD5B; do run trend-s1/check/suite.js test-min.js $p; done
-  for t in 30z 30zb 30zd 30zf 30zh 30zj 30zl 30zn 30zp; do run trend-s1/check/repro-$t.js; done
+  for t in 30z 30zb 30zd 30zf 30zh 30zj 30zl 30zn 30zp 30zr; do run trend-s1/check/repro-$t.js; done
   run trend-s1/check/suite.js test-s1.js --quick
   run --expose-gc trend-s1/check/suite.js test-s1.js
   [ "$quick" ] || run trend-s1/check/mutate.js core

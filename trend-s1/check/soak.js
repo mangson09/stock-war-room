@@ -141,12 +141,12 @@ const SHAPE = {
   head: { minutes: num, names: list(str), first: list(sum64), hardMs: num, gc: bool, p: pt }, calc: { q: int, k: int, job: str, burst: bool, a: pt, on: num, off: num, b: pt, ms: num, ans: str, err: str },
   slot: { slot: int, n: int, p95: num, mem: num, a: pt, b: pt }, end: { p: pt, stopped: bool, state: str, code: int, runs: int, slots: int },
 };
-// 一個東西的欄位要剛好是 want 列的那些，型別也要對。long-go.js 核對開始、程序狀態、結束紀錄也用這個
+// 一個東西的欄位要剛好是 want 列的那些，型別也要對。原因只寫欄名，不把內容抄出來：錯型的內容轉成文字可能會當掉（30zr）。long-go.js 核對開始、程序狀態、結束紀錄也用這個
 const fields = (x, want) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; const lack = Object.keys(want).filter(k => !Object.hasOwn(x, k)), odd = Object.keys(x).filter(k => !Object.hasOwn(want, k)), off = Object.keys(want).filter(k => Object.hasOwn(x, k) && !want[k](x[k])); return lack.length ? `少了 ${lack.join('、')}` : odd.length ? `多了 ${odd.join('、')}` : off.length ? `${off.join('、')} 的內容不對` : '';
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; const lack = Object.keys(want).filter(k => !Object.hasOwn(x, k)), odd = Object.keys(x).filter(k => !Object.hasOwn(want, k)), off = Object.keys(want).filter(k => Object.hasOwn(x, k) && !want[k](x[k])); return lack.length ? `少了 ${lack.join('、')}` : odd.length ? `多了 ${odd.map(k => (/^[\w-]{1,30}$/.test(k) ? k : '看不懂的欄名')).join('、')}` : off.length ? `${off.join('、')} 的內容不對` : '';
 };
 const shape = (x, id) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; if (!Object.hasOwn(SHAPE, String(x.t))) return '看不出是哪一種'; return fields(x, { i: int, id: str, t: str, ...SHAPE[x.t] }) || (x.id !== id ? '是別次的紀錄' : '');
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; if (!str(x.t) || !Object.hasOwn(SHAPE, x.t)) return '看不出是哪一種'; return fields(x, { i: int, id: str, t: str, ...SHAPE[x.t] }) || (x.id !== id ? '是別次的紀錄' : '');
 };
 /*
  * 不管紀錄完不完整，光看留下來的就能確定的失敗：連續 3 次超過 5 秒、答案不同、出錯、記憶體上升。
@@ -155,7 +155,7 @@ const shape = (x, id) => {
 function known(p, rows, id) {
   const mine = rows.filter(x => x && typeof x === 'object' && x.id === id), head = mine.find(x => x.t === 'head' && !shape(x, id)), bad = new Set(); let row = 0, prev = null;
   mine.filter(x => x.t === 'calc').forEach(x => {
-    if (str(x.err) && x.err) bad.add(`${x.job}：${x.err}`); else if (head && sum64(x.ans) && int(x.q) && x.k === x.q % JOBS.length && x.job === JOBS[x.k] && x.ans !== head.first[x.k]) bad.add(`${head.names[x.k]}：答案跟開始時不同`);
+    if (str(x.err) && x.err) bad.add(`${str(x.job) ? x.job : '有一次計算'}：${x.err}`); else if (head && sum64(x.ans) && int(x.q) && x.k === x.q % JOBS.length && x.job === JOBS[x.k] && x.ans !== head.first[x.k]) bad.add(`${head.names[x.k]}：答案跟開始時不同`);
     const ms = Math.max(num(x.ms) ? x.ms : 0, num(x.on) && num(x.off) ? x.off - x.on : 0); row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0; prev = int(x.q) ? x.q : null; if (row >= 3) bad.add('連續 3 次超過 5 秒');
   });
   const mem = mine.filter(x => x.t === 'slot' && num(x.mem)).map(x => x.mem), r = mem.length === p.slots && rise(mem); if (r && r.up) bad.add('記憶體上升'); return [...bad];
@@ -166,7 +166,7 @@ function known(p, rows, id) {
  */
 function audit(text, o) {
   const p = plan(o.minutes), kind = kindOf(p, o.minutes, o.simulated), raw = String(text).split('\n'), bad = [], lines = [kind], rows = []; let R = null, z = null, q = 0, span = null; if (raw.pop() !== '') bad.push('逐次紀錄最後一筆沒有寫完整');
-  raw.forEach((x, i) => { try { rows.push(JSON.parse(x)); if (JSON.stringify(rows[i]) !== x) bad.push(`逐次紀錄第 ${i + 1} 筆寫法不對（同一欄寫了兩次，或多了空白）`); } catch (e) { rows.push(null); bad.push(`逐次紀錄第 ${i + 1} 筆讀不出來`); } });
+  raw.forEach((x, i) => { try { const y = JSON.parse(x), z = JSON.stringify(y); rows.push(y); if (z !== x) bad.push(`逐次紀錄第 ${i + 1} 筆寫法不對（同一欄寫了兩次，或多了空白）`); } catch (e) { rows.push(null); bad.push(`逐次紀錄第 ${i + 1} 筆讀不出來`); } });
   const step = (x, i) => {
     const off = shape(x, o.id); if (off) return off; if (x.i !== i) return `編號是 ${x.i}`; if ((x.t === 'head') !== (i === 0)) return i ? '開頭又出現一次' : '第一筆不是開頭'; if (z) return '結尾後面還有紀錄';
     if (x.t === 'head') { const l = roster(x.names, x.first); if (l.length) return `工作名單不對：${l.join('；')}`; if (x.minutes !== o.minutes) return `開頭寫 ${x.minutes} 分鐘`; if (x.hardMs !== SLOW) return `慢的界線寫 ${x.hardMs} 毫秒`; R = referee(p, x.names, x.first, x.hardMs, x.p, ''); R.gc = x.gc; span = [x.p[0]]; return ''; }

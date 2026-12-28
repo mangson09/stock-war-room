@@ -60,8 +60,8 @@ const CASES = [
   ['結束', '結束紀錄寫的是 480 分鐘', 3, { edit: b => { b.rec.minutes = 480; } }],
   ['結束', '結束紀錄的次數少一', 3, { edit: b => { b.rec.runs--; } }],
   ['結束', '結束紀錄多一欄', 3, { edit: b => { b.rec.more = 1; } }],
-  ['結束', '結束紀錄是別次的', 3, { edit: b => { b.rec.id = 'B2'; } }],
-  ['結束', '結束紀錄是別次的，而且寫失敗：不能當成這一次失敗', 3, { edit: b => { Object.assign(b.rec, { id: 'B2', state: 'fail', code: 1, why: '答案不同' }); b.code = 1; } }],
+  ['結束', '結束紀錄是別次的', 3, { edit: b => { b.rec.id = 'b2b2b2b2b2b2b2b2'; } }],
+  ['結束', '結束紀錄是別次的，而且寫失敗：不能當成這一次失敗', 3, { edit: b => { Object.assign(b.rec, { id: 'b2b2b2b2b2b2b2b2', state: 'fail', code: 1, why: '答案不同' }); b.code = 1; } }],
   ['結束', '只改逐次紀錄的一個記憶體小數，指紋沒改', 3, { loose: true, edit: b => { slot(b)[0].mem += 0.01; } }],
   ['結束', '印出來的統計改了一個字', 3, { edit: b => { b.log = b.log.map(x => x.replace(/超過 5 秒 0 次/, '超過 5 秒 1 次')); } }],
   ['結束', '印出來的少一段', 3, { edit: b => { b.log.splice(2, 1); } }],
@@ -77,7 +77,7 @@ const CASES = [
 // 照一例的條件做出 judge() 要的東西
 async function make(stage, soak, c) {
   const x = c[3], minutes = x.minutes || 10, o = { ...x.o }; if (o.last) { let hit = false; const n = 8; o.mem = i => { if (i === n - 1) hit = true; return 50; }; o.stop = () => hit; delete o.last; }
-  const b = await stage.bundle(soak, minutes, o), twin = x.edit && x.edit.length > 1 ? await stage.bundle(soak, minutes, { id: 'B2', cost: () => 299 }) : null; const seal = b.neo ? (z => ({ rows: z.rows, sha: z.sha }))(JSON.parse(stage.pack(b).text.trim().split('結束紀錄　').pop())) : {};
+  const b = await stage.bundle(soak, minutes, o), twin = x.edit && x.edit.length > 1 ? await stage.bundle(soak, minutes, { id: 'b2b2b2b2b2b2b2b2', cost: () => 299 }) : null; const seal = b.neo ? (z => ({ rows: z.rows, sha: z.sha }))(JSON.parse(stage.pack(b).text.trim().split('結束紀錄　').pop())) : {};
   if (x.edit) x.edit(b, twin); if (x.cut) { b.code = null; b.signal = 'SIGKILL'; } const p = stage.pack(b, x.loose && seal); return x.cut ? { ...p, text: p.text.split('結束紀錄　')[0] } : p;
 }
 module.exports = { CASES, make };

@@ -136,14 +136,17 @@ async function soak(minutes, jobs, first, env) {
 }
 
 // 逐次紀錄每一種有哪些欄、是什麼型別。多一欄、少一欄、型別不對都不收
-const num = v => typeof v === 'number' && Number.isFinite(v), int = v => Number.isInteger(v) && v >= 0, bool = v => typeof v === 'boolean', str = v => typeof v === 'string', pt = v => Array.isArray(v) && v.length === 2 && v.every(num), list = f => v => Array.isArray(v) && v.every(f), sum64 = v => /^[0-9a-f]{64}$/.test(v);
+const num = v => typeof v === 'number' && Number.isFinite(v), int = v => Number.isInteger(v) && v >= 0, bool = v => typeof v === 'boolean', str = v => typeof v === 'string', pt = v => Array.isArray(v) && v.length === 2 && v.every(num), list = f => v => Array.isArray(v) && v.every(f), sum64 = v => str(v) && /^[0-9a-f]{64}$/.test(v);
 const SHAPE = {
   head: { minutes: num, names: list(str), first: list(sum64), hardMs: num, gc: bool, p: pt }, calc: { q: int, k: int, job: str, burst: bool, a: pt, on: num, off: num, b: pt, ms: num, ans: str, err: str },
   slot: { slot: int, n: int, p95: num, mem: num, a: pt, b: pt }, end: { p: pt, stopped: bool, state: str, code: int, runs: int, slots: int },
 };
+// 一個東西的欄位要剛好是 want 列的那些，型別也要對。long-go.js 核對開始、程序狀態、結束紀錄也用這個
+const fields = (x, want) => {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; const lack = Object.keys(want).filter(k => !Object.hasOwn(x, k)), odd = Object.keys(x).filter(k => !Object.hasOwn(want, k)), off = Object.keys(want).filter(k => Object.hasOwn(x, k) && !want[k](x[k])); return lack.length ? `少了 ${lack.join('、')}` : odd.length ? `多了 ${odd.join('、')}` : off.length ? `${off.join('、')} 的內容不對` : '';
+};
 const shape = (x, id) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; if (!Object.hasOwn(SHAPE, String(x.t))) return '看不出是哪一種'; const want = { i: int, id: str, t: str, ...SHAPE[x.t] };
-  const lack = Object.keys(want).filter(k => !Object.hasOwn(x, k)), odd = Object.keys(x).filter(k => !Object.hasOwn(want, k)), off = Object.keys(want).filter(k => Object.hasOwn(x, k) && !want[k](x[k])); return lack.length ? `少了 ${lack.join('、')}` : odd.length ? `多了 ${odd.join('、')}` : off.length ? `${off.join('、')} 的內容不對` : x.id !== id ? '是別次的紀錄' : '';
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; if (!Object.hasOwn(SHAPE, String(x.t))) return '看不出是哪一種'; return fields(x, { i: int, id: str, t: str, ...SHAPE[x.t] }) || (x.id !== id ? '是別次的紀錄' : '');
 };
 /*
  * 不管紀錄完不完整，光看留下來的就能確定的失敗：連續 3 次超過 5 秒、答案不同、出錯、記憶體上升。
@@ -162,13 +165,13 @@ function known(p, rows, id) {
  * 每一筆都要看得懂、接得上前一筆，而且跟重算的一樣：第幾次、輪到哪一種、常態或連算、計算時間、每一段的次數和 P95
  */
 function audit(text, o) {
-  const p = plan(o.minutes), kind = kindOf(p, o.minutes, o.simulated), raw = String(text).split('\n'), bad = [], lines = [kind], rows = []; let R = null, z = null, q = 0; if (raw.pop() !== '') bad.push('逐次紀錄最後一筆沒有寫完整');
-  raw.forEach((x, i) => { try { rows.push(JSON.parse(x)); } catch (e) { rows.push(null); bad.push(`逐次紀錄第 ${i + 1} 筆讀不出來`); } });
+  const p = plan(o.minutes), kind = kindOf(p, o.minutes, o.simulated), raw = String(text).split('\n'), bad = [], lines = [kind], rows = []; let R = null, z = null, q = 0, span = null; if (raw.pop() !== '') bad.push('逐次紀錄最後一筆沒有寫完整');
+  raw.forEach((x, i) => { try { rows.push(JSON.parse(x)); if (JSON.stringify(rows[i]) !== x) bad.push(`逐次紀錄第 ${i + 1} 筆寫法不對（同一欄寫了兩次，或多了空白）`); } catch (e) { rows.push(null); bad.push(`逐次紀錄第 ${i + 1} 筆讀不出來`); } });
   const step = (x, i) => {
     const off = shape(x, o.id); if (off) return off; if (x.i !== i) return `編號是 ${x.i}`; if ((x.t === 'head') !== (i === 0)) return i ? '開頭又出現一次' : '第一筆不是開頭'; if (z) return '結尾後面還有紀錄';
-    if (x.t === 'head') { const l = roster(x.names, x.first); if (l.length) return `工作名單不對：${l.join('；')}`; if (x.minutes !== o.minutes) return `開頭寫 ${x.minutes} 分鐘`; if (x.hardMs !== SLOW) return `慢的界線寫 ${x.hardMs} 毫秒`; R = referee(p, x.names, x.first, x.hardMs, x.p, ''); R.gc = x.gc; return ''; }
+    if (x.t === 'head') { const l = roster(x.names, x.first); if (l.length) return `工作名單不對：${l.join('；')}`; if (x.minutes !== o.minutes) return `開頭寫 ${x.minutes} 分鐘`; if (x.hardMs !== SLOW) return `慢的界線寫 ${x.hardMs} 毫秒`; R = referee(p, x.names, x.first, x.hardMs, x.p, ''); R.gc = x.gc; span = [x.p[0]]; return ''; }
     const from = x.t === 'end' ? x.p : x.a, now = R.now(); if (from[1] < now[1] || from[0] < now[0]) return '時間比前一筆早'; if (R.look(from, false)) R.rest();
-    if (x.t === 'end') { if (x.stopped) R.look(from, true); lines.push(R.summary()); z = R.settle(R.gc); lines.push(lastLine(kind, z)); return x.state !== z.state || x.code !== z.code || x.runs !== z.runs || x.slots !== z.slots ? `結尾寫 ${x.state}、${x.runs} 次、${x.slots} 段，重算是 ${z.state}、${z.runs} 次、${z.slots} 段` : ''; }
+    if (x.t === 'end') { if (x.stopped) R.look(from, true); lines.push(R.summary()); z = R.settle(R.gc); span.push(x.p[0]); lines.push(lastLine(kind, z)); return x.state !== z.state || x.code !== z.code || x.runs !== z.runs || x.slots !== z.slots ? `結尾寫 ${x.state}、${x.runs} 次、${x.slots} 段，重算是 ${z.state}、${z.runs} 次、${z.slots} 段` : ''; }
     if (!R.ok()) return '已經該停了，後面還有紀錄';
     if (x.t === 'slot') { const s = R.tally(), at = R.at(); if (!R.due()) return '還沒到取樣的時候'; if (x.slot !== s.slot || x.n !== s.n || x.p95 !== s.p95) return `寫第 ${x.slot} 段 ${x.n} 次、P95 ${x.p95}，重算是第 ${s.slot} 段 ${s.n} 次、P95 ${s.p95}`; if (x.mem <= 0) return '記憶體數字不對'; if (x.b[1] < x.a[1]) return '時間倒退'; lines.push(slotLine(p, x, at)); R.slot(x, false); return ''; }
     if (R.due()) return '該取樣卻沒有取樣'; if (R.at() >= p.total) return '時間到了還在算'; if (x.q !== q) return `寫第 ${x.q} 次，應該是第 ${q} 次`; if (x.k !== q % JOBS.length || x.job !== JOBS[x.k]) return `輪到的工作不對（${x.k} ${x.job}）`; if (x.burst !== R.burst()) return '常態和連算寫反了';
@@ -176,6 +179,6 @@ function audit(text, o) {
   };
   for (let i = 0; i < rows.length; i++) { const w = rows[i] ? step(rows[i], i) : '讀不出來'; if (w) { bad.push(`逐次紀錄第 ${i + 1} 筆：${w}`); break; } }   // 接不上以後，後面的就不能當證據
   if (!z && !bad.length) bad.push('逐次紀錄沒有結尾'); const sure = R ? R.fail() : '', fail = [sure, ...known(p, rows, o.id)].filter((x, i) => x && (!i || !sure.startsWith(x))); if (z && z.state !== 'pass' && z.state !== 'fail') bad.push(z.why);
-  return { fail, bad, lines, z, rows: rows.length, gc: !!(R && R.gc) };
+  return { fail, bad, lines, z, rows: rows.length, gc: !!(R && R.gc), span: z ? span : null };
 }
-module.exports = { soak, plan, watch, enough, rise, roster, idle, audit, hash, JOBS, SKEW, DRIFT };
+module.exports = { soak, plan, watch, enough, rise, roster, idle, audit, hash, fields, is: { num, int, bool, str, pt, list, sum64 }, JOBS, SKEW, DRIFT };

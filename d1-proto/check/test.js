@@ -918,13 +918,73 @@ test('15.12 再匯入時的固定摘要也要是完整的物件', async L => {
   is('文字', await go(S15(g)), 'D1P:fixed'); is('少一個名稱', await go(without(g, 'runs')), 'D1P:fixed'); is('不是檢查碼', await go({ ...g, swing: 'x' }), 'D1P:fixed'); is('持倉是空值', await go({ ...g, swing: null }), 'D1P:fixed'); is('還沒有匯入', [(await L.A('state')).rev, (await Fn(L)).fixed], [0, null]); is('正常匯入', (await adm(L, 'in')).s, 200);
 }, { empty: true });
 
+// ── 16 ── 72a-1：領取次數要跟狀態、送出紀錄的筆數對得上
+const both16 = async (M, y) => [await re15(M, y), await plant(M, y)], only16 = (b, id, x) => ({ ...b, outbox: b.outbox.map(o => (o.id === id ? { ...o, ...x } : o)) }), NO16 = ['backup', '擋'];
+const with16 = async (L, f) => { const M = await lab({ patch }); try { await sameKv(L, M); await M.A('install', { empty: true }); await f(M); } finally { await M.end(); } };
+// 合法的備份：兩層都收，重建後逐字相同，還能再備份，沒有送出任何東西
+const good16 = async (L, w) => { const b = clean(await L.A('backup')); await with16(L, async M => is(`${w}：備份、直接放、重建、再備份都可以，沒有再送`, [await plant(M, b), await re15(M, b), (await M.A('backup')).s, (await snap(M)).tries, (await snap(M)).outbox.map(o => ({ ...o, past: 0 })), (await inbox(M)).length], ['ok', 200, 200, b.tries, b.outbox, 0])); return b; };
+test('16.1 已送和已核對各領了兩次：只改次數，兩層都擋，空庫不留東西', async (L, st) => {
+  const b = await both15(L, st); await with16(L, async M => {
+    for (const o of b.outbox) for (const [w, v, db] of [['0', 0], ['-1', -1], ['1（少算一次）', 1], ['3（超過筆數）', 3], ['0.5', 0.5], ['文字 x', 'x'], ['空值', null], ['真假值 false', false], ['文字 "2"（資料庫會自己轉成整數 2，等於沒改）', '2', 'ok']]) is(`${o.status}：次數改成 ${w}`, await both16(M, only16(b, o.id, { tries: v })), ['backup', db || '擋']);
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0');
+  }); await good16(L, '沒有改');
+});
+test('16.2 其他狀態的次數：送出中、沒送到至少一次，還沒送一定是 0，沒作廢過就要正好等於筆數', async (L, st) => {
+  const N = n => note(st, `exit:h${n}:s`, 'h' + n), I = n => `exit:h${n}:s`; await L.A('notify', N(1)); await L.A('sweep', { now: T0 }, 'send-no'); await L.A('notify', N(2)); await L.A('sweep', { now: T0 }, 'send-lost'); await L.A('notify', N(3)); const a = L.A('sweep', { now: T0 }, '', { gate: 'claimed' }); await L.hold('claimed'); await L.A('notify', note(st, 'exit:h1:w', 'h1')); const b = await good16(L, '四種狀態');
+  await with16(L, async M => {
+    for (const [n, w] of [[1, '沒送到'], [2, '不知道'], [3, '送出中']]) { is(`${w}：0 次`, await both16(M, only16(b, I(n), { tries: 0 })), NO16); is(`${w}：2 次`, await both16(M, only16(b, I(n), { tries: 2 })), NO16); }
+    is('還沒送：1 次', await both16(M, only16(b, 'exit:h1:w', { tries: 1 })), NO16); is('不知道：沒有疑問的時間', await both16(M, only16(b, I(2), { unsure: null })), NO16); is('沒送到：塞作廢時間，沒有原因', await both16(M, only16(b, I(1), { voidAt: T0 })), NO16); is('沒送到：塞作廢原因，沒有時間', await both16(M, only16(b, I(1), { why: 'x' })), NO16);
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0');
+  }); await L.go('claimed'); await a;
+});
+// 重新排同一則
+const re16 = async (L, now) => L.A('notify', { ...note(await L.A('state'), E, 'h1', { until: T0 + 600 * MIN }), now });
+for (const [i, later] of [false, true].entries()) test(`16.${3 + i} 作廢再重排（${later ? '重排前版本有往前走' : '同一版'}）：三個階段都能重建；查得出來的矛盾都擋`, async (L, st) => {
+  await L.A('notify', note(st, E, 'h1', { until: T0 + 2 * MIN })); await L.A('sweep', { now: T0 }, 'send-no'); await L.A('sweep', { now: T0 + MIN }, '', { jump: 'claimed=90000' }); const of = b => { const o = b.outbox.find(o => o.id === E); return [o.status, o.tries, b.tries.filter(t => t.id === E).length]; };
+  const v = await good16(L, '作廢'); is('作廢：2 次、2 筆', of(v), ['void', 2, 2]); if (later) await L.A('do', edit(await L.A('state'), 'h2', 555)); await re16(L, T0 + 5 * MIN); const w = await good16(L, '重新排'); is('重新排：0 次、2 筆', of(w), ['wait', 0, 2]); await L.A('sweep', { now: T0 + 6 * MIN }); const z = await good16(L, '再送到'); is('再送到：1 次、3 筆', of(z), ['sent', 1, 3]);
+  await with16(L, async M => {
+    for (const [n, y] of [['作廢：3 次', only16(v, E, { tries: 3 })], ['作廢：-1 次', only16(v, E, { tries: -1 })], ['作廢：沒有時間', only16(v, E, { voidAt: null })], ['作廢：沒有時間也沒有原因', only16(v, E, { voidAt: null, why: null })], ['作廢：沒有原因', only16(v, E, { why: null })], ['重新排：1 次', only16(w, E, { tries: 1 })], ['重新排：-1 次', only16(w, E, { tries: -1 })], ['再送到：0 次', only16(z, E, { tries: 0 })], ['再送到：4 次', only16(z, E, { tries: 4 })], ['再送到：拿掉作廢過的痕跡', only16(z, E, { voidAt: null, why: null })]]) is(n, await both16(M, y), NO16);
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0');
+    // 界線：作廢過的只能查範圍。這裡照實記下現在會收的，免得以後以為擋得住
+    is('界線：作廢過的，次數在範圍內改掉看不出來（1 改 2、1 改 3）', [await plant(M, only16(z, E, { tries: 2 })), await plant(M, only16(z, E, { tries: 3 }))], ['ok', 'ok']);
+  });
+});
+test('16.5 停用、恢復之後再重排：上一輪的送出紀錄不能算進這一輪；這一輪的每一筆都要算到', async (L, st) => {
+  await L.A('notify', ev(st)); await L.A('sweep', { now: T0 }, 'send-no'); await L.A('sweep', { now: T0 + 5 * MIN }, 'send-no'); await adm(L, 'freeze'); await good16(L, '停用'); await adm(L, 'open', { now: T0 + 6 * MIN }); await good16(L, '恢復時作廢'); await re16(L, T0 + 7 * MIN); await L.A('sweep', { now: T0 + 7 * MIN }, 'send-no'); await L.A('do', edit(await L.A('state'), 'h2', 555)); await L.A('sweep', { now: T0 + 12 * MIN }); const z = await good16(L, '再送到'), o = z.outbox.find(o => o.id === E); is('2 次、4 筆', [o.status, o.tries, z.tries.length], ['sent', 2, 4]);
+  await with16(L, async M => { is('算進上一輪的（3 次）', await both16(M, only16(z, E, { tries: 3 })), NO16); is('算進上一輪的（4 次）', await both16(M, only16(z, E, { tries: 4 })), NO16); is('0 次', await both16(M, only16(z, E, { tries: 0 })), NO16); is('空庫還是空的', await rows15(M), '0,0,0,0,0'); });
+});
+test('16.6 排進來之後（版本比較新）的每一筆都要算到', async (L, st) => {
+  await L.A('notify', ev(st)); await L.A('sweep', { now: T0 }, 'send-no'); await adm(L, 'freeze'); await adm(L, 'open', { now: T0 + MIN }); await re16(L, T0 + 2 * MIN); await L.A('do', edit(await L.A('state'), 'h2', 555)); await L.A('sweep', { now: T0 + 3 * MIN }, 'send-no'); await L.A('sweep', { now: T0 + 8 * MIN }); const z = await good16(L, '再送到'), o = z.outbox.find(o => o.id === E); is('2 次、3 筆', [o.status, o.tries, z.tries.length], ['sent', 2, 3]);
+  await with16(L, async M => is('少算一次（1 次）', await both16(M, only16(z, E, { tries: 1 })), NO16));
+});
+test('16.7 作廢重排之後不知道有沒有送到，再補核對：合法；疑問的時間不能不見', async (L, st) => {
+  await L.A('notify', ev(st)); await L.A('sweep', { now: T0 }, 'send-lost'); await adm(L, 'freeze'); await adm(L, 'open', { now: T0 + MIN }); await re16(L, T0 + 2 * MIN); const u = await good16(L, '重排成不知道'), of = b => { const o = b.outbox.find(o => o.id === E); return [o.status, o.tries, o.unsure !== null, b.tries.length]; }; is('不知道、0 次、1 筆', of(u), ['unknown', 0, true, 1]);
+  await L.A('sweep', { now: T0 + 7 * MIN }); const z = await good16(L, '補了核對'); is('核對完成、1 次、2 筆', of(z), ['checked', 1, true, 2]);
+  await with16(L, async M => { is('核對完成：0 次', await both16(M, only16(z, E, { tries: 0 })), NO16); is('核對完成：沒有疑問的時間', await both16(M, only16(z, E, { unsure: null })), NO16); is('不知道：沒有疑問的時間', await both16(M, only16(u, E, { unsure: null })), NO16); is('空庫還是空的', await rows15(M), '0,0,0,0,0'); });
+});
+test('16.8 同一則多一筆、只換擁有者：沒作廢過的查得出來；作廢過的查不出來，照實記下', async (L, st) => {
+  const b = await both15(L, st), more = (b, id) => ({ ...b, tries: [...b.tries, { ...b.tries.find(t => t.id === id), owner: 'copy' }] }); await with16(L, async M => { for (const o of b.outbox) is(`${o.status}：多一筆`, await both16(M, more(b, o.id)), NO16); is('空庫還是空的', await rows15(M), '0,0,0,0,0'); });
+  await L.A('notify', note(st, 'exit:h3:v', 'h3', { until: T0 + 13 * MIN })); await L.A('sweep', { now: T0 + 12 * MIN }, '', { jump: 'claimed=90000' }); const v = await good16(L, '作廢過'); is('作廢，1 次', [v.outbox.find(o => o.id === 'exit:h3:v').status, v.outbox.find(o => o.id === 'exit:h3:v').tries], ['void', 1]); await with16(L, async M => is('界線：作廢過的多一筆，兩層都收', [await plant(M, more(v, 'exit:h3:v')), await re15(M, more(v, 'exit:h3:v'))], ['ok', 200]));
+});
+test('16.9 欄位型別、多欄少欄、不認得的狀態：備份檢查先擋或資料庫擋，都回同一種答案，空庫不留東西', async (L, st) => {
+  const b = await both15(L, st), o = b.outbox[0]; await with16(L, async M => {
+    const plan = async y => (await M.A('plan', { backup: await seal(y) })).code; for (const [w, y] of [['通知的期限是小數', only16(b, o.id, { until: 0.5 })], ['通知的期限是文字', only16(b, o.id, { until: '9' })], ['通知的原因是數字', only16(b, o.id, { why: 1 })], ['通知少一欄', { ...b, outbox: b.outbox.map(x => without(x, 'why')) }], ['通知多一欄', only16(b, o.id, { zz: 1 })], ['送出紀錄的開始時間是空值', { ...b, tries: b.tries.map((t, i) => (i ? t : { ...t, at: null })) }], ['動作紀錄的時間是文字', { ...b, ops: b.ops.map((x, i) => (i ? x : { ...x, at: 'x' })) }], ['主要紀錄的時間是小數', { ...b, state: { ...b.state, at: 0.5 } }], ['停寫紀錄的時間是文字', { ...b, fence: { ...b.fence, closedAt: 'x' } }], ['整列是空值', { ...b, outbox: [null, ...b.outbox] }]]) is(`程式先擋：${w}`, [await plan(y), await re15(M, y)], ['backup', 'backup']);
+    for (const [w, y] of [['日期格式不對', only16(b, o.id, { day: 'x' })], ['內容不是標準格式', only16(b, o.id, { need: 'x' })], ['不認得的結果', { ...b, tries: b.tries.map(t => (t.result === 'failed' ? { ...t, result: 'zz' } : t)) }]]) is(`資料庫擋，不是回「壞掉了」：${w}`, [(await plan(y)) === 'backup', (x => x.code)(await M.A('rebuild', { backup: await seal(y), op: 'rebuild-0001', confirm: (await seal(y)).sum, now: T0 }))], [false, 'backup']);
+    is('空庫還是空的', await rows15(M), '0,0,0,0,0'); is('合法的', await re15(M, b), 200); is('已經有資料的，不能再重建一次', (await re15(M, b)) !== 200, true);
+  });
+});
+test('16.10 界線：變回原本的，確認之後把那一筆的名稱換成另一個合法名稱，看不出來；內容真的不同的查得出來', async L => {
+  await adm(L, 'freeze'); await put(L, 880); await L.A('touched'); await put(L, 1000); await ok(L); const swap = b => { const s = JSON.parse(b.fence.seen); return { ...b, fence: { ...b.fence, seen: S15(s.map((x, i) => (i === s.length - 1 ? { ...x, list: ['orders'] } : x))) } }; }; const b = clean(await L.A('backup')); await with16(L, async M => is('變回原本的：兩層都收', [await plant(M, swap(b)), await re15(M, swap(b))], ['ok', 200]));
+  await put(L, 880); await ok(L); const c = clean(await L.A('backup')); await with16(L, async M => is('1000 變 880：兩層都擋', await both16(M, swap(c)), NO16)); await put(L, 1000); await L.A('touched'); is('現場：還沒確認時不能換', await dry1(L, ['UPDATE fence SET alarm = ?', S15({ ...JSON.parse((await Fn(L)).alarm), list: ['orders'] })]), '擋');
+});
+
 const ran = [], Q = T.filter(([n]) => !want || want.split(',').includes(n.split(' ')[0]));
 await Promise.all(Array.from({ length: +process.env.JOBS || 3 }, async () => {
   for (let x; (x = Q.shift());) await who.run({ n: x[0], k: 0, t: Date.now() }, async () => {
     const t = Date.now(), [n, f, o] = x, L = await lab({ patch }), me = { test: n, done: false }; ran.push(me);
     try { await f(L, o.empty ? null : await fill(L)); is('沒有任何對外連線', L.net.n, 0); me.done = true; } catch (e) { broken.push({ test: n, error: String(e.message).slice(0, 300) }); }
     // 停在哪一步、有沒有等太久：0 = 還停著，1 = 已放行，-1 = 等太久自己走掉
-    try { me.gates = (await L.db.prepare("SELECT tag, go FROM gate WHERE go <> 1").all()).results; } catch (e) { me.gates = []; }      // 還沒建表就出錯的測試沒有這張表
+    try { me.gates = (await L.db.prepare("SELECT tag, go FROM gate WHERE go <> 1").all()).results; } catch (e) { me.gates = []; if (!/no such table/.test(e.message)) broken.push({ test: n, error: '測具：讀不到暫停點 ' + String(e.message).slice(0, 200) }); }      // 只有「還沒建表」不算錯；建了卻讀不到，就不知道有沒有等太久
     if (me.gates.some(g => g.go === -1)) broken.push({ test: n, error: '測具：等太久沒有放行 ' + me.gates.filter(g => g.go === -1).map(g => g.tag).join('、') });
     me.ms = Date.now() - t; await L.end();
   });

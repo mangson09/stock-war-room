@@ -129,8 +129,15 @@ END`,
         WHEN o.status = 'sending' THEN t.run = o.run AND (t.result IS NULL OR o.run <> NEW.run)
         WHEN o.status = 'failed' THEN t.run = o.run AND t.result = 'failed'
         ELSE 1 END) END, 0))
-    -- 領取幾次就要有幾筆送出紀錄（作廢重排會把次數歸零，紀錄還留著），也不能有不屬於任何通知的紀錄
-    OR EXISTS (SELECT 1 FROM outbox o WHERE (SELECT COUNT(*) FROM tries t WHERE t.id = o.id) < o.tries) OR EXISTS (SELECT 1 FROM tries WHERE id NOT IN (SELECT id FROM outbox))
+    -- 領取次數（tries）要跟狀態、送出紀錄的筆數對得上。store.js 的 counted 是同一套規則，要一起改
+    --   已送、已核對、送出中、沒送到：至少領過一次；還沒送：一定是 0
+    --   從來沒作廢過（voidAt 是空的，重排也不會清掉它）：正好等於送出紀錄的筆數
+    --   作廢過：重排會歸零、舊紀錄留著，所以只能查範圍。排進來之後（版本比較新）的都要算到，別的輪次的一筆都不能算
+    --   作廢要有時間和原因；不知道、補核對要有疑問的時間
+    OR EXISTS (SELECT 1 FROM outbox o WHERE NOT COALESCE(o.tries >= (o.status IN ('sent', 'checked', 'sending', 'failed')) AND (o.status <> 'wait' OR o.tries = 0)
+      AND (SELECT o.tries BETWEEN TOTAL(t.rev > o.rev) AND TOTAL(t.run = o.run) AND (o.voidAt IS NOT NULL OR o.tries = COUNT(*)) FROM tries t WHERE t.id = o.id)
+      AND (o.voidAt IS NULL) = (o.why IS NULL) AND (o.status <> 'void' OR o.voidAt IS NOT NULL) AND (o.unsure IS NOT NULL OR (o.status <> 'unknown' AND o.extra = 0)), 0))
+    OR EXISTS (SELECT 1 FROM tries WHERE id NOT IN (SELECT id FROM outbox))
     -- 確認紀錄要從第一次匯入時的樣子接起，前面不能少
     OR COALESCE((SELECT COALESCE(json_extract(seen, '$[0].was'), fixed) FROM fence), '') <> COALESCE((SELECT json_extract(res, '$.fixed') FROM ops WHERE kind = 'import' ORDER BY rev LIMIT 1), '')
     OR (NEW.rev > 0 AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.rev = NEW.rev AND o.op = NEW.op AND o.db = NEW.db AND o.run = NEW.run AND o.sum = NEW.sum)) THEN RAISE(ABORT, 'D1P:direct') END;

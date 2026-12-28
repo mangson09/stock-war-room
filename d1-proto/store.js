@@ -210,19 +210,27 @@ export const proven = (o, t, run) => {
   if (o.okAt !== null) return false;
   return o.status === 'sending' ? t.run === o.run && (t.result === null || o.run !== run) : o.status === 'failed' ? t.run === o.run && t.result === 'failed' : true;
 };
+// 領取次數跟狀態、送出紀錄的筆數對不對得上。t 是這一則全部的送出紀錄。作廢過的只能查範圍，因為重排會把次數歸零、舊紀錄留著
+export const counted = (o, t) => o.tries >= (['sent', 'checked', 'sending', 'failed'].includes(o.status) ? 1 : 0) && (o.status !== 'wait' || o.tries === 0)
+  && o.tries >= t.filter(x => x.rev > o.rev).length && o.tries <= t.filter(x => x.run === o.run).length && (o.voidAt !== null || o.tries === t.length)
+  && (o.voidAt === null) === (o.why === null) && (o.status !== 'void' || o.voidAt !== null) && (o.unsure !== null || (o.status !== 'unknown' && o.extra === 0));
+// 每一列的欄位要跟資料表一模一樣：不多不少、整數就是整數、文字就是文字、不能空的不能空。直接讀 schema.js 的定義，不另外抄一份
+const COLS = Object.fromEntries(['fence', 'state', 'ops', 'outbox', 'tries'].map(t => [t, [...SCHEMA.find(x => x.startsWith(`CREATE TABLE ${t} (`)).matchAll(/^\s+(\w+) (TEXT|INTEGER)(.*)$/gm)].map(([, k, type, more]) => [k, type, /NOT NULL|PRIMARY KEY/.test(more)])]));
+const typed = (t, x) => obj(x) && Object.keys(x).length === COLS[t].length && COLS[t].every(([k, type, must]) => k in x && (x[k] === null ? !must : type === 'TEXT' ? typeof x[k] === 'string' : Number.isSafeInteger(x[k])));
 export async function checkBackup(b, valid) {
   const bad = m => { throw stop('backup', '這份備份不能用：' + m); };
   if (!b || b.v !== 3 || !b.state || !b.fence || b.fence.closed !== 1 || !b.fence.fixed || !['ops', 'outbox', 'tries'].every(k => Array.isArray(b[k]))) bad('不完整');
   const { sum, ...x } = b;
   if (sum !== await sha(canon(x))) bad('內容跟檢查碼對不起來');
+  if (!b.ops.some(o => o && o.kind === 'import')) bad('還沒有匯入過資料');
+  if (!typed('fence', b.fence) || !typed('state', b.state) || !['ops', 'outbox', 'tries'].every(t => b[t].every(x => typed(t, x)))) bad('有欄位的型別不對');
   const cur = await parse(b.state).catch(() => bad('主要紀錄壞掉')), z = b.ops.at(-1);
-  if (!b.ops.some(o => o.kind === 'import')) bad('還沒有匯入過資料');
   if (cur.head !== b.head || cur.rev !== b.ops.length || b.ops.some((o, i) => o.rev !== i + 1 || (i && (o.baseOp !== b.ops[i - 1].op || o.baseDb !== b.ops[i - 1].db || o.baseRun !== b.ops[i - 1].run))) || headOf(z) !== cur.head || z.sum !== cur.sum) bad('動作紀錄不連續');
   // 每一則通知要有對得上的送出紀錄；停寫的確認紀錄從第一次匯入接起，一筆接一筆，最後一筆就是現在確認過的樣子
   const T = new Map(b.tries.map(t => [t.owner, t]));
-  //   領取幾次就要有幾筆送出紀錄（作廢重排會把次數歸零，紀錄還留著，所以可以比較多），也不能有不屬於任何通知的紀錄
-  const n = new Map(b.outbox.map(o => [o.id, 0])); let stray = false; for (const t of b.tries) if (n.has(t.id)) n.set(t.id, n.get(t.id) + 1); else stray = true;
-  if (T.size !== b.tries.length || stray || !b.outbox.every(o => n.get(o.id) >= o.tries && proven(o, T.get(o.owner), cur.run))) bad('有通知跟送出紀錄對不起來');
+  //   不能有不屬於任何通知的送出紀錄
+  const n = new Map(b.outbox.map(o => [o.id, []])); let stray = false; for (const t of b.tries) if (n.has(t.id)) n.get(t.id).push(t); else stray = true;
+  if (T.size !== b.tries.length || stray || !b.outbox.every(o => counted(o, n.get(o.id)) && proven(o, T.get(o.owner), cur.run))) bad('有通知跟送出紀錄對不起來');
   const J = x => { try { const y = JSON.parse(x); return once(x, y) ? y : null; } catch (e) { return null; } }, S = J(b.fence.seen), F = J(b.fence.fixed), A = b.fence.alarm == null ? null : J(b.fence.alarm) || {}, eq = (x, y) => canon(x) === canon(y);
   if (!names(F) || !Array.isArray(S) || !S.every((x, i) => record(x) && (!i || eq(x.was, S[i - 1].now))) || (S.length && !eq(S.at(-1).now, F)) || (A && !(record(A) && eq(A.was, F))) || !eq(S.length ? S[0].was : F, (J(b.ops.find(o => o.kind === 'import').res) || {}).fixed)) bad('停寫的確認紀錄不完整');
   try { valid(cur.data); } catch (e) { bad('持倉或掛單表的結構不完整'); }
@@ -253,8 +261,10 @@ export async function rebuild(db, b, { op, confirm, now, valid }) {
     for (let i = 0; i < rows.length; i += 200) L.push(db.prepare(`INSERT INTO ${t} (${K.join(',')}) SELECT ${K.map(k => `json_extract(value, '$.${k}')`).join(',')} FROM json_each(?)`).bind(JSON.stringify(rows.slice(i, i + 200))));
     return L;
   };
-  await db.batch([...put('fence', [b.fence]), ...put('ops', b.ops.map(o => ({ ...o, past: 1 }))), ...put('outbox', b.outbox.map(o => ({ ...o, past: 1 }))), ...put('tries', b.tries),
-    ...put('state', [{ ...b.state, mode: 'frozen' }]), hushOp(db, old, op, now)]);
+  // 資料庫自己再查一次。有一項不合就整筆退回，新的資料庫還是空的
+  const L = [...put('fence', [b.fence]), ...put('ops', b.ops.map(o => ({ ...o, past: 1 }))), ...put('outbox', b.outbox.map(o => ({ ...o, past: 1 }))), ...put('tries', b.tries),
+    ...put('state', [{ ...b.state, mode: 'frozen' }]), hushOp(db, old, op, now)];
+  try { await db.batch(L); } catch (e) { throw /D1P:(keep|direct)|constraint/i.test(e.message) ? stop('backup', '沒有重建：資料庫不收。這個資料庫不是空的，或這份備份對不起來') : e; }
   return load(db);
 }
 // 停用、恢復、退回的各步。除了停用和封鎖，都要帶看過的版本和核對過的內容

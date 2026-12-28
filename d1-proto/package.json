@@ -1,0 +1,1 @@
+{ "name": "d1-proto", "private": true, "type": "module", "scripts": { "test": "node check/test.js && node check/crash.js && node check/pages.js", "break": "node check/break.js", "usage": "node check/usage.js" }, "devDependencies": { "miniflare": "4.20260730.0" } }

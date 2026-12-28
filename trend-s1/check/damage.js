@@ -1,5 +1,5 @@
 /*
- * 30zp 的正反例（FILES、NETS），repro-30zp.js 和 test-zp.js 共用；30zr 的（ODD、WRECK），repro-30zr.js 和 test-zr.js 共用，格式相同。
+ * 30zp 的正反例（FILES、NETS），repro-30zp.js 和 test-zp.js 共用；30zr 的（ODD、WRECK），repro-30zr.js 和 test-zr.js 共用；30zt 的（PROOF），repro-30zt.js 和 test-zt.js 共用。格式都相同。
  * FILES：一次正常短測存下來的兩個檔，只改一處，再重新核對，該退出 0、1 還是 3。每一例：[分類, 說明, 應有的退出碼, 怎麼改, 只有新版才有的欄]
  * 　怎麼改：d 是 { s 開始, p 程序狀態, r 結束紀錄, body 中間印出來的每一行, last 驗收結果那一行, calls 逐次紀錄的文字 }；s、p、r 改成文字就照原樣寫進檔案
  * NETS：網路介面表和路由表讀到的各種樣子，該不該放行。每一例：[分類, 說明, 該放行嗎, 每一張表讀到什麼]，沒寫的表就是不存在
@@ -43,6 +43,30 @@ const ODD = [
   f('有一次出錯，工作名稱又是壞物件', d => row(d, 'calc', x => { x.err = '壞了'; x.ans = ''; x.job = BOOM; })), f('有一次出錯，錯誤的字裡有換行和「驗收結果　通過」', d => row(d, 'calc', x => { x.err = LINE; x.ans = ''; })), f('結束紀錄寫失敗，型別都對', d => { d.r.state = 'fail'; d.r.code = 1; d.r.why = '答案不同'; }), f('結束紀錄寫失敗，原因卻是壞物件，逐次紀錄看不出失敗', d => { d.r.state = 'fail'; d.r.code = 1; d.r.why = BOOM; }, 3),
   f('連續三次超過 5 秒，但逐次紀錄整份是空的', d => { slow(d); d.calls = ''; }, 3),
 ];
+// 30zt-1：缺證據（3）和真的失敗（1）要分開。改到逐次檔的，每一例跑兩種：結束紀錄的筆數和指紋保留原來的，或照改過的檔重算
+const rows = (d, g) => { const l = d.calls.split('\n').slice(0, -1).map(x => JSON.parse(x)); d.calls = (g(l, l.filter(x => x.t === 'calc')) || l).map(x => `${J(x)}\n`).join(''); }, first = g => d => rows(d, l => { l[0].first = g(l[0].first) || l[0].first; }), names = g => d => rows(d, l => { l[0].names = g(l[0].names); }), flip = (l, a, b) => { [l[a], l[b]] = [l[b], l[a]]; };
+const BASE = { 少最後一格: first(l => l.slice(0, -1)), 空陣列: first(() => []), 對調: first(l => flip(l, 12, 13)), 沒有開頭: d => rows(d, l => l.slice(1)) }, NOMIN = { 刪掉: d => { delete d.s.minutes; }, 壞物件: d => { d.s.minutes = BOOM; }, 文字: d => { d.s.minutes = String(d.s.minutes); } };
+const ERR = d => rows(d, (l, q) => { q[0].err = '測試錯誤'; q[0].ans = ''; }), LATE = (...at) => d => rows(d, (l, q) => at.forEach(i => { q[i].off = q[i].on + 5100; q[i].ms = 5100; })), LATE3 = LATE(0, 1, 2), TURN = d => rows(d, (l, q) => { q[14].ans = 'f'.repeat(64); }), CLIMB = d => rows(d, l => l.filter(x => x.t === 'slot').forEach((x, i) => { x.mem = 20 + 10 * i; }));
+const one = (kind, what, want, ...g) => [[kind, what, want, d => g.forEach(h => h(d))]], two = (kind, what, want, ...g) => [[kind, `${what}（摘要沒改）`, want, d => g.forEach(h => h(d))], [kind, `${what}（摘要重算）`, want, d => { g.forEach(h => h(d)); seal(d); }]];
+const PROOF = [
+  one('對照', '兩個檔都沒動', 0),
+  // 沒有基準可以比：不能說答案變了
+  two('缺基準', '少最後一格', 3, BASE.少最後一格), two('缺基準', '少第一格，整排往前移', 3, first(l => l.slice(1))), two('缺基準', '空陣列', 3, BASE.空陣列), two('缺基準', '第一格是無效的短字', 3, first(l => { l[0] = 'abc'; })), two('缺基準', '第一格是空的（null）', 3, first(l => { l[0] = null; })), two('缺基準', '第一格跟第二格相同', 3, first(l => { l[0] = l[1]; })), two('缺基準', '多一格', 3, first(l => [...l, 'e'.repeat(64)])),
+  two('缺基準', '工作名單是空的', 3, names(() => [])), two('缺基準', '工作名單少一個', 3, names(l => l.slice(0, -1))), two('缺基準', '工作名單有兩個對調', 3, names(l => { flip(l, 0, 1); return l; })), two('缺基準', '沒有開頭那一筆', 3, BASE.沒有開頭), two('缺基準', '開頭出現兩次，第二筆的基準不同', 3, d => rows(d, l => [l[0], { ...l[0], first: l[0].first.map((_, i) => String(i % 10).repeat(60) + 'abcd'.slice(0, 3) + (i > 9 ? 'a' : 'b')) }, ...l.slice(1)])),
+  two('錯位', '基準最後兩格對調', 3, BASE.對調), two('錯位', '基準整排往後轉一格', 3, first(l => [l[13], ...l.slice(0, 13)])),
+  // 有別的證據，失敗要留著
+  two('真錯', '有一次出錯', 1, ERR), two('真錯', '連續三次超過 5 秒', 1, LATE3), two('真錯', '有一次答案不同', 1, TURN), two('真錯', '記憶體一路上升', 1, CLIMB), two('真錯', '基準第一格換成另一個合格的值，每一次都跟它不同', 1, first(l => { l[0] = 'e'.repeat(64); })),
+  ...['少最後一格', '空陣列', '對調', '沒有開頭'].flatMap(k => [two('缺基準有真錯', `基準${k}，又有一次出錯`, 1, BASE[k], ERR), two('缺基準有真錯', `基準${k}，又連續三次超過 5 秒`, 1, BASE[k], LATE3), two('缺基準有真錯', `基準${k}，同一種工作又算出兩種答案`, 1, BASE[k], TURN)]),
+  // 不知道總長：不猜，但是跟總長無關的失敗要留著
+  ...Object.keys(NOMIN).flatMap(k => [one('缺分鐘', `分鐘數${k}，沒有別的錯`, 3, NOMIN[k]), two('缺分鐘有真錯', `分鐘數${k}，又有一次出錯`, 1, NOMIN[k], ERR), two('缺分鐘有真錯', `分鐘數${k}，又連續三次超過 5 秒`, 1, NOMIN[k], LATE3), two('缺分鐘有真錯', `分鐘數${k}，又有一次答案不同`, 1, NOMIN[k], TURN)]),
+  one('缺分鐘', '分鐘數寫 0', 3, d => { d.s.minutes = 0; }), one('缺分鐘', '分鐘數寫 481', 3, d => { d.s.minutes = 481; }), two('缺分鐘', '分鐘數刪掉，記憶體一路上升：不知道總長，不能判', 3, NOMIN.刪掉, CLIMB), two('缺分鐘', '分鐘數刪掉，只有兩次超過 5 秒', 3, NOMIN.刪掉, LATE(0, 1)), two('缺分鐘', '分鐘數刪掉，基準又少最後一格', 3, NOMIN.刪掉, BASE.少最後一格), two('缺分鐘有真錯', '分鐘數刪掉，基準少最後一格，又有一次出錯', 1, NOMIN.刪掉, BASE.少最後一格, ERR), two('缺分鐘有真錯', '分鐘數寫成別的合格數字，又有一次出錯', 1, d => { d.s.minutes = 480; }, ERR),
+  // 不知道是哪一次，或是別次的紀錄：不能拿來定罪
+  two('缺編號', '編號刪掉，又有一次出錯', 3, d => { delete d.s.id; }, ERR), two('缺編號', '編號是空字串，又連續三次超過 5 秒', 3, d => { d.s.id = ''; }, LATE3), one('缺編號', '編號刪掉，結束紀錄的編號是空字串、寫失敗', 3, d => { delete d.s.id; Object.assign(d.r, { id: '', state: 'fail', code: 1, why: '答案不同' }); }),
+  two('不同次', '開始寫別次的編號，又有一次出錯', 3, d => { d.s.id = OTHER; }, ERR), two('不同次', '逐次檔整份是別次的，又連續三次超過 5 秒', 3, LATE3, d => rows(d, l => l.forEach(x => { x.id = OTHER; }))), two('不同次', '只有出錯的那一筆是別次的', 3, ERR, d => rows(d, (l, q) => { q[0].id = OTHER; })), two('不同次', '分鐘數刪掉，出錯的那一筆是別次的', 3, NOMIN.刪掉, ERR, d => rows(d, (l, q) => { q[0].id = OTHER; })),
+  // 每一種失敗自己的證據也要夠
+  two('證據不夠', '三次超過 5 秒，但不連續', 3, LATE(0, 2, 4)), two('證據不夠', '連續三次超過 5 秒，中間那次看不出是第幾次', 3, LATE3, d => rows(d, (l, q) => { q[1].q = null; })), two('證據不夠', '只有毫秒數寫 5100，起訖只差正常時間', 3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { x.ms = 5100; }))), two('證據不夠', '記憶體一路上升，但少一段', 3, CLIMB, d => rows(d, l => l.filter(x => x.t !== 'slot' || x.slot !== 4))), two('證據不夠', '記憶體一路上升，但有一段重複、編號不對', 3, CLIMB, d => rows(d, l => l.forEach(x => { if (x.t === 'slot' && x.slot === 4) x.slot = 3; }))), two('證據不夠', '答案不同的那一次，工作編號對不上', 3, TURN, d => rows(d, (l, q) => { q[14].k = 5; })),
+  two('真錯', '連續三次超過 5 秒，毫秒數不見了，起訖還在', 1, LATE3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { delete x.ms; }))), two('真錯', '連續三次超過 5 秒，結束時間不見了，毫秒數還在', 1, LATE3, d => rows(d, (l, q) => q.slice(0, 3).forEach(x => { delete x.off; }))),
+].flat();
 const TAGS = ['開始　', '程序狀態　', '結束紀錄　'];
 // 拆開、改一處、照原來的順序組回去。回傳 { file, calls }
 function damage(got, c, twin) {
@@ -74,4 +98,4 @@ const WRECK = [
   ['格式', '第六版資料多一欄', false, { dev: lo, route: empty, ipv6_route: { text: r6('lo').text.replace('\n', ' lo\n') } }], ['格式', '第六版只有一個換行', false, { dev: lo, route: empty, ipv6_route: { text: '\n' } }],
 ];
 const reads = x => f => x[f] || gone;
-module.exports = { FILES, NETS, ODD, WRECK, damage, reads };
+module.exports = { FILES, NETS, ODD, WRECK, PROOF, damage, reads };

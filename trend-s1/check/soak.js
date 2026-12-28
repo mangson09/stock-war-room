@@ -149,27 +149,43 @@ const shape = (x, id) => {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return '不是一筆紀錄'; if (!str(x.t) || !Object.hasOwn(SHAPE, x.t)) return '看不出是哪一種'; return fields(x, { i: int, id: str, t: str, ...SHAPE[x.t] }) || (x.id !== id ? '是別次的紀錄' : '');
 };
 /*
- * 不管紀錄完不完整，光看留下來的就能確定的失敗：連續 3 次超過 5 秒、答案不同、出錯、記憶體上升。
- * 只看這一次的、自己看得懂的那幾筆；中間斷掉就不算連續
+ * 基準答案能不能拿來比（30zt）。開頭要剛好一筆、欄位對、14 種工作和 14 個基準都齊、順序對。缺一個就沒有東西可以比，不能說答案變了。
+ * 還有一種是順序錯位：每一種工作第一次的答案，合起來剛好就是那幾個基準、只是配錯工作，那是基準放錯位置，也不能說答案變了。真的跑的時候答案一不同就停，不會長成這樣。後來又變的，照「同一種工作前後不同」算失敗
+ */
+function basis(rows, id) {
+  const heads = rows.filter(x => x.t === 'head'), h = heads[0], why = heads.length !== 1 ? `開頭有 ${heads.length} 筆` : shape(h, id) || roster(h.names, h.first).join('；'); if (why) return { first: null, why };
+  const seen = new Map(); rows.filter(answered).forEach(x => { if (!seen.has(x.k)) seen.set(x.k, x.ans); }); const got = [...seen], line = f => got.map(f).sort().join();
+  return got.some(([k, a]) => a !== h.first[k]) && line(([k]) => h.first[k]) === line(([, a]) => a) ? { first: null, why: '基準答案的順序跟工作對不上' } : { first: h.first, why: '' };
+}
+// 看得出是第幾次、哪一種工作，而且真的有答案的計算
+const answered = x => x.t === 'calc' && !x.err && sum64(x.ans) && int(x.q) && x.k === x.q % JOBS.length && x.job === JOBS[x.k];
+/*
+ * 不管紀錄完不完整，光看留下來的就能確定的失敗：出錯、連續 3 次超過 5 秒、答案不同、記憶體上升。
+ * 只看這一次的、自己看得懂的那幾筆；中間斷掉就不算連續。每一種失敗只靠自己的證據（30zt）：
+ *   出錯、連續慢：跟總長、跟基準都無關。慢看起訖兩個讀數，讀數不全才看寫的毫秒數
+ *   答案不同：有基準就跟基準比；沒有基準，只有同一種工作前後算出兩種答案才算
+ *   記憶體上升：要知道總長（p），而且每一段都齊、照順序
  */
 function known(p, rows, id) {
-  const mine = rows.filter(x => x && typeof x === 'object' && x.id === id), head = mine.find(x => x.t === 'head' && !shape(x, id)), bad = new Set(); let row = 0, prev = null;
+  const mine = rows.filter(x => x && typeof x === 'object' && x.id === id), base = basis(mine, id), was = base.first || [], bad = new Set(); let row = 0, prev = null;
   mine.filter(x => x.t === 'calc').forEach(x => {
-    if (str(x.err) && x.err) bad.add(`${str(x.job) ? x.job : '有一次計算'}：${x.err}`); else if (head && sum64(x.ans) && int(x.q) && x.k === x.q % JOBS.length && x.job === JOBS[x.k] && x.ans !== head.first[x.k]) bad.add(`${head.names[x.k]}：答案跟開始時不同`);
-    const ms = Math.max(num(x.ms) ? x.ms : 0, num(x.on) && num(x.off) ? x.off - x.on : 0); row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0; prev = int(x.q) ? x.q : null; if (row >= 3) bad.add('連續 3 次超過 5 秒');
+    if (str(x.err) && x.err) bad.add(`${str(x.job) ? x.job : '有一次計算'}：${x.err}`); else if (answered(x)) { if (was[x.k] == null) was[x.k] = x.ans; else if (x.ans !== was[x.k]) bad.add(`${x.job}：${base.first ? '答案跟開始時不同' : '同一種工作前後答案不同'}`); }
+    const ms = num(x.on) && num(x.off) ? x.off - x.on : num(x.ms) ? x.ms : 0; row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0; prev = int(x.q) ? x.q : null; if (row >= 3) bad.add('連續 3 次超過 5 秒');
   });
-  const mem = mine.filter(x => x.t === 'slot' && num(x.mem)).map(x => x.mem), r = mem.length === p.slots && rise(mem); if (r && r.up) bad.add('記憶體上升'); return [...bad];
+  const mem = mine.filter(x => x.t === 'slot'), r = p && mem.length === p.slots && mem.every((x, i) => !shape(x, id) && x.slot === i + 1) && rise(mem.map(x => x.mem)); if (r && r.up) bad.add('記憶體上升'); return { fail: [...bad], base: base.why };
 }
 /*
  * 拿逐次紀錄從第一筆重新判一次。o：{ id, minutes, simulated }。回傳 { fail: 確定的失敗, bad: 不能採用的原因, lines: 應該印出來的每一行, z: 重算的結果, rows: 幾筆 }
+ * 不知道總長（minutes 是 0）：不重算、不猜，只回報跟總長無關的失敗，而且一定附上不能採用的原因（30zt）
  * 每一筆都要看得懂、接得上前一筆，而且跟重算的一樣：第幾次、輪到哪一種、常態或連算、計算時間、每一段的次數和 P95
  */
 function audit(text, o) {
-  const p = plan(o.minutes), kind = kindOf(p, o.minutes, o.simulated), raw = String(text).split('\n'), bad = [], lines = [kind], rows = []; let R = null, z = null, q = 0, span = null; if (raw.pop() !== '') bad.push('逐次紀錄最後一筆沒有寫完整');
+  const p = o.minutes ? plan(o.minutes) : null, kind = p ? kindOf(p, o.minutes, o.simulated) : '', raw = String(text).split('\n'), bad = [], lines = [kind], rows = []; let R = null, z = null, q = 0, span = null; if (raw.pop() !== '') bad.push('逐次紀錄最後一筆沒有寫完整');
   raw.forEach((x, i) => { try { const y = JSON.parse(x), z = JSON.stringify(y); rows.push(y); if (z !== x) bad.push(`逐次紀錄第 ${i + 1} 筆寫法不對（同一欄寫了兩次，或多了空白）`); } catch (e) { rows.push(null); bad.push(`逐次紀錄第 ${i + 1} 筆讀不出來`); } });
+  const sees = known(p, rows, o.id); if (!p) return { fail: sees.fail, bad: [...bad, ...(sees.base ? [`逐次紀錄：${sees.base}`] : []), '不知道這一次是幾分鐘，足不足時、每一段、記憶體都沒辦法判斷'], lines: [], z: null, rows: rows.length, gc: false, span: null };
   const step = (x, i) => {
     const off = shape(x, o.id); if (off) return off; if (x.i !== i) return `編號是 ${x.i}`; if ((x.t === 'head') !== (i === 0)) return i ? '開頭又出現一次' : '第一筆不是開頭'; if (z) return '結尾後面還有紀錄';
-    if (x.t === 'head') { const l = roster(x.names, x.first); if (l.length) return `工作名單不對：${l.join('；')}`; if (x.minutes !== o.minutes) return `開頭寫 ${x.minutes} 分鐘`; if (x.hardMs !== SLOW) return `慢的界線寫 ${x.hardMs} 毫秒`; R = referee(p, x.names, x.first, x.hardMs, x.p, ''); R.gc = x.gc; span = [x.p[0]]; return ''; }
+    if (x.t === 'head') { const l = roster(x.names, x.first); if (l.length) return `工作名單不對：${l.join('；')}`; if (sees.base) return sees.base; if (x.minutes !== o.minutes) return `開頭寫 ${x.minutes} 分鐘`; if (x.hardMs !== SLOW) return `慢的界線寫 ${x.hardMs} 毫秒`; R = referee(p, x.names, x.first, x.hardMs, x.p, ''); R.gc = x.gc; span = [x.p[0]]; return ''; }
     const from = x.t === 'end' ? x.p : x.a, now = R.now(); if (from[1] < now[1] || from[0] < now[0]) return '時間比前一筆早'; if (R.look(from, false)) R.rest();
     if (x.t === 'end') { if (x.stopped) R.look(from, true); lines.push(R.summary()); z = R.settle(R.gc); span.push(x.p[0]); lines.push(lastLine(kind, z)); return x.state !== z.state || x.code !== z.code || x.runs !== z.runs || x.slots !== z.slots ? `結尾寫 ${x.state}、${x.runs} 次、${x.slots} 段，重算是 ${z.state}、${z.runs} 次、${z.slots} 段` : ''; }
     if (!R.ok()) return '已經該停了，後面還有紀錄';
@@ -178,7 +194,7 @@ function audit(text, o) {
     if (!(x.a[1] <= x.on && x.on <= x.off && x.off <= x.b[1])) return '計算的起訖順序不對'; if (x.ms !== x.off - x.on) return `計算時間寫 ${x.ms} 毫秒，起訖相差 ${x.off - x.on} 毫秒`; if (!x.err && !sum64(x.ans)) return '沒有答案'; q++; R.calc(x, x.ans, false); return '';
   };
   for (let i = 0; i < rows.length; i++) { const w = rows[i] ? step(rows[i], i) : '讀不出來'; if (w) { bad.push(`逐次紀錄第 ${i + 1} 筆：${w}`); break; } }   // 接不上以後，後面的就不能當證據
-  if (!z && !bad.length) bad.push('逐次紀錄沒有結尾'); const sure = R ? R.fail() : '', fail = [sure, ...known(p, rows, o.id)].filter((x, i) => x && (!i || !sure.startsWith(x))); if (z && z.state !== 'pass' && z.state !== 'fail') bad.push(z.why);
+  if (!z && !bad.length) bad.push('逐次紀錄沒有結尾'); const sure = R ? R.fail() : '', fail = [sure, ...sees.fail].filter((x, i) => x && (!i || !sure.startsWith(x))); if (z && z.state !== 'pass' && z.state !== 'fail') bad.push(z.why);
   return { fail, bad, lines, z, rows: rows.length, gc: !!(R && R.gc), span: z ? span : null };
 }
 module.exports = { soak, plan, watch, enough, rise, roster, idle, audit, hash, fields, is: { num, int, bool, str, pt, list, sum64 }, JOBS, SKEW, DRIFT };

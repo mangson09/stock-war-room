@@ -281,7 +281,7 @@ const M = [
   ['ZL2 結束紀錄後面還有字也行', 'check/long-go.js', 'else if (!lines[lines.length - 1].startsWith(HEAD))', 'else if (false)'],
   ['ZL2 結束紀錄沒寫完整也行', 'check/long-go.js', "else if (!text.endsWith('\\n'))", 'else if (false)'],
   ['ZL2 別次的結束紀錄也收', 'check/long-go.js', 'if (r.id !== id)', 'if (false)'],
-  ['ZL2 分鐘數不同也收', 'check/long-go.js', 'if (r.minutes !== minutes)', 'if (false)'],
+  ['ZL2 分鐘數不同也收', 'check/long-go.js', 'if (minutes && r.minutes !== minutes)', 'if (false)'],
   ['ZL2 退出碼對不上也收', 'check/long-go.js', 'if (!pOff && r.code !== p.code)', 'if (false)'],
   ['ZL2 紀錄寫未完成也收', 'check/long-go.js', "if (r.state !== 'pass' || r.code !== 0)", 'if (false)', ['check/long-go.js', "else if (r.why !== '') bad", 'else if (false) bad']],
   ['ZL2 逐次紀錄少了也收', 'check/long-go.js', 'if (r.rows !== v.rows || r.sha !== hash(calls))', 'if (false)'],
@@ -303,13 +303,13 @@ const M = [
   ['ZL3 原測試有沒過的也行', 'check/old.js', 'if (no.length)', 'if (false)'],
   // ── 30zn ──
   ['ZN1 事後不看連續三次', 'check/soak.js', "if (row >= 3) bad.add('連續 3 次超過 5 秒')", '', ['check/soak.js', 'R = referee(p, x.names, x.first, x.hardMs,', 'R = referee(p, x.names, x.first, 1e9,']],
-  ['ZN1 看得出來的失敗只在紀錄完整時才算', 'check/soak.js', '...known(p, rows, o.id)]', '...(bad.length ? [] : known(p, rows, o.id))]', ['check/soak.js', "const sure = R ? R.fail() : ''", "const sure = R && !bad.length ? R.fail() : ''"]],
+  ['ZN1 看得出來的失敗只在紀錄完整時才算', 'check/soak.js', '...sees.fail]', '...(bad.length ? [] : sees.fail)]', ['check/soak.js', "const sure = R ? R.fail() : ''", "const sure = R && !bad.length ? R.fail() : ''"]],
   ['ZN1 缺結束紀錄就把失敗降成未完成', 'check/long-go.js', 'return fail.length ? {', 'return fail.length && r && p.signal === null ? {'],
   ['ZN1 別次的結束紀錄寫失敗也算', 'check/long-go.js', "if (r.state === 'fail' && r.id === id)", "if (r.state === 'fail')"],
   ['ZN1 別次的紀錄也拿來證明失敗', 'check/soak.js', "typeof x === 'object' && x.id === id)", "typeof x === 'object')"],
   ['ZN1 中間少一次也算連續', 'check/soak.js', 'prev != null && x.q === prev + 1 ? row + 1 : 1', 'row + 1'],
-  ['ZN1 工作和編號對不上也拿來比答案', 'check/soak.js', 'x.k === x.q % JOBS.length && x.job === JOBS[x.k] &&', ''],
-  ['ZN1 不看答案摘要', 'check/soak.js', "else if (v !== first[x.k]) fail", "else if (String(v).length !== 64 && v !== first[x.k]) fail", ['check/soak.js', 'x.ans !== head.first[x.k]) bad.add', 'false) bad.add']],
+  ['ZN1 工作和編號對不上也拿來比答案', 'check/soak.js', 'x.k === x.q % JOBS.length && x.job === JOBS[x.k];', 'JOBS[x.k] != null;'],
+  ['ZN1 不看答案摘要', 'check/soak.js', "else if (v !== first[x.k]) fail", "else if (String(v).length !== 64 && v !== first[x.k]) fail", ['check/soak.js', 'else if (x.ans !== was[x.k]) bad.add', 'else if (false) bad.add']],
   ['ZN1 不看出錯', 'check/soak.js', "if (str(x.err) && x.err) bad.add", "if (false) bad.add", ['check/soak.js', 'if (x.err) fail =', 'if (x.err && !x.job) fail =']],
   ['ZN1 段內次數和 P95 照抄', 'check/soak.js', 'x.slot !== s.slot || x.n !== s.n || x.p95 !== s.p95', 'false'],
   ['ZN1 段內 P95 不核對', 'check/soak.js', ' || x.p95 !== s.p95', ''],
@@ -418,6 +418,31 @@ const M = [
   ["ZR2 不認得舊版的標題", 'check/long-go.js', "['re bi', 're sp bi']", "['re bi']"],
   ["ZR2 介面出現兩次也收", 'check/long-go.js', "new Set(dev).size !== dev.length ||", ""],
   ["ZR2 介面表的資料欄數不管", 'check/long-go.js', "(?: +\\d+){15} *$/", "(?: +\\d+)+ *$/"],
+  // ── 30zt ──
+  ["ZT1 基準缺了也照比", 'check/soak.js', "|| roster(h.names, h.first).join('；'); if (why)", "; if (why)", ['check/soak.js', "if (was[x.k] == null) was[x.k] = x.ans; else if", "if"]],
+  ["ZT1 基準缺了就把工作名單的檢查跳過，拿第一次的答案當基準", 'check/soak.js', "|| roster(h.names, h.first).join('；'); if (why)", "; if (why)"],
+  ["ZT1 有兩個開頭，拿第一個當基準", 'check/soak.js', "heads.length !== 1 ? `開頭有 ${heads.length} 筆` :", "!heads.length ? '沒有開頭' :"],
+  ["ZT1 基準錯位說成答案變了", 'check/soak.js', "return got.some(([k, a]) => a !== h.first[k]) &&", "return false &&"],
+  ["ZT1 答案一不同就當成錯位", 'check/soak.js', "&& line(([k]) => h.first[k]) === line(([, a]) => a)", ""],
+  ["ZT1 沒有基準，兩種答案也不算", 'check/soak.js', "bad.add(`${x.job}：${base.first ?", "if (base.first) bad.add(`${x.job}：${base.first ?"],
+  ["ZT1 沒有基準就不看出錯", 'check/soak.js', "if (str(x.err) && x.err) bad.add", "if (base.first && str(x.err) && x.err) bad.add"],
+  ["ZT1 沒有基準就不看連續慢", 'check/soak.js', "if (row >= 3) bad.add", "if (base.first && row >= 3) bad.add"],
+  ["ZT1 缺分鐘數就不查逐次紀錄", 'check/long-go.js', "const v = id ? audit(", "const v = id && minutes ? audit("],
+  ["ZT1 缺分鐘數，查到的失敗沒帶出來", 'check/soak.js', "if (!p) return { fail: sees.fail,", "if (!p) return { fail: [],"],
+  ["ZT1 缺分鐘數，不說沒辦法判斷", 'check/soak.js', ", '不知道這一次是幾分鐘，足不足時、每一段、記憶體都沒辦法判斷'], lines", "], lines"],
+  ["ZT1 缺分鐘數，不說基準也缺", 'check/soak.js', "...(sees.base ? [`逐次紀錄：${sees.base}`] : []), ", ""],
+  ["ZT1 缺分鐘數就猜 10 分鐘", 'check/soak.js', "const p = o.minutes ? plan(o.minutes) : null", "const p = plan(o.minutes || 10)"],
+  ["ZT1 缺分鐘數，拿 0 分鐘去比", 'check/long-go.js', "if (minutes && r.minutes !== minutes)", "if (r.minutes !== minutes)"],
+  ["ZT1 不知道是哪一次也查", 'check/long-go.js', "const v = id ? audit(calls, { id, minutes })", "const v = calls ? audit(calls, { id: id || (calls.match(/\"id\":\"(\\w+)\"/) || [])[1], minutes })"],
+  ["ZT1 結束紀錄的編號可以是空的", 'check/long-go.js', "const LAST = { id: ID,", "const LAST = { id: str,"],
+  ["ZT1 別次的那幾筆也算", 'check/soak.js', "x && typeof x === 'object' && x.id === id), base", "x && typeof x === 'object'), base"],
+  ["ZT1 只看寫的毫秒數", 'check/soak.js', "const ms = num(x.on) && num(x.off) ? x.off - x.on : num(x.ms) ? x.ms : 0;", "const ms = num(x.ms) ? x.ms : 0;"],
+  ["ZT1 起訖和毫秒數取大的", 'check/soak.js', "const ms = num(x.on) && num(x.off) ? x.off - x.on : num(x.ms) ? x.ms : 0;", "const ms = Math.max(num(x.ms) ? x.ms : 0, num(x.on) && num(x.off) ? x.off - x.on : 0);"],
+  ["ZT1 起訖不全就不算慢", 'check/soak.js', ": num(x.ms) ? x.ms : 0; row", ": 0; row"],
+  ["ZT1 看不出第幾次也算連續", 'check/soak.js', "row = ms > SLOW && int(x.q) ? (prev != null && x.q === prev + 1 ? row + 1 : 1) : 0;", "row = ms > SLOW ? row + 1 : 0;"],
+  ["ZT1 不連續的慢也加起來", 'check/soak.js', "(prev != null && x.q === prev + 1 ? row + 1 : 1) : 0;", "row + 1 : row;"],
+  ["ZT1 取樣少一段也判記憶體", 'check/soak.js', "p && mem.length === p.slots && mem.every((x, i) => !shape(x, id) && x.slot === i + 1)", "p && mem.every(x => num(x.mem))", ['check/soak.js', "if (mem.length < 8) return null;", "if (mem.length < 4) return null;"]],
+  ["ZT1 取樣的順序不看", 'check/soak.js', "&& x.slot === i + 1)", ")"],
   // ── 頁面 ──
   ['頁面 不核對內容（版本、警戒、現況、卡片）', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false'],
   ['頁面 不核對內容，同版換內容也照收', 'index.html', 'S1D.verify(o, src.feed) !== null', 'false', ['index.html', 'prints.has(k) && prints.get(k).p !== p', 'false']],
@@ -439,7 +464,7 @@ const one = async (m, page) => {
   // 示範頁的帳跟著改壞的版本重新產生，不然「帳過期」會讓每一處都看起來被抓到。產生不出來就記原因，跟帳有關的斷言不採用
   let book = ''; if (edits.some(e => !e[0].startsWith('check/'))) { const b = await run('make-book.js', tmp, []); if (b.c === 0 && /const BOOK = \{\n[\s\S]*\n  \};/.test(b.out)) fs.writeFileSync(path.join(tmp, 'book.js'), b.out); else book = b.fault || (b.out.match(/^\S*Error.*$/m) || [])[0] || `退出 ${b.signal || b.c}`; }
   // 先跑跟這一處同一輪的測試；有一支完整、零中斷、斷言抓到，就不必再跑其他的。沒抓到才全部跑完
-  const own = { ZR: 'test-zr.js', ZP: 'test-zp.js', ZN: 'test-zn.js', ZL: 'test-zl.js', ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js --quick' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
+  const own = { ZT: 'test-zt.js', ZR: 'test-zr.js', ZP: 'test-zp.js', ZN: 'test-zn.js', ZL: 'test-zl.js', ZJ: 'test-zj.js', ZH: 'test-zh.js', ZF: 'test-zf.js', ZD: 'test-zd.js', ZB: 'test-zb.js', Z: 'test-z.js', V: 'test-s1.js --quick' }[(name.match(/^(Z[A-Z]|[A-Z])/) || [])[1]], tests = [];
   // 有單獨核對的（ZFS、ZD5A、ZD5B）排最前面
   const rank = f => (f === own ? 1 : f === `test-min.js ${name.split(' ')[0]}` ? 2 : 0), list = page ? G.PAGE : G.CORE.slice().sort((a, b) => rank(b) - rank(a));
   for (const file of list) { const [f, ...a] = file.split(' '), t = G.read(file, await run(f, tmp, a)); tests.push(t); if (m && G.hits(t, book ? G.BOOKISH : []).length) break; }

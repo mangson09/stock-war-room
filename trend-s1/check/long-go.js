@@ -45,7 +45,7 @@ const NET = { id: ID, at: num, dev: v => list(str)(v) && v.includes('lo') && new
 const LINUX = /^linux \d+\.\d+\S* (?:x64|arm64|arm|ia32|loong64|mips|mipsel|ppc64|riscv64|s390x)$/;
 const START = { id: ID, minutes: v => num(v) && v > 0 && v <= 480, at: iso, node: v => str(v) && /^v\d+\.\d+\.\d+\S*$/.test(v), os: v => str(v) && LINUX.test(v), cpus: v => int(v) && v > 0, net: nest(NET), soak: sum64, run: sum64, go: sum64, code: sum64 };
 const STATE = { id: ID, code: maybe(int), signal: maybe(v => str(v) && /^SIG[A-Z0-9]+$/.test(v)), stopped: bool, outer: maybe(nest({ a: pt, b: pt })), net: maybe(nest(NET)) };
-const LAST = { id: str, minutes: num, state: only('pass', 'fail', 'incomplete'), code: only(0, 1, 3), stopped: bool, began: int, ended: int, ran: maybe(nest({ wall: num, mono: num })), runs: int, slots: int, gc: bool, rows: int, sha: sum64, why: str };
+const LAST = { id: ID, minutes: num, state: only('pass', 'fail', 'incomplete'), code: only(0, 1, 3), stopped: bool, began: int, ended: int, ran: maybe(nest({ wall: num, mono: num })), runs: int, slots: int, gc: bool, rows: int, sha: sum64, why: str };
 // 外面自己量的時間：{ a: [日曆, 計時器], b: [日曆, 計時器] }，開它以前和它離開以後各一次
 const outside = (w, r) => {
   const bad = [], wall = w.b[0] - w.a[0], mono = w.b[1] - w.a[1];
@@ -59,7 +59,8 @@ const outside = (w, r) => {
  */
 function judge(o) {
   const text = String(o.text), calls = String(o.calls), s = o.start, p = o.proc, bad = [], lines = text.split('\n').filter(x => x.trim()), recs = lines.filter(x => x.startsWith(HEAD)), sOff = fields(s, START), pOff = fields(p, STATE), id = s && ID(s.id) ? s.id : '', minutes = s && START.minutes(s.minutes) ? s.minutes : 0;
-  if (sOff) bad.push(`開始那一筆：${sOff}`); if (pOff) bad.push(`程序狀態那一筆：${pOff}`); const v = id && minutes ? audit(calls, { id, minutes }) : { fail: [], bad: ['不知道是哪一次、幾分鐘，逐次紀錄沒辦法核對'], lines: [], z: null, rows: 0 }, fail = v.fail.slice(); let r = null; try { r = JSON.parse(recs[recs.length - 1].slice(HEAD.length)); } catch (e) { r = null; } const rOff = fields(r, LAST);
+  if (sOff) bad.push(`開始那一筆：${sOff}`); if (pOff) bad.push(`程序狀態那一筆：${pOff}`); // 知道是哪一次就查得出明確的錯；只缺分鐘數，不能讓真的失敗跟著不見。不知道是哪一次，就不能拿來定罪（30zt）
+  const v = id ? audit(calls, { id, minutes }) : { fail: [], bad: ['不知道是哪一次，逐次紀錄沒辦法核對'], lines: [], z: null, rows: 0 }, fail = v.fail.slice(); let r = null; try { r = JSON.parse(recs[recs.length - 1].slice(HEAD.length)); } catch (e) { r = null; } const rOff = fields(r, LAST);
   if (!pOff) {
     if (p.signal !== null) bad.push(`被 ${p.signal} 結束`); if (p.stopped !== false) bad.push('收到中止訊號'); if ((p.code === null) === (p.signal === null)) bad.push('程序狀態的退出碼和訊號互相矛盾，或還沒等到它離開');
     if (p.id !== id) bad.push('程序狀態不是這一次的'); if (!p.outer) bad.push('沒有外面量的時間'); if (!p.net) bad.push('跑完以後沒有再確認斷網');
@@ -72,7 +73,7 @@ function judge(o) {
   if (recs.length !== 1) bad.push(recs.length ? `結束紀錄有 ${recs.length} 筆` : '沒有結束紀錄'); else if (!lines[lines.length - 1].startsWith(HEAD)) bad.push('結束紀錄不在最後一行'); else if (!text.endsWith('\n')) bad.push('結束紀錄沒有寫完整');
   if (recs.length && rOff) bad.push(r === null ? '結束紀錄讀不出來' : `結束紀錄的欄位不對：${rOff}`);
   if (!rOff) {
-    if (r.id !== id) bad.push('結束紀錄不是這一次的'); if (r.minutes !== minutes) bad.push(`結束紀錄寫 ${r.minutes} 分鐘，這次是 ${minutes} 分鐘`); if (!pOff && r.code !== p.code) bad.push(`退出碼是 ${p.code}，結束紀錄寫 ${r.code}`); if (r.stopped !== false) bad.push('跑的那一支收到中止訊號');
+    if (r.id !== id) bad.push('結束紀錄不是這一次的'); if (minutes && r.minutes !== minutes) bad.push(`結束紀錄寫 ${r.minutes} 分鐘，這次是 ${minutes} 分鐘`); if (!pOff && r.code !== p.code) bad.push(`退出碼是 ${p.code}，結束紀錄寫 ${r.code}`); if (r.stopped !== false) bad.push('跑的那一支收到中止訊號');
     if (r.state === 'fail' && r.id === id) fail.push(r.why || '結束紀錄寫失敗'); else if (r.state !== 'pass' || r.code !== 0) bad.push(r.why || `結束紀錄寫 ${r.state}`); else if (r.why !== '') bad.push(`結束紀錄寫通過，原因卻寫「${r.why}」`);
     if (r.rows !== v.rows || r.sha !== hash(calls)) bad.push(`逐次紀錄跟結束紀錄不是同一份（${v.rows} 筆，結束紀錄寫 ${r.rows} 筆）`);
     if (v.z && (!r.ran || r.ran.wall !== v.z.ran.wall || r.ran.mono !== v.z.ran.mono || r.runs !== v.z.runs || r.slots !== v.z.slots || r.gc !== v.gc)) bad.push(`結束紀錄寫 ${r.runs} 次、${r.slots} 段，重算是 ${v.z.runs} 次、${v.z.slots} 段，或時間對不上`);

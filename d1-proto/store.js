@@ -14,6 +14,8 @@ const TXT = {
   frozen: '沒有存。系統停用中，現在不能修改', leaving: '沒有做。正在退回舊的儲存方式，只能做完或放棄',
   none: '沒有存。資料庫裡沒有主要紀錄，不能當成空的', mode: '沒有存。現在的狀態不能做這個動作', data: '沒有存。這個動作不可以改到內容',
   shape: '沒有存。內容缺欄位或格式不對',
+  alarm: '沒有做。發現有舊程式寫過 KV 的固定名稱，要先查清楚、確認過差異', pens: '沒有做。還不能證明舊的寫入都停了：寫入登記還沒關，或有一筆沒有下文',
+  fixed: '沒有做。沒有核對過 KV 固定名稱的現況', closed: '沒有寫。KV 固定名稱已經停寫', busy: '沒有寫。同一個名稱上一次的寫入還沒有下文',
   quiet: '沒有解除。通知要等復原的隔天以後、對過帳才能恢復',
   unknown: '不確定有沒有存進去。請用同一個動作再試一次，不會重複做', reused: '沒有存。這個動作編號已經用在別的內容上',
   lost: '現在讀不到資料，不能修改，也不發買賣提醒',
@@ -33,7 +35,9 @@ function checkSchema(rows) {
   const M = new Map(rows.map(r => [r.name, r.sql])), bad = NAMES.filter((n, i) => M.get(n) !== SCHEMA[i]);
   if (bad.length) throw stop('schema', '資料庫的規則不完整或被改過（' + bad.join('、') + '），全部停用');
 }
-export async function start(db, now) {      // 全新的資料庫：版本 0、停用、空的。要匯入才會有內容
+export async function start(db, now) {
+  // 全新的資料庫：版本 0、停用、空的。要匯入才會有內容
+  await db.prepare('INSERT INTO fence (one, closed) VALUES (1, 0)').run();
   await db.prepare(`INSERT INTO state (one, db, run, rev, op, mode, quiet, bar, data, sum, at) VALUES (1, ?, 0, 0, 'init', 'frozen', 0, '', '{}', ?, ?)`).bind(crypto.randomUUID(), await sha('{}'), now).run();
 }
 
@@ -162,6 +166,8 @@ export const sweep = (db, { clock, render, send, ledger, token = () => crypto.ra
     let result, doneAt;
     try { await ledger.put(n.id, { owner, at: t0 }); } catch (e) { result = 'failed'; }
     if (!result && clock() >= n.until) result = 'expired';      // 拿到資格之後才過期的，不送
+    // 送出前再核對一次：拿到資格之後持倉又改了、停用了、或讀不到，就明確不送，下一輪照新的內容重寫。補核對那一則沒有買賣字，只看是不是還在同一輪
+    if (!result) { const c = await load(db).catch(() => null); if (!c || c.mode !== 'live' || c.quiet || (extra ? c.runId !== cur.runId : c.head !== cur.head)) result = 'failed'; }
     if (!result) try { await send(r.text, n); result = 'sent'; } catch (e) { if (e.crash) throw e; result = e.sure ? 'failed' : 'unknown'; }
     doneAt = clock();      // 平台回答的那一刻，不是這一輪開始的時間
     await hook('replied');
@@ -180,18 +186,18 @@ async function finish(db, id, owner, result, at) {
 }
 
 // ── 備份、檢查、復原 ──
-//   整份在同一筆交易裡讀完，四張表是同一個時間點。做完自己先檢查一次，不合格的不給
+//   整份在同一筆交易裡讀完，每一張表是同一個時間點。做完自己先檢查一次，不合格的不給
 export const backup = (db, { now, valid }) => guardDb(async () => {
-  const [c, st, ops, out, tr] = await db.batch([checkStmt(db), ...['state', 'ops', 'outbox', 'tries'].map(t => db.prepare(`SELECT * FROM ${t} ORDER BY 1`))]);
+  const [c, st, ops, out, tr, fe] = await db.batch([checkStmt(db), ...['state', 'ops', 'outbox', 'tries', 'fence'].map(t => db.prepare(`SELECT * FROM ${t} ORDER BY 1`))]);
   checkSchema(c.results);
-  const cur = await parse(st.results[0]), b = { v: 2, at: now, state: st.results[0], ops: ops.results.map(o => ({ ...o, data: null })), outbox: out.results, tries: tr.results };
+  const cur = await parse(st.results[0]), b = { v: 3, at: now, fence: fe.results[0], state: st.results[0], ops: ops.results.map(o => ({ ...o, data: null })), outbox: out.results, tries: tr.results };
   const full = { ...b, head: cur.head, sum: await sha(canon({ ...b, head: cur.head })) };
   await checkBackup(full, valid);
   return full;
 });
 export async function checkBackup(b, valid) {
   const bad = m => { throw stop('backup', '這份備份不能用：' + m); };
-  if (!b || b.v !== 2 || !b.state || !['ops', 'outbox', 'tries'].every(k => Array.isArray(b[k]))) bad('不完整');
+  if (!b || b.v !== 3 || !b.state || !b.fence || b.fence.closed !== 1 || !b.fence.fixed || !['ops', 'outbox', 'tries'].every(k => Array.isArray(b[k]))) bad('不完整');
   const { sum, ...x } = b;
   if (sum !== await sha(canon(x))) bad('內容跟檢查碼對不起來');
   const cur = await parse(b.state).catch(() => bad('主要紀錄壞掉')), z = b.ops.at(-1);
@@ -225,14 +231,14 @@ export async function rebuild(db, b, { op, confirm, now, valid }) {
     for (let i = 0; i < rows.length; i += 200) L.push(db.prepare(`INSERT INTO ${t} (${K.join(',')}) SELECT ${K.map(k => `json_extract(value, '$.${k}')`).join(',')} FROM json_each(?)`).bind(JSON.stringify(rows.slice(i, i + 200))));
     return L;
   };
-  await db.batch([...put('ops', b.ops.map(o => ({ ...o, past: 1 }))), ...put('outbox', b.outbox.map(o => ({ ...o, past: 1 }))), ...put('tries', b.tries),
+  await db.batch([...put('fence', [b.fence]), ...put('ops', b.ops.map(o => ({ ...o, past: 1 }))), ...put('outbox', b.outbox.map(o => ({ ...o, past: 1 }))), ...put('tries', b.tries),
     ...put('state', [{ ...b.state, mode: 'frozen' }]), hushOp(db, old, op, now)]);
   return load(db);
 }
 // 停用、恢復、退回的各步。除了停用和封鎖，都要帶看過的版本和核對過的內容
-const hold = kind => (db, { op, clock, sum, head, hook, res }) => commit(db, { op, kind, req: { sum: sum ?? null }, head: ['freeze', 'hush'].includes(kind) ? undefined : head ?? '', clock, hook, newDb: kind === 'hush' ? crypto.randomUUID() : undefined, apply: (d, cur) => {
+const hold = kind => (db, { op, clock, sum, head, hook, res }) => commit(db, { op, kind, req: { sum: sum ?? null }, head: ['freeze', 'hush'].includes(kind) ? undefined : head ?? '', clock, hook, newDb: kind === 'hush' ? crypto.randomUUID() : undefined, apply: async (d, cur) => {
   if (!['freeze', 'hush'].includes(kind) && sum !== cur.sum) throw stop('data', '核對過的內容跟現在的不一樣，沒有做');
-  return { data: d, res: { ...res, did: kind } };
+  return { data: d, res: { ...(typeof res === 'function' ? await res() : res), did: kind } };
 } });
 //   hush：資料庫被倒回舊時間點（Time Travel）之後一定要做的一步，換新身分、封鎖通知
 //   settle：隔天以後，持倉跟券商對過帳，才解除封鎖。界線以前的事件還是永遠不送

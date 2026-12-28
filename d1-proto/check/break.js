@@ -42,7 +42,7 @@ const B = [      // [拿掉什麼, 檔案, 原本, 改成, 跑哪幾項, [預期
   ['取得資格時不看這一則的狀態', 'store.js', 'id = ? AND status = ? AND tries = ? AND until', "id = ? AND ? <> '' AND ? > -1 AND until", '6.1', ['6.1#1', '20 個都看到要送、都去搶，1 個拿到，其他安靜離開']],
   ['沒搶到也送', 'store.js', "if (!got.results.length) { log.push([n.id, 'skip']); continue; }", '', '6.10', ['6.10#1', '這一輪不送']],
   ['取得資格時不看期限', 'store.js', 'AND until > ? AND ${OK_NOW}`', 'AND ? > 0 AND ${OK_NOW}`', '6.17', ['6.17#2', '後面那則沒有領']],
-  ['拿到資格後不再看期限', 'store.js', 'if (!result && clock() >= n.until)', 'if (false)', '6.18', ['6.18#1', '過期']],
+  ['拿到資格後不再看期限', 'store.js', 'if (!result && clock() >= n.until)', 'if (false)', '6.18', ['6.18#2', '過期']],
   ['送達時間記成這一輪開始的時間', 'store.js', 'doneAt = clock();', 'doneAt = now;', '6.13', ['6.13#1', '15:14:59.9 開始、15:15:00.3 才收下：不準時']],
   ['不知道就當沒送到', 'store.js', "result = e.sure ? 'failed' : 'unknown'", "result = 'failed'", '6.5', ['6.5#2', '買賣只出現一次，核對用掉就沒了']],
   ['中斷的不轉成不知道', 'store.js', "WHERE status = 'sending' AND at <= ?`", "WHERE status = 'sending' AND at <= ? AND 0`", '6.4', ['6.4#3', '補一則，沒有買賣字']],
@@ -77,48 +77,95 @@ const B = [      // [拿掉什麼, 檔案, 原本, 改成, 跑哪幾項, [預期
   // 掃描、成績
   ['通知不跟持倉同一組存', 'store.js', '...(out.notes || []).map(n => insNote(db, n, cur, rev, now)),', '', '1.1', ['1.1#3', '有排進通知']],
   ['掃描不比持倉版本', 'domain.js', 'u[0].pv !== posVer(p) || ', '', '3.5', ['3.5#4', '掃描自動重讀重審，改過的那筆只標待核']],
-  ['不看持倉動過沒有', 'domain.js', ' && c.posRev === d.posRev', '', '10.2', ['10.2#2', '改回 1000，內容一樣也不復活']],
-  ['持倉動了不蓋版本號', 'domain.js', 'held(was) === held(d);', 'true;', '10.3', ['10.3#2', '刪掉之後內容相同也不復活']],
+  ['不看持倉動過沒有', 'domain.js', ' && c.posRev === d.posRev', '', '10.3', ['10.3#2', '刪掉之後內容相同也不復活']],
+  ['持倉動了不蓋版本號', 'domain.js', 'held(was, what) === held(d, what)', 'true', '10.3', ['10.3#2', '刪掉之後內容相同也不復活']],
   ['只查現存的每一筆（62a-2 原樣）', 'domain.js', "Number.isInteger(d.posRev) && c.posRev === d.posRev && canon(c.pvs || {}) === held(d)", "d.swing.positions.every(p => (c.pvs || {})[p.id] === posVer(p))", '10.1', ['10.1#4', '賣到零']],
   ['復原後舊掃描直接算數', 'domain.js', "kind !== 'import' && kind !== 'restore' && ", '', '10.4', ['10.4#3', '持倉一樣的復原也要重新掃描']],
   ['換了輪次成績還算現在合格', 'domain.js', ' && row.run === run', '', '10.6', ['10.6#2', '換了輪次：這一則的現在不合格，內容本身仍完整']],
-  ['存檔前不檢查整份內容（62a-3 原樣）', 'domain.js', "shape(d);\n  const same", 'const same', '10.8', ['10.8#4', 'rows 裡有空的']],
+  ['存檔前不檢查整份內容（62a-3 原樣）', 'domain.js', "shape(d);\n  const keep", 'const keep', '10.8', ['10.8#4', 'rows 裡有空的']],
   ['缺欄位的內容資料庫也收', 'schema.js', "THEN RAISE(ABORT, 'D1P:shape')", "THEN NULL", '10.9', ['10.9#1', '少掛單列']],
   ['不看期限就算準時', 'domain.js', ' && t.doneAt <= due', '', '6.13', ['6.13#1', '15:14:59.9 開始、15:15:00.3 才收下：不準時']],
   ['缺資料的也算準時合格', 'domain.js', ' && t.q === 1', '', '6.16', ['6.16#1', '缺一檔']],
   // KV
   ['KV 沒有就當空的', 'move.js', 'if (text[k] == null && MUST.includes(k)) throw', 'if (false) throw', '9.6', ['9.6#1', '擋']],
-  ['切換前不再讀一次 KV', 'move.js', "if (canon(im.hash || {}) !== canon(hash)) throw", 'if (false) throw', '9.7', ['9.7#1', '不切換']],
+  ['切換前不再讀一次 KV', 'move.js', "if (canon(im.hash || {}) !== canon(hash)) throw", 'if (false) throw', '9.7', ['9.7#3', '確認過差異，還是要重新匯入才行']],
   ['切換前不逐項比對', 'move.js', "if (L.length) throw stop('kv', '比對不一樣，沒有切換", "if (false) throw stop('kv', '比對不一樣，沒有切換", '9.8', ['9.8#1', '不切換']],
-  ['有舊程式在寫固定名稱，照樣開始退回', 'move.js', "if ((await kvTouched(db, kv)).length) throw stop('kv', '有舊程式在寫固定名稱的 KV，沒有退回", "if (false) throw stop('kv', '有舊程式在寫固定名稱的 KV，沒有退回", '9.5', ['9.5#2', 'KV 沒被蓋、D1 還沒退役']],
-  ['退役前不再看固定名稱', 'move.js', "if ((await kvTouched(db, kv)).length) throw stop('kv', '途中發現", "if (false) throw stop('kv', '途中發現", '9.13', ['9.13#1', '停']],
+  ['有舊程式在寫固定名稱，照樣開始退回', 'move.js', "await same(db, kv, clock);\n  const fixed = async () => ({ fixed: await same(db, kv, clock) });", "const fixed = async () => ({ fixed: JSON.parse(await db.prepare('SELECT fixed FROM fence').first('fixed')) });", '9.5', ['9.5#2', 'KV 沒被蓋、D1 還沒退役']],
+  ['退役前最後一步不再看固定名稱（64a-2 原樣）', 'move.js', '({ out, ...await fixed() })', "({ out, fixed: JSON.parse(await db.prepare('SELECT fixed FROM fence').first('fixed')) })", '12.3', ['12.3#1', '擋下']],
   ['退回版用固定的名稱（62a-1 原樣）', 'move.js', '`out:${k}:${h}`', '`out:${k}`', '9.22', ['9.22#2', '落筆後還是 525、還能用']],
   ['退回版不核對內容', 'move.js', ["if (KEYS.some(k => (out[k] ?? null) !== r.hash[k])) throw", "if (diff(r.data, cur.data).length) return"], ["if (false) throw", "if (false) return"], '9.18', ['9.18#1', '被改過']],
   ['沒退役也給退回版', 'move.js', "if (cur.mode !== 'retired') return { ready: false, why: '沒有生效", "if (false) return { ready: false, why: '沒有生效", '9.20', ['9.20#1', '使用中']],
   ['沒有退回版也能退役', 'schema.js', "WHEN NEW.kind = 'retire' AND (json_type", "WHEN 0 AND (json_type", '9.20', ['9.20#3', '直接塞一個空的退役']],
   ['放棄過的退回可以再用同一個編號', 'move.js', "if (cur.mode !== 'leaving' || cur.op !== doing) throw", 'if (false) throw', '9.15', ['9.15#1', '放棄過的編號不能再用']],
-  ['退役後有舊程式在寫，照樣匯入', 'move.js', 'if (im.fixed && out && (await kvTouched(db, kv)).length) throw', 'if (false) throw', '9.19', ['9.19#2', '不匯入，也找得出來']],
-  ['從退回版匯入後，再匯入一次變回固定名稱的舊內容', 'move.js', 'let out = im.out || null;', 'let out = null;', '9.19', ['9.19#4', '還沒啟用前再匯入一次，也是退回版的內容']],
+  ['固定名稱變了，重新匯入就帶過去', 'move.js', 'if (F.fixed) await same(db, kv, clock);', '', '12.13', ['12.13#1', '擋下、記成分歧']],
+  ['從退回版匯入後，再匯入一次變回固定名稱的舊內容', 'move.js', 'let out = im.out || null;', 'let out = null;', '9.19', ['9.19#7', '還沒啟用前再匯入一次，也是退回版的內容']],
   ['啟用後重新匯入蓋掉修改', 'move.js', "if (n) throw stop('kv', `D1", "if (false) throw stop('kv', `D1", '9.9', ['9.9#1', '擋']],
   ['沒停用就退回', 'move.js', "if (cur0.mode === 'live') throw stop('mode', '要先停用，才能退回');", '', '9.4', ['9.4#1', '沒停用不能退，KV 也還沒動']],
   ['另一次退回可以插隊', 'move.js', "if (cur0.mode === 'leaving' && cur0.op !== doing) throw", 'if (false) throw', '9.11', ['9.11#2', 'leave：看過新版本的恢復、復原、匯入、封鎖、另一次退回']],
+  // 64a-1：從開始算到送出，都認同一個版本
+  ['每一筆只比內容、不比版本（64a-1 原樣）', 'domain.js', '`${p.v}|${what(p)}`', 'what(p)', '11.2', ['11.2#3', '送出的字']],
+  ['盤中提醒只比內容、不比版本（64a-1 原樣）', 'domain.js', '`${p.v}|${what(p)}`', 'what(p)', '11.12', ['11.12#1', '改過的作廢，沒動的照送']],
+  ['收件時不看開始算的版本', 'domain.js', 'r.posRev === d.posRev && ', '', '11.35', ['11.35#1', '不合格']],
+  ['掃描記成收到那一刻的版本', 'domain.js', 'posRev: r.posRev, pvs', 'posRev: d.posRev, pvs', '11.2', ['11.2#2', '掃描記的是開始算的那一版']],
+  ['掃描沒帶版本也收', 'domain.js', ' || !Number.isInteger(r.posRev)', '', '11.33', ['11.33#1', '擋']],
+  ['送出時不看這一筆算完之後改過沒', 'domain.js', '!p.chk && s.scan.pvs[p.id] === posVer(p) && ', '!p.chk && ', '11.7', ['11.7#1', '送出的字']],
+  ['改過的那一筆不寫請核對', 'domain.js', '...moved.map', '...[].map', '11.7', ['11.7#1', '送出的字']],
+  ['盤中提醒送出時不看版本', 'domain.js', 'posVer(p) !== n.need.pv', 'false', '11.12', ['11.12#1', '改過的作廢，沒動的照送']],
+  ['領到資格之後不再核對，收盤整理', 'store.js', 'c.head !== cur.head', 'false', '11.22', ['11.22#2', '有異動就不送那份舊的字']],
+  ['領到資格之後不再核對，盤中提醒', 'store.js', 'c.head !== cur.head', 'false', '11.27', ['11.27#2', '有異動就不送那份舊的字']],
+  ['送出前讀不到資料，照送', 'store.js', 'load(db).catch(() => null)', 'load(db).catch(() => cur)', '11.36', ['11.36#1', '讀不到：沒送']],
+  ['一筆改過，全部換版本', 'domain.js', '? old.get(p.id).v : rev', '? rev : rev', '11.34', ['11.34#2', '只有改過的那筆換']],
+  // 64a-2：停寫的證明和分歧
+  ['切換前不看分歧（64a-2 原樣）', 'move.js', ["await same(db, kv, clock);\n  const cur = await load(db), im", "res: async () => ({ fixed: await same(db, kv, clock) }) });\n  if"], ["const cur = await load(db), im", "res: async () => ({ fixed: JSON.parse(await db.prepare('SELECT fixed FROM fence').first('fixed')) }) });\n  if"], '12.1', ['12.1#1', '擋下，列出哪一個，一刻都沒有啟用過']],
+  ['一般恢復不看分歧（64a-2 原樣）', 'move.js', "res: async () => ({ fixed: await same(db, kv, clock) }) });\n  if", "res: async () => ({ fixed: JSON.parse(await db.prepare('SELECT fixed FROM fence').first('fixed')) }) });\n  if", '12.2', ['12.2#1', '擋下，列出哪一個，一刻都沒有啟用過']],
+  ['啟用存好之後不再核對', 'move.js', 'if (a) { await freeze(', 'if (false) { await freeze(', '12.5', ['12.5#1', '停用、記下分歧']],
+  ['啟用的重試不補核對', 'move.js', "if (r.again && r.still !== 'yes')", 'if (r.again)', '12.6', ['12.6#1', '重試：發現、停用']],
+  ['退役存好之後不再核對', 'move.js', "if (a) throw stop('kv', `退回版已經生效", "if (false) throw stop('kv', `退回版已經生效", '12.4', ['12.4#1', '說清楚：已退役，但有分歧']],
+  ['有分歧還是說退回版可以用', 'move.js', 'if (diverged) return', 'if (false) return', '12.4', ['12.4#2', '不能用，列出差異']],
+  ['改回來分歧就自己消失', 'move.js', "return a ? JSON.parse(a) : null;", "return a && list.length ? JSON.parse(a) : null;", '12.1', ['12.1#3', '改回來也不會自己消失']],
+  ['確認時不看是不是看過的那一份', 'move.js', 'if (!a || sum !== await sha(canon(a)))', 'if (!a)', '12.8', ['12.8#1', '不算']],
+  ['KV 還沒回答就註銷登記', 'move.js', 'await kv.put(name, text);\n', "await db.prepare('UPDATE pens SET doneAt = 1 WHERE id = ?').bind(id).run(); await kv.put(name, text); return { ok: true };\n", '12.9', ['12.9#2', '列出還在路上的']],
+  ['讀到的不是登記過的最後一版，照搬', 'move.js', 'if (w && w !== hash[k]) throw', 'if (false) throw', '12.11', ['12.11#1', '擋']],
+  ['還沒證明停寫就能匯入', 'schema.js', "WHEN NEW.kind IN ('import', 'open', 'leave', 'retire') AND (NOT EXISTS (SELECT 1 FROM fence WHERE closed = 1)", "WHEN 0 AND (NOT EXISTS (SELECT 1 FROM fence WHERE closed = 1)", '12.10', ['12.10#1', '擋']],
+  ['還在路上的寫入不算', 'schema.js', ' OR EXISTS (SELECT 1 FROM pens WHERE doneAt IS NULL)) THEN', ') THEN', '12.10', ['12.10#1', '擋']],
+  ['資料庫不看分歧', 'schema.js', "AND EXISTS (SELECT 1 FROM fence WHERE alarm IS NOT NULL) THEN", 'AND 0 THEN', '12.12', ['12.12#6', '有分歧']],
+  ['資料庫不看核對結果', 'schema.js', "IS NOT (SELECT fixed FROM fence)", "IS 'x'", '12.12', ['12.12#2', '帶錯的']],
+  ['關上登記之後可以再打開', 'schema.js', '(OLD.closed = 1 AND NEW.closed = 0) OR ', '', '12.12', ['12.12#3', '重新打開登記']],
+  ['停寫紀錄可以刪', 'schema.js', "CREATE TRIGGER fence_nodel BEFORE DELETE ON fence BEGIN SELECT RAISE(ABORT, 'D1P:keep')", 'CREATE TRIGGER fence_nodel BEFORE DELETE ON fence BEGIN SELECT NULL', '12.12', ['12.12#4', '刪掉']],
+  ['確認過的樣子可以偷換', 'schema.js', 'OR (NEW.fixed IS NOT OLD.fixed AND', 'OR (0 AND', '12.12', ['12.12#5', '偷換確認過的樣子']],
+  ['分歧可以不留紀錄就擦掉', 'schema.js', 'OR (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL AND json', 'OR (0 AND json', '12.12', ['12.12#7', '沒留紀錄就擦掉分歧']],
+  ['停寫之後還能登記', 'schema.js', "WHEN NOT EXISTS (SELECT 1 FROM fence WHERE closed = 0) THEN", 'WHEN 0 THEN', '12.9', ['12.9#4', '關上之後不能再寫']],
+  ['沒有下文的登記可以刪', 'schema.js', "BEFORE DELETE ON pens BEGIN SELECT RAISE(ABORT, 'D1P:keep')", 'BEFORE DELETE ON pens BEGIN SELECT NULL', '12.10', ['12.10#2', '不能刪、不能改成別的']],
+  ['重建忘了帶停寫紀錄', 'store.js', "...put('fence', [b.fence]), ", '', '8.17', ['8.17#1', '紀錄還在']],
   // 測試介面
   ['假資料的控制介面沒有鎖', 'lab.js', "if (env.LAB !== 'fake-only')", 'if (false)', '7.8', ['7.8#1', '404']],
 ];
 // 判定，每一條都要成立才算抓到：
-//   正常對照：同幾項測試沒改壞時全過、結束代碼 0，而且有那個編號的斷言
-//   改壞之後：正常結束（沒有被訊號砍掉）、結束代碼正好是 1、輸出完整（最後的 end 跟斷言數相符）、沒有測具例外，
-//   而且指定編號的那一個斷言沒過，名稱也跟對照一樣。別的斷言變紅、只有例外、輸出斷掉，都不算
+//   正常對照：同幾項測試沒改壞時全過、結束代碼 0，每一項都跑完
+//   改壞之後：正常結束（沒有被訊號砍掉）、結束代碼正好是 1、輸出完整、每一項都跑完、沒有測具例外
+//   兩邊的斷言清單要完整：編號不重複、不多不少、每一個編號的名稱都一樣。自己數起來對（共 N）不算數，因為少一條也數得對
+//   而且指定編號的那一個斷言沒過。別的斷言變紅、只有例外、輸出斷掉，都不算
 const child = (only, p) => new Promise(f => { let t = '', err = ''; const c = spawn(process.execPath, [new URL('test.js', import.meta.url).pathname], { env: { ...process.env, ONLY: only, JOBS: '1', OUT: '1', PATCH: JSON.stringify(p) } }); c.stdout.on('data', d => (t += d)); c.stderr.on('data', d => (err += d)); c.on('close', (code, signal) => { let j = null; try { j = JSON.parse(t); if (j.end !== `共 ${j.all.length}` || j.code !== code) j = null; } catch (e) {} f({ code, signal, j, err: err.slice(0, 200) }); }); });
+// 一份輸出自己的毛病：沒跑完的、重複的
+const flaw = j => {
+  if (!Array.isArray(j.all) || !Array.isArray(j.ran) || !Array.isArray(j.broken) || !j.ran.length) return '輸出缺欄位';
+  const ids = j.all.map(x => x.id), two = ids.find((x, i) => ids.indexOf(x) !== i), left = j.ran.find(x => !x.done);
+  return left ? '沒有跑完：' + left.test : two ? '斷言重複：' + two : '';
+};
 export function judge(r, base, hit) {
-  const b = base && base.j && base.code === 0 && base.j.all.find(x => x.id === hit[0]);
-  if (!b || !b.ok || b.what !== hit[1]) return '正常對照不成立';
+  if (!base || !base.j || base.signal || base.code !== 0 || flaw(base.j) || base.j.broken.length || base.j.all.some(x => !x.ok)) return '正常對照不成立';
+  const A = new Map(base.j.all.map(x => [x.id, x.what]));
+  if (A.get(hit[0]) !== hit[1]) return '正常對照沒有這個斷言';
   if (r.signal) return '被訊號中斷：' + r.signal;
   if (!r.j) return '輸出不完整，結束代碼 ' + r.code;
-  if (r.j.broken.length || r.code === 2) return '測具例外：' + r.j.broken.map(x => x.error).join('；');
+  if (r.code === 2 || (r.j.broken || []).length) return '測具例外：' + (r.j.broken || []).map(x => x.error).join('；');
   if (r.code !== 1) return '結束代碼 ' + r.code;
-  const x = r.j.all.find(x => x.id === hit[0]);
-  return !x || x.what !== hit[1] ? '那個斷言沒有跑到' : x.ok ? '那個斷言沒有變紅' : '';
+  if (flaw(r.j)) return flaw(r.j);
+  const T = j => j.ran.map(x => x.test).sort().join('\n'), B = new Map(r.j.all.map(x => [x.id, x.what]));
+  if (T(r.j) !== T(base.j)) return '跑的測試跟對照不一樣';
+  for (const [k, w] of A) if (!B.has(k)) return `少了斷言 ${k} ${w}`; else if (B.get(k) !== w) return `斷言 ${k} 的名稱不一樣`;
+  for (const k of B.keys()) if (!A.has(k)) return '多出斷言 ' + k;
+  return r.j.all.find(x => x.id === hit[0]).ok ? '那個斷言沒有變紅' : '';
 }
 const want = process.env.ONLY && process.env.ONLY.split(',').map(Number), job = async (L, f, n = 4) => { const Q = [...L]; await Promise.all(Array.from({ length: n }, async () => { for (let x; (x = Q.shift());) await f(x); })); };
 const rows = B.map((b, i) => [i, b]).filter(([i]) => !want || want.includes(i)), base = new Map(), out = [];
@@ -130,8 +177,15 @@ await job(rows, async ([i, [n, file, a, b, only, hit]]) => {
 });
 const all = out.filter(Boolean), miss = all.filter(x => x.why);
 // 判定程式自己也要驗：假的結果一律不能算抓到
-const B0 = { code: 0, j: { all: [{ id: '1#1', what: 'x', ok: true }], broken: [] } }, R = (o, ok = false) => ({ code: 1, signal: null, j: { all: [{ id: '1#1', what: 'x', ok }], broken: [] }, ...o }), H = ['1#1', 'x'];
-const self = [['真的抓到', R({}), B0, H, true], ['被砍掉', R({ code: null, signal: 'SIGKILL' }), B0, H], ['輸出斷掉', R({ j: null }), B0, H], ['只有例外', R({ code: 2, j: { all: [], broken: [{ error: 'e' }] } }), B0, H], ['抓到但伴隨例外', R({ code: 2, j: { all: [{ id: '1#1', what: 'x', ok: false }], broken: [{ error: 'e' }] } }), B0, H], ['別的斷言變紅', R({ j: { all: [{ id: '1#1', what: 'x', ok: true }, { id: '1#2', what: 'y', ok: false }], broken: [] } }), B0, H], ['名稱對不上', R({}), B0, ['1#1', 'z']], ['對照本來就沒過', R({}), { code: 1, j: B0.j }, H], ['沒有對照', R({}), null, H], ['結束代碼 0', R({ code: 0 }), B0, H]].filter(([, r, b, h, good]) => (judge(r, b, h) === '') !== !!good).map(x => x[0]);
+const a1 = { id: '1#1', what: 'x', ok: false }, a2 = { id: '1#2', what: 'y', ok: true }, good = x => ({ ...x, ok: true }), J = (all, x = {}) => ({ all, ran: [{ test: '1', done: true }], broken: [], ...x });
+const B0 = { code: 0, signal: null, j: J([good(a1), a2]) }, R = (j, o = {}) => ({ code: 1, signal: null, j, ...o }), H = ['1#1', 'x'], bad = [{ test: '1', error: 'e' }];
+const SELF = [['真的抓到', R(J([a1, a2])), B0, H, true], ['順序不同也算', R(J([a2, a1])), B0, H, true],
+  ['被砍掉', R(J([a1, a2]), { code: null, signal: 'SIGKILL' }), B0, H], ['輸出斷掉', R(null), B0, H], ['只有例外', R(J([], { broken: bad }), { code: 2 }), B0, H], ['抓到但伴隨例外', R(J([a1, a2], { broken: bad }), { code: 2 }), B0, H], ['有例外但代碼寫 1', R(J([a1, a2], { broken: bad })), B0, H],
+  ['結束代碼 0', R(J([a1, a2]), { code: 0 }), B0, H], ['結束代碼 3', R(J([a1, a2]), { code: 3 }), B0, H], ['別的斷言變紅', R(J([good(a1), { ...a2, ok: false }])), B0, H], ['要抓的名稱對不上', R(J([a1, a2])), B0, ['1#1', 'z']],
+  ['少一條（自己數得對）', R(J([a1])), B0, H], ['要抓的那條重複', R(J([a1, a1])), B0, H], ['重複又補齊數量', R(J([a1, a2, a2])), B0, H], ['多一條', R(J([a1, a2, { ...a2, id: '1#3' }])), B0, H], ['換成別的編號', R(J([a1, { ...a2, id: '1#9' }])), B0, H], ['編號一樣、名稱被換', R(J([a1, { ...a2, what: 'z' }])), B0, H],
+  ['有一項沒跑完', R(J([a1, a2], { ran: [{ test: '1', done: false }] })), B0, H], ['跑的不是同幾項', R(J([a1, a2], { ran: [{ test: '2', done: true }] })), B0, H], ['少跑一項', R(J([a1, a2])), { ...B0, j: J([good(a1), a2], { ran: [{ test: '1', done: true }, { test: '2', done: true }] }) }, H], ['輸出沒有測試清單', R({ all: [a1, a2], broken: [] }), B0, H],
+  ['對照本來就沒過', R(J([a1, a2])), { ...B0, code: 1 }, H], ['對照有紅的但代碼寫 0', R(J([a1, a2])), { ...B0, j: J([a1, a2]) }, H], ['對照重複', R(J([a1, a2])), { ...B0, j: J([good(a1), a2, a2]) }, H], ['對照沒跑完', R(J([a1, a2])), { ...B0, j: J([good(a1), a2], { ran: [{ test: '1', done: false }] }) }, H], ['沒有對照', R(J([a1, a2])), null, H]];
+const self = SELF.filter(([, r, b, h, yes]) => (judge(r, b, h) === '') !== !!yes).map(x => x[0]);
 if (process.env.V) { console.log('| # | 改壞什麼 | 跑哪項 | 對照代碼 | 改壞後代碼 | 中斷 | 指定的斷言 | 紅幾個 | 例外 | 判定 | 得到 ≠ 應該 |\n|---|---|---|---|---|---|---|---|---|---|---|'); for (const x of all) console.log(`| ${x.i} | ${x.n} | ${x.only} | ${x.base} | ${x.code} | ${x.signal || '無'} | ${x.id} ${x.what} | ${x.red} | ${x.odd} | ${x.why || '抓到'} | ${x.got.replace(/\|/g, '／')} |`); }
 else for (const x of miss) console.log(`${x.i} ${x.n}｜${x.why}｜${x.id} ${x.what}`);
-console.log(`\n改壞 ${all.length} 種，抓到 ${all.length - miss.length}；判定程式自己的 10 個反例${self.length ? '不對：' + self.join('、') : '都對'}`); process.exit(miss.length || self.length ? 1 : 0);
+console.log(`\n改壞 ${all.length} 種，抓到 ${all.length - miss.length}；判定程式自己的 ${SELF.length} 個正反例${self.length ? '不對：' + self.join('、') : '都對'}`); process.exit(miss.length || self.length ? 1 : 0);

@@ -7,6 +7,9 @@
 //   outbox  要送的通知，一件事一列
 //   tries   每一次真的去送的紀錄，永遠照實補記，不影響現在的資格
 //
+//   fence   只有一列：KV 固定名稱（舊系統在用的 swing、orders…）停寫了沒有、確認過的樣子、發現的分歧
+//   pens    每一次寫固定名稱都要先在這裡登記，寫完再註銷。關上以後不能再登記，還沒註銷的就是「還在路上」
+//
 //   為什麼用觸發器（資料庫裡自動執行的規則）：檢查和寫入在同一筆交易裡，中間插不進別的寫入；
 //   而且程式哪裡忘了檢查，資料庫還是會擋。RAISE(ABORT) 會讓整組指令全部退回
 //   mode：live 使用中、frozen 停用、leaving 正在退回 KV（只能做完或放棄）、retired 已經退回 KV
@@ -67,6 +70,10 @@ export const SCHEMA = [
     WHEN NEW.kind IN ('freeze', 'open', 'leave', 'stay', 'retire', 'hush', 'settle') AND (NEW.data IS NOT s.data OR NEW.sum <> s.sum) THEN RAISE(ABORT, 'D1P:data')
     WHEN NEW.kind NOT IN ('freeze', 'open', 'leave', 'stay', 'retire', 'hush', 'settle') AND json_valid(NEW.data) AND (json_type(NEW.data, '$.swing.positions') IS NOT 'array' OR json_type(NEW.data, '$.swing.closed') IS NOT 'array' OR json_type(NEW.data, '$.orders.rows') IS NOT 'array') THEN RAISE(ABORT, 'D1P:shape')
     WHEN NEW.kind = 'retire' AND (json_type(NEW.res, '$.out.swing') IS NOT 'text' OR json_type(NEW.res, '$.out.orders') IS NOT 'text') THEN RAISE(ABORT, 'D1P:data')
+    WHEN NEW.kind IN ('import', 'open', 'leave', 'retire', 'settle') AND EXISTS (SELECT 1 FROM fence WHERE alarm IS NOT NULL) THEN RAISE(ABORT, 'D1P:alarm')
+    WHEN NEW.kind IN ('import', 'open', 'leave', 'retire') AND (NOT EXISTS (SELECT 1 FROM fence WHERE closed = 1) OR EXISTS (SELECT 1 FROM pens WHERE doneAt IS NULL)) THEN RAISE(ABORT, 'D1P:pens')
+    WHEN NEW.kind IN ('open', 'leave', 'retire') AND EXISTS (SELECT 1 FROM fence WHERE fixed IS NULL) THEN RAISE(ABORT, 'D1P:fixed')
+    WHEN NEW.kind IN ('open', 'leave', 'retire') AND json_extract(NEW.res, '$.fixed') IS NOT (SELECT fixed FROM fence) THEN RAISE(ABORT, 'D1P:fixed')
     WHEN NEW.kind = 'settle' AND (s.quiet = 0 OR date(NEW.at / 1000 + 28800, 'unixepoch') <= s.bar) THEN RAISE(ABORT, 'D1P:quiet')
   END FROM state s WHERE NEW.past = 0;
 END`,
@@ -75,6 +82,7 @@ END`,
   UPDATE state SET db = NEW.db, run = NEW.run, rev = NEW.rev, op = NEW.op, mode = NEW.mode, data = NEW.data, sum = NEW.sum, at = NEW.at,
     quiet = CASE WHEN NEW.kind IN ('restore', 'hush') THEN 1 WHEN NEW.kind = 'settle' THEN 0 ELSE quiet END,
     bar = CASE WHEN NEW.kind IN ('restore', 'hush') THEN MAX(bar, date(NEW.at / 1000 + 28800, 'unixepoch')) ELSE bar END;
+  UPDATE fence SET fixed = json_extract(NEW.res, '$.fixed') WHERE NEW.kind = 'import';
 END`,
   // 舊版本的內容可以清掉（省空間），其他欄位永遠不能改，也不能刪
   `CREATE TRIGGER ops_keep BEFORE UPDATE ON ops BEGIN
@@ -119,6 +127,37 @@ END`,
   why TEXT,
   past INTEGER NOT NULL DEFAULT 0
 ) STRICT`,
+  `CREATE TABLE fence (
+  one INTEGER PRIMARY KEY CHECK (one = 1),
+  closed INTEGER NOT NULL CHECK (closed IN (0, 1)),
+  closedAt INTEGER,
+  fixed TEXT,
+  alarm TEXT CHECK (alarm IS NULL OR json_valid(alarm)),
+  seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen))
+) STRICT`,
+  // 關上就不能再打開。確認過的樣子只有兩種情況能換：剛匯入，或正在確認一個已經列出來的分歧
+  `CREATE TRIGGER fence_guard BEFORE UPDATE ON fence BEGIN
+  SELECT CASE WHEN (OLD.closed = 1 AND NEW.closed = 0) OR json_array_length(NEW.seen) < json_array_length(OLD.seen)
+    OR (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL AND json_array_length(NEW.seen) <> json_array_length(OLD.seen) + 1)
+    OR (NEW.fixed IS NOT OLD.fixed AND NOT (OLD.alarm IS NOT NULL AND NEW.alarm IS NULL) AND NOT EXISTS (SELECT 1 FROM ops WHERE kind = 'import' AND rev = (SELECT MAX(rev) FROM ops) AND json_extract(res, '$.fixed') = NEW.fixed)) THEN RAISE(ABORT, 'D1P:keep') END;
+END`,
+  `CREATE TRIGGER fence_nodel BEFORE DELETE ON fence BEGIN SELECT RAISE(ABORT, 'D1P:keep'); END`,
+  `CREATE TABLE pens (
+  n INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  doneAt INTEGER
+) STRICT`,
+  `CREATE TRIGGER pens_guard BEFORE INSERT ON pens BEGIN
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM fence WHERE closed = 0) THEN RAISE(ABORT, 'D1P:closed')
+    WHEN EXISTS (SELECT 1 FROM pens WHERE name = NEW.name AND doneAt IS NULL) THEN RAISE(ABORT, 'D1P:busy') END;
+END`,
+  `CREATE TRIGGER pens_keep BEFORE UPDATE ON pens BEGIN
+  SELECT CASE WHEN OLD.doneAt IS NOT NULL OR NEW.doneAt IS NULL OR NEW.id <> OLD.id OR NEW.n <> OLD.n OR NEW.name <> OLD.name OR NEW.hash <> OLD.hash OR NEW.at <> OLD.at THEN RAISE(ABORT, 'D1P:keep') END;
+END`,
+  `CREATE TRIGGER pens_nodel BEFORE DELETE ON pens BEGIN SELECT RAISE(ABORT, 'D1P:keep'); END`,
   `CREATE INDEX outbox_due ON outbox (status, until)`,
   `CREATE TABLE tries (
   owner TEXT PRIMARY KEY,

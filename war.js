@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const PAGE_VER = '2026-12-28-d8';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
+  const PAGE_VER = '2026-12-28-d9';      // 網頁版本，跟 worker.js 的 VERSION 一起改（測試會比對）
   const PAGES = [
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
@@ -175,11 +175,13 @@
         if (r && r.old) add('bad', '收盤掃描的版本', '掃描程式和 Worker 的版本對不上，今天送來的結果沒有收。兩邊要更新到同一版');
         for (const x of s.runs.filter(x => x.man && x.day !== 'open' && x.d <= day)) L.push({ level: 'info', name: md(x.d), text: '你確認過休市。持有天數會照這個算，按錯了可以取消（取消之後，靠它算的天數會變成待核）', off: x.d, undo: true });
         const hurt = d => { const n = (s.positions || []).filter(p => p.dchk && p.dchk.includes(md(d))).map(p => p.name); return n.length ? `。等這一天的依據：${n.join('、')}的持有天數` : ''; };
-        for (const x of q.days.filter(x => x.st !== 'open')) L.push({ level: 'unknown', name: md(x.d), text: (x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市') + hurt(x.d), off: x.d });
+        const sick = s.runs.filter(x => x.odd).map(x => x.d);
+        for (const d of sick) L.push({ level: 'unknown', name: md(d), text: '這一天的休市紀錄壞掉了，看不出你有沒有確認過，靠這一天的持有天數先待核。這一天不能直接按，請照操作說明「休市紀錄壞掉」處理' + hurt(d) });
+        for (const x of q.days.filter(x => x.st !== 'open' && !sick.includes(x.d))) L.push({ level: 'unknown', name: md(x.d), text: (x.st === 'gap' ? '這個平日沒有觸發紀錄，不能確認是休市還是 Worker 沒有在跑' : '行情來源沒有這一天的資料，不能確認是不是休市') + hurt(x.d), off: x.d });
         // 持倉在等某個平日的依據，那天卻不在上面（比較久以前，或沒有觸發紀錄）：一樣給按鈕，不然沒有地方可以確認
         const full = m => { const y = +day.slice(0, 4), k = `${m[1]}-${m[2]}`; return `${`${y}-${k}` > day ? y - 1 : y}-${k}`; }, near = d => Date.parse(day) - Date.parse(d) <= 45 * 864e5;
         const wait = (s.positions || []).map(p => String(p.dchk || '').match(/^(\d\d)\/(\d\d) .*(也沒有確認過休市|休市確認取消了|那次確認已經取消)/)).filter(m => m && (near(full(m)) || !m[3].startsWith('也'))).map(full);      // 取消過的，超過 45 天也能重新確認
-        for (const d of [...new Set(wait)].sort()) if (!L.some(x => x.off === d)) L.push({ level: 'unknown', name: md(d), text: '不能確認這一天是不是休市' + hurt(d), off: d });
+        for (const d of [...new Set(wait)].sort()) if (!L.some(x => x.off === d) && !sick.includes(d)) L.push({ level: 'unknown', name: md(d), text: '不能確認這一天是不是休市' + hurt(d), off: d });
       }
       if ('canAsk' in s && !s.canAsk) add('bad', '主動觸發', 'Cloudflare 沒有設定 GH_TOKEN，Worker 不能主動叫 GitHub 掃描，只能等 GitHub 自己的排程（可能晚好幾個小時）');
       if (s.editLost && s.editLost.length) add('bad', '波段帳的修改', `${s.editLost.map(x => `${hm(x.at)} 的${{ buy: '已買', sell: '已賣', edit: '修改', delete: '刪除' }[x.do] || '修改'}（${x.name} ${x.code}）`).join('、')}可能沒有存進去，請到波段帳頁看一次，沒有的話重新按`);

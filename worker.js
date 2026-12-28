@@ -10,7 +10,7 @@
 //     Bot Token 只存在 Cloudflare 的「機密變數」裡，不會出現在這份公開的程式碼。
 
 // 版本：每次改這支程式就換一個，部署後用瀏覽器打開 https://你的worker網址/version 就看得到線上是哪一版
-const VERSION = '2026-12-28-d8';
+const VERSION = '2026-12-28-d9';
 
 // 只轉抓這些網站的這些路徑
 const ALLOWED = {
@@ -600,7 +600,7 @@ async function yahooOpen(now) {
   } catch (e) { return null; }
 }
 async function seenOpen(env, now) { const m = await env.KV.get('mkt', 'json'); return !!m && m.day === todayYmd(now) && m.open === true; }
-async function manShut(env, now) { try { return isOff(((await env.KV.get('runsOff', 'json')) || {})[todayYmd(now)]); } catch (e) { return false; } }      // 讀不到 = 沒有確認過，不能當成休市
+async function manShut(env, now) { try { const d = todayYmd(now), v = ((await env.KV.get('runsOff', 'json')) || {})[d]; return offFine(d, v) && isOff(v); } catch (e) { return false; } }      // 讀不到 = 沒有確認過，不能當成休市
 async function sourceState(env, now, fresh) {
   const T = twParts(now);
   if (T.dow < 1 || T.dow > 5) return 'shut';
@@ -874,7 +874,9 @@ function pushRes(res, r) {
 // 合格的證據：合格那一刻每筆持倉的版本（scan.pvs）。之後改過或多出來的持倉對不上，就不能再說現在的結果是合格的（賣掉的不影響）
 const pvsOf = s => Object.fromEntries(s.positions.map(p => [p.id, posVer(p)]));
 const sameVer = (s, v) => !!v && typeof v === 'object' && s.positions.every(p => v[p.id] === posVer(p));
-const okNow = s => !!(s.scan && s.scan.okAt && s.scan.rid) && sameVer(s, s.scan.pvs);
+// 存著的天數、逐日紀錄每一檔都沒有壞。合格之後才壞掉的，那個合格也不能再用
+const daysFine = s => s.positions.every(p => realDay(p.date) && !oldLog(p, daysOn(p)).bad);
+const okNow = s => !!(s.scan && s.scan.okAt && s.scan.rid) && sameVer(s, s.scan.pvs) && daysFine(s);
 const tagOf = s => ({ ver: s.scan.rid, q: okNow(s) ? 1 : 0 });
 //   更正：平台已經接受了缺資料的那一版，後來補齊了才送，一天只有一則，內容照最新存好的資料寫。前一則不知道有沒有送到的，照第一批的規則只送一次核對，不送更正
 //   送出合格的那一版之後，休市確認改過、重新核對才又合格的，也算要更正
@@ -1542,7 +1544,8 @@ async function swingRoute(request, url, env, cors) {
     const again = s.scan && s.scan.date === scan.date;
     if (again && madeAt(scan.made) < madeAt(s.scan.made)) return res({ ok: false, stale: true, error: '這份比現有的更早算好，沒有存' }, 409);
     // 合格的結果另外存一份在自己的 key（ok:日期），只有合格的才會寫那裡，所以不管誰先誰後，都不會被缺資料的蓋掉。主要的那份萬一被蓋掉，healScan 會補回來
-    const held = await env.KV.get('ok:' + scan.date, 'json'), had = (again && okNow(s) && s.scan.okAt) || (await goodCopy(held, scan.date) && !(held.at <= s.undo) && sameSet(s, held.pvs) && held.okAt) || 0;      // 持倉已經改過的舊版本不算，不能拿來擋新的結果
+    if (again && s.scan.okAt && !daysFine(s)) s.undo = Date.now();      // 合格之後存著的天數壞掉：之前的合格、副本、成績都不再用，也不能拿來擋這次的重掃
+    const held = await env.KV.get('ok:' + scan.date, 'json'), had = (again && okNow(s) && s.scan.okAt) || (await goodCopy(held, scan.date) && !(held.at <= s.undo) && sameSet(s, held.pvs) && daysFine(s) && held.okAt) || 0;      // 持倉已經改過的舊版本不算，不能拿來擋新的結果
     const exr = ((await env.KV.get('swingFired', 'json')) || {}).exr;
     // 先照規則把持倉寫進記憶體，再看是不是每一檔都真的寫進去了。合格的條件跟實際存進去的結果是同一件事
     const seenP = s.positions.map(p => p.id), done = applyScan(s, scan, upd, posRead, exr, await haltList(env, scan.date), await openSeen(env)), miss = scanMiss(scan, upd, posRead, posN, seenP, done);
@@ -1617,8 +1620,8 @@ async function swingRoute(request, url, env, cors) {
   if (route === 'days') {            // 看過原本和這次的天數之後，按「採用這次的天數」。sig = 網頁上看到的那一組，中間變過就不收
     const p = s.positions.find(x => x.id === b.id), x = p && p.dchk && p.dprop;
     if (!p) return res({ error: '找不到這筆持倉' }, 400);
-    // 每一組都有自己的編號（v），綁當時的持倉（pv）、上次確認的天數（b）和休市確認（ev）。內容一樣但重算過的也是新的一組，舊畫面按不下去
-    if (!x || !x.v || b.sig !== JSON.stringify(x) || x.on !== p.lastDate || x.pv !== posVer(p) || x.b !== baseOf(p)) return res({ error: '沒有存。這一組天數剛剛變過，請重新整理再看一次' }, 409);
+    // 每一組都有自己的編號（v），綁當時的持倉（pv）、畫面上看到的整份舊資料（b）和休市確認（ev）。內容一樣但重算過的也是新的一組，舊畫面按不下去
+    if (!x || !x.v || b.sig !== JSON.stringify(x) || x.on !== p.lastDate || x.pv !== posVer(p) || x.b !== baseOf(p) || !oldLog({ ...x, date: p.date }, x.on).map) return res({ error: '沒有存。這一組天數或原本的資料剛剛變過，請重新整理再看一次' }, 409);
     if (p.chk) return res({ error: '沒有存。這檔還在「先核對」，先處理那個原因，天數才能確認' }, 409);
     const sn = await openSeen(env), D = new Map(String(x.dl).slice(11).split('').map((c, i) => [weekdays(p.date, x.on)[i], c]));
     if (sn.bad) return res({ error: '沒有存。開市和休市的紀錄讀不到，請稍後再按一次' }, 503);
@@ -1638,6 +1641,7 @@ async function swingRoute(request, url, env, cors) {
   if (route === 'closed') {          // 人工確認某一天休市（或取消）。有開盤證據的那天不能標
     const d = b.date, now = Date.now(), R = await readRuns(env), off = b.off !== false;
     if (R.bad) return res({ error: '沒有存。開市和休市的紀錄讀不到，請稍後再按一次' }, 503);
+    if (R.odd.includes(d)) return res({ error: '沒有存。這一天的休市紀錄壞掉了，不能直接改，請照操作說明處理' }, 503);
     const e = offOf(R.o[d]), is = isOff(R.o[d]), m = (await env.KV.get('mkt', 'json')) || {};
     if (!realDay(d) || offDay(d) || d > todayYmd(now) || (off && !e.no && now - Date.parse(d) > 45 * 86400000)) return res({ error: '日期不對，只能確認最近 45 天內的平日' }, 400);
     if (off && ((s.scan && s.scan.date === d) || (m.day === d && m.open) || (R.L || []).some(x => x.d === d && x.day === 'open'))) return res({ error: '這一天有開盤的資料，不能標成休市' }, 409);
@@ -1648,7 +1652,8 @@ async function swingRoute(request, url, env, cors) {
     if (n.hit || n.prop) await swingSave(env, s, base);
     if (n.hit && s.scan) await env.KV.delete('ok:' + s.scan.date).catch(() => {});      // 沒刪成也沒關係：s.undo 之前的副本一律不用
     const o = { ...R.o, [d]: off && !e.no && !n.hit ? t : { ...e, [off ? 'at' : 'no']: t, ...(n.hit ? { cut: t } : {}) } };
-    await putKV(env, 'runsOff', JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => now - Date.parse(k) < 100 * 86400000))));
+    try { await putKV(env, 'runsOff', JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => now - Date.parse(k) < 100 * 86400000)))); }
+    catch (x) { throw stopSave(`${off ? '確認休市' : '取消休市'}沒有完成，休市紀錄存不進去。${n.hit ? '受影響的持倉已經先標成天數待核，原本的提醒都還在。' : ''}請再按一次`, { http: 503 }); }
     return out();
   }
   return res({ error: '不支援' }, 404);
@@ -1662,21 +1667,30 @@ async function okCopy(env, s) {
 // runsOff 一天一筆：{ at 最後一次確認休市, no 最後一次取消, cut 最後一次「改了之後有算好的天數受影響」的時間 }。從來沒取消過的只寫一個數字 = 確認的時間
 const offOf = v => (typeof v === 'number' ? { at: v, no: 0, cut: 0 } : v && typeof v === 'object' ? { at: v.at > 0 ? v.at : 0, no: v.no > 0 ? v.no : 0, cut: v.cut > 0 ? v.cut : 0 } : { at: 0, no: 0, cut: 0 });
 const isOff = v => { const x = offOf(v); return x.at > x.no; };
-// 兩份紀錄分開讀。沒有這份紀錄（L 是 null、o 是空的）跟讀不到、內容壞掉（bad）是兩回事
+// 這一天的休市紀錄能不能用：一個數字，或剛好 { at, no, cut } 三格都合理。少一格、型別不對、時間在未來、先後不可能，都是壞掉，不能當成「確認過」，也不能當成「沒有紀錄」
+function offFine(d, v) {
+  const now = Date.now(), t = (x, a) => Number.isSafeInteger(x) && x >= a && x <= now + CLOCK;
+  if (!realDay(d) || offDay(d) || d > todayYmd(now)) return false;
+  if (typeof v === 'number') return t(v, 1);
+  return !!v && typeof v === 'object' && Object.keys(v).sort().join() === 'at,cut,no' && t(v.at, 1) && t(v.no, 0) && t(v.cut, 0) && v.at !== v.no && v.cut <= Math.max(v.at, v.no);
+}
+// 觸發紀錄的外形：每一筆都有日期、不重複，day 只會是 open 或 unk
+const runsFine = r => !!r && Array.isArray(r.L) && r.L.every(x => x && realDay(x.d) && [undefined, 'open', 'unk'].includes(x.day)) && new Set(r.L.map(x => x.d)).size === r.L.length;
+// 兩份紀錄分開讀。沒有這份紀錄（L 是 null、o 是空的）跟讀不到、內容壞掉（bad）是兩回事。只有某幾天的休市紀錄壞掉：列在 odd，只影響有跨到那幾天的持倉
 async function readRuns(env) {
   try {
     const r = await env.KV.get('runs', 'json'), o = await env.KV.get('runsOff', 'json');
-    if ((r != null && !(Array.isArray(r.L) && r.L.every(x => x && realDay(x.d)))) || (o != null && (typeof o !== 'object' || Array.isArray(o)))) return { bad: true };
-    return { L: r ? r.L : null, o: o || {} };
+    if ((r != null && !runsFine(r)) || (o != null && (typeof o !== 'object' || Array.isArray(o) || !Object.keys(o).every(realDay)))) return { bad: true };
+    return { L: r ? r.L : null, o: o || {}, odd: Object.keys(o || {}).filter(d => !offFine(d, o[d])) };
   } catch (e) { return { bad: true }; }
 }
 // 那一天的成績用過後來改掉的休市確認：改掉之前送到的不再算合格，原本的時間留在 okWas
-const cutAt = (o, day) => Math.max(0, ...Object.entries(o).filter(([d]) => d < day).map(([, v]) => offOf(v).cut));
+const cutAt = (o, day, odd = 0) => Math.max(0, ...Object.entries(o).filter(([d]) => d < day).map(([d, v]) => (offFine(d, v) ? offOf(v).cut : odd)));      // 壞掉的看不出改過沒有，用 odd
 const okVoid = (x, t) => { if (!(x.ok <= t)) return x; const { ok, okv, calc, ...y } = x; return { ...y, ...(calc > t ? { calc } : {}), okWas: x.okWas || ok }; };
 async function runsView(env, R) {
-  const { bad, L, o } = R || await readRuns(env), off = bad ? [] : Object.keys(o).filter(d => isOff(o[d]));
-  if (bad || (!L && !off.length)) return null;
-  return [...(L || []).map(x => okVoid(off.includes(x.d) ? { ...x, man: offOf(o[x.d]).at } : x, cutAt(o, x.d))), ...off.filter(d => !(L || []).some(x => x.d === d)).map(d => ({ d, man: offOf(o[d]).at }))].sort((a, b) => (a.d < b.d ? -1 : 1));
+  const { bad, L, o, odd } = R || await readRuns(env), off = bad ? [] : Object.keys(o).filter(d => !odd.includes(d) && isOff(o[d])), today = todayYmd(Date.now());
+  if (bad || (!L && !off.length && !odd.length)) return null;
+  return [...(L || []).map(x => okVoid(off.includes(x.d) ? { ...x, man: offOf(o[x.d]).at } : odd.includes(x.d) ? { ...x, odd: 1 } : x, cutAt(o, x.d, x.d < today ? Infinity : 0))), ...[...off, ...odd].filter(d => !(L || []).some(x => x.d === d)).map(d => (odd.includes(d) ? { d, odd: 1 } : { d, man: offOf(o[d]).at }))].sort((a, b) => (a.d < b.d ? -1 : 1));
 }
 // ── 網頁上的修改（已買、已賣、改資料、刪除）不會無聲遺失 ──
 //   KV 沒有鎖：掃描和網頁剛好同時存，後寫的會把先寫的蓋掉。所以每次修改先在自己的 key（ed:時間-亂碼，誰都蓋不到）留一筆，再存持倉
@@ -1819,26 +1833,35 @@ function oldLog(p, on) {
 // 天數上次確認到哪一天（空的 = 還沒確認過）
 const daysOn = p => (p.dchk ? p.dayOn || '' : p.adj && p.days >= 1 && realDay(p.lastDate) && p.lastDate >= p.date ? p.lastDate : '');
 // 那天有沒有開市的依據：open = 看到過當天的行情或收盤、shut = 你人工確認休市、unk = 查過但沒有證據、空的 = 完全沒有紀錄。後面兩種都是「不知道」，不能當成休市
-//   undo = 確認過休市、後來取消。bad = 紀錄讀不到。ev = 這段日子的休市確認各是哪一次按的，用來看中間有沒有變過
+//   undo = 確認過休市、後來取消。odd = 那天的休市紀錄壞掉，看不出是哪一種。bad = 紀錄讀不到。ev = 這段日子的休市確認各是哪一次按的，用來看中間有沒有變過
 async function openSeen(env) {
-  const { bad, L, o } = await readRuns(env), by = new Map((L || []).map(x => [x.d, x]));
-  const f = d => ((by.get(d) || {}).day === 'open' ? 'open' : bad ? '' : isOff(o[d]) ? 'shut' : offOf(o[d]).no ? 'undo' : by.has(d) ? 'unk' : '');
-  return Object.assign(f, { bad: !!bad, ev: (a, b) => (bad ? '' : Object.keys(o).filter(d => d >= a && d <= b).sort().map(d => `${d}:${offOf(o[d]).at}:${offOf(o[d]).no}`).join()) });
+  const { bad, L, o, odd } = await readRuns(env), by = new Map((L || []).map(x => [x.d, x]));
+  const f = d => ((by.get(d) || {}).day === 'open' ? 'open' : bad ? '' : odd.includes(d) ? 'odd' : isOff(o[d]) ? 'shut' : offOf(o[d]).no ? 'undo' : by.has(d) ? 'unk' : '');
+  return Object.assign(f, { bad: !!bad, ev: (a, b) => (bad ? '' : Object.keys(o).filter(d => d >= a && d <= b).sort().map(d => (odd.includes(d) ? `${d}:?` : `${d}:${offOf(o[d]).at}:${offOf(o[d]).no}`)).join()) });
 }
 // 逐日紀錄的一個字跟那天的依據是不是相反：確認過休市卻算進去、有開市卻當成休市
 const clash = (c, k) => (k === 'shut' ? ['t', 'z', 'u'].includes(c) : k === 'open' && (c === '-' || c === 'x'));
-const baseOf = p => `${daysOn(p)}/${p.days ?? ''}`;
-// 某一天的依據變了（shut 剛確認休市、undo 取消休市、open 後來查到有開市）：靠它算過的天數改成待核、等確認的那一組作廢、今天的結果不再合格
+// 請你確認天數的時候，畫面上那份舊資料的指紋：天數、不算的、不知道的、逐日紀錄、提醒、各個日期、收盤，一格都不能變。沒有這一格、null、數字、文字都算不同
+const BASE = ['date', 'lastDate', 'dayOn', 'dwas', 'dchk', 'days', 'skip', 'unk', 'dl', 'halts', 'expire', 'expireTomorrow', 'broke', 'brokeOn', 'zero', 'last', 'lt', 'lp', 'stop', 'initStop', 'hiClose', 'adj', 'sf'];
+function baseOf(p) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (const c of JSON.stringify(BASE.map(k => (p[k] === undefined ? [] : [p[k]])))) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+// 某一天的依據變了（shut 剛確認休市、undo 取消休市、open 後來查到有開市、odd 那天的休市紀錄壞掉）：靠它算過的天數改成待核、等確認的那一組作廢、今天的結果不再合格
+//   存著的天數或逐日紀錄本身壞掉、看不出有沒有靠那一天的，一律當成有影響，壞掉的內容原樣留著給你核對
 //   天數和提醒都不動。逐日紀錄上那一天改成 x（以前當休市、依據沒了），之後不管隔幾天都要重新核對那一天。回傳影響幾檔（hit）、作廢幾組（prop）
 function dayMoved(s, d, kind, now) {
-  const md = d.slice(5).replace('-', '/'), why = { shut: `你確認了 ${md} 休市，原本的天數卻把那天算進去`, undo: `${md} 的休市確認取消了，原本的天數是靠它算的`, open: `後來查到 ${md} 有開市，原本的天數卻當成休市` }[kind], n = { hit: 0, prop: 0 };
-  const at = (dl, from) => (typeof dl === 'string' ? dl[11 + weekdays(from, d).length - 1] : undefined), uses = c => (kind === 'shut' ? clash(c, 'shut') : c === '-' || (kind === 'undo' && c === 'x'));
+  const md = d.slice(5).replace('-', '/'), why = { shut: `你確認了 ${md} 休市，原本的天數卻把那天算進去`, undo: `${md} 的休市確認取消了，原本的天數是靠它算的`, open: `後來查到 ${md} 有開市，原本的天數卻當成休市`, odd: `${md} 的休市紀錄壞掉了，靠那一天的天數不能確認` }[kind], n = { hit: 0, prop: 0 };
+  const at = (dl, from) => (typeof dl === 'string' ? dl[11 + weekdays(from, d).length - 1] : undefined), uses = c => (kind === 'odd' || !'tzhux-'.includes(c || '?') ? true : kind === 'shut' ? clash(c, 'shut') : c === '-' || (kind === 'undo' && c === 'x'));
   for (const p of s.positions) {
-    if (!realDay(p.date) || p.date > d) continue;
-    if (p.dprop && p.dprop.on > d && uses(at(p.dprop.dl, p.date))) { delete p.dprop; p.dchk = why; n.prop++; }
-    const on = daysOn(p), O = on && on >= d ? oldLog(p, on) : {};
-    if (!on || on < d || O.bad || (O.map ? !uses(O.map.get(d)) : kind !== 'undo')) continue;      // 只有總數的舊版持倉：看不出有沒有靠那一天，取消時一律重新核對
-    if (O.map && kind !== 'shut') { const i = 11 + weekdays(p.date, d).length - 1; p.dl = p.dl.slice(0, i) + 'x' + p.dl.slice(i + 1); }
+    const lost = !realDay(p.date);
+    if (!lost && p.date > d) continue;
+    if (p.dprop && !lost && !(p.dprop.on <= d) && uses(at(p.dprop.dl, p.date))) { delete p.dprop; p.dchk = why; n.prop++; }
+    const on = daysOn(p), O = lost ? { bad: '買進日' } : oldLog(p, on);
+    if (!O.bad && (!on || on < d || (O.map ? !uses(O.map.get(d)) : kind !== 'undo' && kind !== 'odd'))) continue;      // 只有總數的舊版持倉：看不出有沒有靠那一天，取消時一律重新核對
+    if (O.map && (kind === 'undo' || kind === 'open')) { const i = 11 + weekdays(p.date, d).length - 1; p.dl = p.dl.slice(0, i) + 'x' + p.dl.slice(i + 1); }
     p.dayOn = on; p.dchk = why; delete p.dprop; n.hit++;
   }
   if (n.hit) {
@@ -1872,6 +1895,8 @@ function dayWait(u, p, day, HA, seen) {
   const gone = W.filter(d => !S.has(d)), miss = gone.find(d => seen(d) === 'open' || d === lastTrade(p)), shut = W.find(d => d !== day && S.has(d) && at(d) !== 'h' && seen(d) === 'shut');
   if (miss) return no(`${md(miss)} 有開市，逐日紀錄卻沒有寫`);
   if (shut) return no(`${md(shut)} 你確認過休市，逐日紀錄卻寫${NAME[at(shut)]}。如果是按錯，到首頁的系統狀態取消那一天的休市`);
+  const odd = W.find(d => d !== day && seen(d) === 'odd');
+  if (odd) return no(`${md(odd)} 的休市紀錄壞掉了，不能確認那天有沒有開市`);
   // 沒有寫到的平日只能是休市：連續太多天或總數太多，不可能都是休市（最長的年假約 8 個平日）
   let run = 0, top = 0;
   for (const d of W) top = Math.max(top, run = S.has(d) ? 0 : run + 1);
@@ -2234,10 +2259,22 @@ const ASK_AT = { main: [880, 890], again: [900, 907], more: [925, 935], last: [9
 async function closeRun(env, now, J = NOJ) {
   const T = twParts(now), today = todayYmd(now);
   if (!env.KV || T.dow < 1 || T.dow > 5 || T.min < 880 || (T.min >= 920 && T.min % 5)) return;
-  const old = await env.KV.get('runs', 'json'), rows = old && Array.isArray(old.L) ? old.L.filter(x => x && realDay(x.d)) : [], L = rows.filter(x => x.d !== today).map(x => ({ ...x })), r = { d: today, day: 'unk', ask: {}, ...(rows.find(x => x.d === today) || {}) }, before = JSON.stringify(old);
+  const text = await env.KV.get('runs'), old = (() => { try { return JSON.parse(text); } catch (e) { return undefined; } })(), sick = text != null && !runsFine(old);
+  // 觸發紀錄壞掉：原樣另存一份（只留第一份），重新開始記，壞掉那份裡的日子都不當成開市依據。另存不成就不改
+  if (sick) { J.fail(); console.log('觸發紀錄的內容壞掉，原樣留在 runsSick'); if (await env.KV.get('runsSick') == null) await putKV(env, 'runsSick', text); }
+  const mine = sick && old && Array.isArray(old.L) ? old.L.find(x => x && x.d === today) : null;      // 今天已經叫過幾次掃描要接著算，不然會重複叫
+  const rows = sick ? (mine ? [{ ...mine, day: 'unk', ask: mine.ask && typeof mine.ask === 'object' ? mine.ask : {} }] : []) : old ? old.L : [], L = rows.filter(x => x.d !== today).map(x => ({ ...x })), r = { d: today, day: 'unk', ask: {}, ...(rows.find(x => x.d === today) || {}) }, before = JSON.stringify(old);
   const save = async () => { const v = JSON.stringify({ L: [...L, r].slice(-30) }); if (v !== before) await putKV(env, 'runs', v); };
   try { await healScan(env, now); } catch (e) { J.fail(); console.log('合格的結果補不回去，下次再試', errKind(e)); }
-  const { s, base, lost } = await swingLoad(env), sc = s.scan && s.scan.date === today ? s.scan : null, offs = (await env.KV.get('runsOff', 'json')) || {}, man = isOff(offs[today]) ? offOf(offs[today]).at : 0;
+  let { s, base, lost } = await swingLoad(env); const R = await readRuns(env), offs = R.o || {}, man = offFine(today, offs[today]) && isOff(offs[today]) ? offOf(offs[today]).at : 0;
+  // 今天已經合格，某一天的休市紀錄才壞掉：有跨到那天的持倉先待核，合格不再算
+  const open = new Set((R.L || []).filter(x => x.day === 'open').map(x => x.d));
+  if (!lost && okNow(s) && (R.odd || []).filter(d => d < today && !open.has(d)).reduce((n, d) => n + dayMoved(s, d, 'odd', now).hit, 0)) {
+    J.fail();
+    try { await swingSave(env, s, base); } catch (e) { console.log('待核沒有存進去，下次再試', errKind(e)); }
+    ({ s, base, lost } = await swingLoad(env));
+  }
+  const sc = s.scan && s.scan.date === today ? s.scan : null;
   if (r.day !== 'open' && (sc || await seenOpen(env, now))) r.day = 'open';
   // 人工確認過休市、但還沒有開盤證據：要跳過任何一次掃描或警告之前，先查兩個來源。查到有開盤就以證據為準，並留下更正紀錄
   const asks = Object.values(ASK_AT).some(([a, z]) => T.min >= a && T.min < z) || (T.min >= 910 && T.min < 920);
@@ -2254,7 +2291,7 @@ async function closeRun(env, now, J = NOJ) {
   if (T.min >= 910 && !sc && ((await env.KV.get('fmtBad', 'json')) || {}).day === today) r.old = 1; else delete r.old;
   if (sc) { if (okNow(s)) r.calc = sc.okAt; if (sc.miss && sc.miss.length) r.miss = sc.miss.length; else delete r.miss; }
   const push = await env.KV.get('swingPush', 'json'), fix = await env.KV.get('fixPush', 'json');
-  const cut = Math.max(cutAt(offs, today), sc && s.undo > 0 ? s.undo : 0); if (r.ok <= cut) { r.okWas = r.okWas || r.ok; delete r.ok; delete r.okv; }      // 依據改過之前送到的，不再算合格
+  const cut = Math.max(r.cut || 0, cutAt(offs, today), sc && s.undo > 0 ? s.undo : 0); if (r.ok <= cut) { r.cut = cut; r.okWas = r.okWas || r.ok; delete r.ok; delete r.okv; }      // 依據改過之前送到的，不再算合格
   const got = p => p && String(p.id).slice(0, 10) === today && p.status === 'sent' && p.okAt > 0 && !p.late;
   const tell = (at, kind) => { if (!(r.told <= at)) { r.told = at; r.kind = kind; } };
   const count = async () => {

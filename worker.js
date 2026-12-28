@@ -1587,7 +1587,7 @@ async function swingRoute(request, url, env, cors) {
     return out();
   }
   if (route === 'edit') {            // 改買進價、股數、日期（輸入錯誤時）
-    const p = s.positions.find(x => x.id === b.id);
+    const p = s.positions.find(x => x.id === b.id), v0 = p && posVer(p);
     if (!p) return res({ error: '找不到這筆持倉' }, 400);
     if (parseFloat(b.price) > 0) p.price = parseFloat(b.price);
     if (parseInt(b.shares, 10) > 0) p.shares = parseInt(b.shares, 10);
@@ -1605,6 +1605,8 @@ async function swingRoute(request, url, env, cors) {
     const sp = parseFloat(b.splitS);
     if (sp > 0.01 && sp < 1000 && sp !== 1 && /^\d{4}-\d\d-\d\d$/.test(b.splitD || '')) p.split = { d: b.splitD, s: sp };
     if (p.A) { p.initStop = ceilTick((p.price - SW.initAtr * p.A) * (p.adj || 1)); p.stop = Math.max(p.initStop, p.trailOn ? p.stop || 0 : 0); }
+    // 等你確認的那一組天數，是照改之前的買價、股數、日期算的。改過就不能再按，等下一次收盤掃描照新的重算
+    if (p.dprop && posVer(p) !== v0) { delete p.dprop; p.dchk = '持倉資料改過，天數等下一次收盤掃描重新核對'; }
     await saveEdit(env, s, base, { do: 'edit', code: p.code, name: p.name, id: p.id, v: posVer(p) });
     return out();
   }
@@ -1774,16 +1776,23 @@ const offDay = d => new Date(Date.parse(d)).getUTCDay() % 6 === 0;      // 週�
 //   log = 掃描送來的逐日紀錄 [[日期, 狀態]]，買進後每個開市日一筆：t 有成交、z 零成交、h 官方停牌、u 不知道
 //   價格和天數分開判斷：價格那部分自己互相矛盾（logBad），整列不收；只有天數沒有依據（dayWait），停損和今天的收盤照樣更新，天數、到期提醒凍結在上次確認的，另外標「天數待核」
 const packLog = (date, L, day) => { const m = new Map(L); return `${date}:${weekdays(date, day).map(d => m.get(d) || '-').join('')}`; };      // 存進持倉的寫法：買進日起每個平日一個字，- = 那天沒有開市
-// 上次確認過的逐日紀錄。長度、天數跟持倉對得上才能當基準，不然就當作沒有
+// 存著的天數和逐日紀錄能不能當基準？回傳 { bad 原因 }（壞掉，不能用）、{ map } 有合法的逐日紀錄、{} 真正的舊版持倉，沒有逐日紀錄
+//   壞掉和沒有是兩回事：壞掉的不能退回「只核對總天數」，留著原本的天數，請你看過新算的再決定
 function oldLog(p, on) {
-  const m = /^(\d{4}-\d\d-\d\d):([tzhu-]+)$/.exec(p.dl || ''), W = on ? weekdays(p.date, on) : [];
-  if (!m || m[1] !== p.date || m[2].length !== W.length) return null;
-  const n = k => m[2].split(k).length - 1;
-  return Math.max(1, n('t')) === p.days && n('u') === (p.unk || 0) ? new Map(W.map((d, i) => [d, m[2][i]])) : null;
+  const int = v => Number.isInteger(v) && v >= 0, sk = p.skip ?? 0, uk = p.unk ?? 0;
+  if (!on) return p.dl === undefined && sk === 0 && uk === 0 && (p.days === undefined || p.days === 1) ? {} : { bad: '有天數，卻沒有寫確認到哪一天' };      // 剛買、還沒算過的只會有「第 1 天」
+  if (!realDay(on) || on < p.date || offDay(on)) return { bad: '確認到哪一天寫得不對' };
+  const W = weekdays(p.date, on);
+  if (!int(p.days) || p.days < 1 || !int(sk) || !int(uk) || uk > sk || p.days + sk > W.length) return { bad: '天數、不算的天數、不知道的天數互相矛盾' };
+  if (p.dl === undefined) return {};
+  const m = typeof p.dl === 'string' ? /^(\d{4}-\d\d-\d\d):([tzhu-]+)$/.exec(p.dl) : null, n = k => m[2].split(k).length - 1;
+  if (!m || m[1] !== p.date || m[2].length !== W.length || m[2][0] === '-') return { bad: '逐日紀錄的格式或長度不對' };
+  if (Math.max(1, n('t')) !== p.days || n('u') !== uk || W.length - n('-') !== p.days + sk) return { bad: '逐日紀錄加起來跟天數不一樣' };
+  return { map: new Map(W.map((d, i) => [d, m[2][i]])) };
 }
 // 天數上次確認到哪一天（空的 = 還沒確認過）
 const daysOn = p => (p.dchk ? p.dayOn || '' : p.adj && p.days >= 1 && realDay(p.lastDate) && p.lastDate >= p.date ? p.lastDate : '');
-// 那天有沒有開市的依據：open = 看到過當天的行情或收盤、shut = 人工確認休市、unk = 查過但沒有證據、空的 = 完全沒有紀錄
+// 那天有沒有開市的依據：open = 看到過當天的行情或收盤、shut = 你人工確認休市、unk = 查過但沒有證據、空的 = 完全沒有紀錄。後面兩種都是「不知道」，不能當成休市
 const openSeen = async env => { const R = await runsView(env) || []; return d => { const x = R.find(r => r.d === d); return !x ? '' : x.day === 'open' ? 'open' : x.man ? 'shut' : 'unk'; }; };
 // 逐日紀錄自己、跟今天的成交和停牌日對不對得起來。回傳原因（空的 = 沒有問題）
 function logBad(u, p, day, HA) {
@@ -1797,37 +1806,42 @@ function logBad(u, p, day, HA) {
   return L.some(x => x[0] === known && x[1] === 'z') ? '以前確認有成交的那天，這次卻說零成交' : '';
 }
 // 這次的天數能不能直接採用？null = 可以。不行就回傳 { why 原因, prop 可以給人確認的數字（沒有就是這份紀錄本身不能用） }
-//   能自動接受的只有：跟上次確認的逐日狀態一樣、「不知道」查到了、官方停牌、以及上次確認之後有開市依據的日子
+//   能自動接受的只有：跟上次確認的逐日狀態一樣、「不知道」查到了、官方停牌、以及還沒確認過、但每個平日都有依據的日子
+//   每個平日分四種：寫在紀錄裡的要有開市依據；沒有寫的要你確認過休市。只查過、或完全沒有紀錄，都是不知道，不能拿來放行
 function dayWait(u, p, day, HA, seen) {
   const no = why => ({ why }), L = u.log, md = d => d.slice(5).replace('-', '/'), NAME = { t: '有成交', z: '零成交', h: '停牌', u: '不知道', '-': '沒有開市' };
   if (L === undefined) return no('這次沒有附逐日紀錄，持有天數沒有依據');
   const n = k => L.filter(x => x[1] === k).length, S = new Map(L), T = n('t'), W = weekdays(p.date, day), at = d => S.get(d) || '-';
   if (u.days !== Math.max(1, T) || u.unk !== n('u') || u.skip !== Math.max(0, L.length - u.days)) return no('逐日紀錄加起來跟天數不一樣');
   if (L[0][0] !== p.date) return no('買進日那天沒有紀錄，請確認買進日是不是開市日');
-  // 沒有寫到的平日只能是休市：有開市依據的不能少；連續太多天或總數太多，不可能都是休市（最長的年假約 8 個平日）
-  const gone = W.filter(d => !S.has(d)), miss = gone.find(d => seen(d) === 'open' || d === lastTrade(p));
+  // 跟已經知道的開市、休市相反：不管以前確認到哪一天都要看，也不讓人直接採用這組天數
+  const gone = W.filter(d => !S.has(d)), miss = gone.find(d => seen(d) === 'open' || d === lastTrade(p)), shut = W.find(d => d !== day && S.has(d) && at(d) !== 'h' && seen(d) === 'shut');
+  if (miss) return no(`${md(miss)} 有開市，逐日紀錄卻沒有寫`);
+  if (shut) return no(`${md(shut)} 你確認過休市，逐日紀錄卻寫${NAME[at(shut)]}。如果是按錯，到首頁的系統狀態取消那一天的休市`);
+  // 沒有寫到的平日只能是休市：連續太多天或總數太多，不可能都是休市（最長的年假約 8 個平日）
   let run = 0, top = 0;
   for (const d of W) top = Math.max(top, run = S.has(d) ? 0 : run + 1);
-  if (miss) return no(`${md(miss)} 有開市，逐日紀錄卻沒有寫`);
   if (top > 8 || gone.length > 10 + W.length / 20) return no(`逐日紀錄少了 ${gone.length} 個平日，不可能都是休市`);
   const prop = { on: day, days: u.days, skip: u.skip, unk: u.unk, dl: packLog(p.date, L, day) }, ask = why => ({ why, prop }), on = daysOn(p);
   if (p.dwas) return ask(`買進日從 ${md(p.dwas)} 改成 ${md(p.date)}，天數要你確認才換`);
-  if (!on) return T >= SW.maxDays ? ask(`第一次計算就已經滿 ${SW.maxDays} 天`) : null;
-  const O = oldLog(p, on);
-  if (O) for (const [d, o] of O) {
+  const O = oldLog(p, on), old = O.map;
+  if (O.bad) return ask(`存著的持有天數不能用（${O.bad}）`);
+  if (!on && T >= SW.maxDays) return ask(`第一次計算就已經滿 ${SW.maxDays} 天`);
+  if (at(p.date) !== 't' && !(old && old.get(p.date) === at(p.date))) return ask(`買進日 ${md(p.date)} 的紀錄是${NAME[at(p.date)]}，請確認買進日`);
+  if (old) for (const [d, o] of old) {
     const x = at(d);
     if (d === day || x === o || (o === 'u' && x !== '-') || (o === 'z' && x === 'h') || (o === '-' && x !== '-' && seen(d) === 'open')) continue;
     return ask(`${md(d)} 原本是${NAME[o]}，這次變成${NAME[x]}`);
-  } else {
-    // 以前存的持倉沒有逐日紀錄：總天數、不知道的天數都要對得上
-    const t0 = on === day ? 1 : 0, B = L.filter(x => x[0] <= on && x[0] !== day), c = k => B.filter(x => x[1] === k).length;
-    const len = p.days + (p.skip || 0) - t0, was = p.days - (t0 && p.zero !== true ? 1 : 0), a = Math.max(c('t'), Math.min(1, was)), k = p.unk || 0;
-    if (B.length !== len || a < was || a > was + k || a + c('u') > was + k) return ask('以前算過的持有天數，跟這次的逐日紀錄對不起來');
+  } else if (on) {
+    // 真正的舊版持倉只有總數。每一天都有成交（或官方停牌）、而且總數對得上，才看得出來沒有變；中間有零成交或不知道的日子，總數一樣也可能是對調過的
+    const same = on === day ? 1 : 0, B = L.filter(x => x[0] <= on && x[0] !== day), was = p.days - (same && p.zero !== true ? 1 : 0), t = B.filter(x => x[1] === 't').length, h = B.filter(x => x[1] === 'h').length;
+    if (B.length !== p.days + (p.skip || 0) - same || t < was || t > was + (p.unk || 0)) return ask('以前算過的持有天數，跟這次的逐日紀錄對不起來');
+    if (t !== was || t + h !== B.length) return ask('以前只存了總天數，沒有寫是哪幾天沒有成交或查不到，證據不足，不能確認這次算的是同一組');
   }
-  for (const d of W) {
-    if (d <= on || d === day || at(d) === 'h') continue;
+  for (const d of W) {      // 上次確認之後的每個平日（第一次計算就是買進之後的每個平日）
+    if ((on && d <= on) || d === day || d === p.date || at(d) === 'h') continue;
     if (S.has(d) && seen(d) !== 'open') return ask(`${md(d)} 有沒有開市還沒有依據`);
-    if (!S.has(d) && !seen(d)) return ask(`${md(d)} 沒有寫在逐日紀錄裡，也沒有休市的依據`);
+    if (!S.has(d) && seen(d) !== 'shut') return ask(`${md(d)} 沒有寫在逐日紀錄裡，也沒有確認過休市。真的休市的話，到首頁的系統狀態按「確認休市」，下一次收盤掃描就會自己核對`);
   }
   return p.expire === true && !u.expire ? ask(`原本已經滿 ${SW.maxDays} 天，這次的天數卻不到`) : null;
 }
@@ -1869,10 +1883,9 @@ function badPast(u, p, day, H, seen) {
   const lp0 = p.lt ? p.lp : p.last;
   if (told && known && u.lt === known && posNum(lp0) && Math.abs(u.lp - lp0 * k) > 0.011 + lp0 * k * 2e-5) return `${known} 的收盤價原本是 ${px(lp0 * k)}，這次卻說 ${px(u.lp)}`;
   if (told && u.lt > known && u.lt >= p.date) {      // 晚報的歷史成交（例如那天掃描沒有跑）：要有那天的日期和收盤價，跌破也算那一天的
-    // 會改掉跌破狀態，所以證據要更足：有逐日紀錄；上次確認過的日子原本就是「不知道」；其他日子要有當天開市的依據
-    const on = daysOn(p), o = u.lt <= on ? ((oldLog(p, on) || new Map()).get(u.lt) || (p.unk > 0 && p.zero !== true ? 'u' : '?')) : '-';
-    if (u.log === undefined) return '最後一次成交是補報的，沒有逐日紀錄可以核對';
-    if (o !== 'u' && !(o === '-' && seen(u.lt) === 'open')) return o === '-' ? '最後一次成交是補報的，那天有沒有開市還沒有依據' : '以前確認沒有成交的那天，這次卻說有成交';
+    // 會新增或解除歷史的跌破，所以整段逐日紀錄要先通過跟天數同一套核對（總數、前後成交、每一天的開市依據），少一項就整列先核對，不變成賣出提醒
+    const w = dayWait(u, p, day, HA, seen);
+    if (w) return `最後一次成交是補報的，逐日紀錄還不能用：${w.why}`;
     if (u.broke !== (u.lp < u.stop)) return '最後一次成交的收盤價跟「跌破停損」對不起來';
     return u.broke && u.brokeOn !== (kept || u.lt) ? '跌破的日期跟最後一次成交對不起來' : '';
   }

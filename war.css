@@ -105,3 +105,9 @@ th:first-child, td:first-child { text-align: left; }
 .td-note { margin-top: 10px; padding: 0 4px; font-size: 14px; color: var(--text2); }
 .td-more, #more { margin-top: 18px; } .td-more summary, #more > summary { cursor: pointer; font-size: 15px; color: var(--text2); padding: 8px 4px; }
 .td-more h4 { margin: 12px 4px 4px; font-size: 15px; } .td-more ul { margin-left: 24px; font-size: 14px; line-height: 1.8; color: var(--text2); }
+.td-tip { margin-top: 6px; font-size: 15px; color: var(--text2); } .td-tip b { color: var(--text); }
+.td-keep { margin: 8px 0 2px; font-size: 14px !important; padding: 6px 12px !important; }
+.td-low { padding: 10px 12px; border: 1px solid var(--yellow); border-radius: 10px; }
+.td-way { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: 10px; font-size: 16px; line-height: 1.7; } .td-way h3 { margin: 0 0 6px; font-size: 17px; }
+.td-step { padding: 8px 10px; border-left: 3px solid var(--border2); } .td-step small { color: var(--text3); } .td-step.now { border-color: var(--long); background: var(--card); } .td-step.past { opacity: .55; }
+.td-ask summary { cursor: pointer; padding: 8px 0; } .td-ask > div { padding: 0 0 8px 16px; color: var(--text2); } .td-ask b { color: #fcd34d; }

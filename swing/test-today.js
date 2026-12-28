@@ -96,7 +96,8 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
       const ask = [...(u.searchParams.get('url') || '').matchAll(/tse_(\w+)\.tw/g)].map(m => m[1]);
       return u.pathname === '/swing/state' ? J(d.st) : u.pathname === '/radar/state' ? J({ radar }) : u.pathname === '/orders' ? (d.orders ? J(d.orders) : J({ error: '讀不到' }, 503)) : ask.length ? J({ msgArray: ask.filter(c => book[c]).map(c => Q('10:00', D, [[c, ...book[c]]])[0]).map(m => ({ ...m, tlong: String(now - 30000) })) }) : J({ error: 'x' }, 501);
     });
-    await p.goto(base + file); await p.clock.runFor(400); await p.waitForTimeout(600);
+    await p.goto(base + file); await p.clock.runFor(400); await p.waitForTimeout(600); if (d.act) await d.act(p);
+    if (SHOT) await p.evaluate(() => scrollTo(0, 0));
     if (SHOT && shot) await (file === 'index.html' && !d.full ? p.screenshot({ path: `${SHOT}/${shot}.png`, clip: await p.evaluate(() => { const r = document.querySelector('.td-more').getBoundingClientRect(); return { x: 0, y: 0, width: innerWidth, height: r.bottom + scrollY + 16 }; }), fullPage: true }) : p.screenshot({ path: `${SHOT}/${shot}.png` }));
     if (all) await p.evaluate(() => { document.querySelector('.td-more').open = true; });
     if (all && SHOT) await p.locator('.td-more').screenshot({ path: `${SHOT}/${all}.png` });
@@ -120,6 +121,18 @@ globalThis.localStorage = { getItem: () => null, setItem() {} }; globalThis.STAT
   t = await page('index.html', { st: live(), orders: orders('2026-12-18'), picks }); ok('最後一天：叫你今天換表，其他照樣判斷', /今天之內換一份新的掛單表/.test(t) && /範例乙 股票代號 9002/.test(t) && clean(t), plain(t) + t);
   t = await page('index.html', { st: live(), orders: { rows: [] }, picks }); ok('沒有表：也算一件事', /存一份掛單表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
   t = await page('index.html', { st: live(), picks: {} }); ok('掛單表讀不到：講出來，不說沒事', /讀不到這張表/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
+  // 帶你走、先攔一下、還不想賣
+  { const g = (hm, k = 'ok', alarm = true, n = 0, d) => T.guide({ now: at(hm, d), k, alarm, n }), x = (hm, i, ...a) => g(hm, ...a).list[i][2];
+    ok('帶你走：開盤前、盤中、收盤後照時間切', g('08:59').at === 0 && g('09:00').at === 1 && g('13:29').at === 1 && g('13:30').at === 2 && !!g('10:00', 'ok', true, 0, '2026-12-26').rest);
+    ok('帶你走：通知正常才叫你等通知；通知壞了、表過期都叫你自己看', /不用一直盯/.test(x('10:00', 1)) && /通知現在靠不住/.test(x('10:00', 1, 'ok', false)) && /沒有到價通知/.test(x('10:00', 1, 'old')) && !/看 13:32/.test(x('10:00', 2, 'old') + x('10:00', 2, 'ok', false)) && /今天之內換好/.test(x('10:00', 2, 'last')) && /先把上面的事做完/.test(x('10:00', 1, 'ok', true, 1)));
+    ok('先攔一下：成績是賠的才拿來說，查不到就不寫數字', /42 次賺/.test(T.stops({ go: false, past: { win: 41.9, avg: -0.11 } })[0][2]) && !/次賺/.test(T.stops({ go: false, past: null })[0][2] + T.stops({ go: false, past: { win: 60, avg: 1 } })[0][2])); }
+  set(keep); t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks }); ok('每件事都有為什麼、沒賣掉怎麼辦、會賠多少', /為什麼：股價今天漲到過 104 元/.test(t) && /沒賣掉怎麼辦：到 13:30/.test(t) && /剩下的會賠多少：[^\n]*每張（1,000 股）會少 12,000 元/.test(t) && /最多會再少多少：/.test(t) && /👉 現在：盤中/.test(t) && /不是有執照的投顧/.test(t) && clean(t), plain(t) + t);
+  { let left; const tap = async p => { for (const c of ['9001', '9002']) await p.click(`.td-item [data-keep="${c}"]`); await p.click('.td-ask[data-k="add"] summary'); await p.clock.runFor(61000); await p.waitForTimeout(300); };
+    t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks, act: tap }, '7_還不想賣');
+    ok('按「還不想賣」：不再叫你賣，但低於停損價照樣講，表頭也講', /今天不用做任何事/.test(t) && /範例甲已經低於停損價，是你決定先留著的/.test(t) && /範例甲：現在 94 元，已經低於停損價 95 元/.test(t) && /範例乙：今天漲到了原本要賣的價錢/.test(t) && !/賣掉三分之一，價格/.test(t) && clean(t), plain(t) + t);
+    ok('先攔一下：點開的重畫後還開著', /2 張就賠 2,000 元/.test(t), t);
+    t = await page('index.html', { st: live(), orders: orders('2026-12-21'), picks, act: async p => { await tap(p); await p.reload(); await p.clock.runFor(400); await p.waitForTimeout(600); left = await p.innerText('#today'); await p.click('.td-low [data-keep="9001"]'); } }); ok('重新打開還記得；改回來就恢復', /範例甲：現在 94 元/.test(left) && /現在先不要賣，等 Telegram 通知/.test(t) && !/是你決定先留著的/.test(t), left + t); }
+  t = await page('index.html', { st: live(), orders: orders('2026-12-16'), picks, act: async p => { await p.evaluate(() => { localStorage.setItem('homeKeep', '壞掉'); }); await p.clock.runFor(61000); await p.waitForTimeout(300); } }); ok('還不想賣的紀錄壞掉：畫面照常', /到價通知停了/.test(t) && clean(t), t);
   set(calm); for (const [name, o, re] of [['排程停了', { beat: { ...st().beat, at: NOW - 40 * 60000 } }, /Telegram 通知可能收不到/], ['推播沒送到', { lost: { unsure: 1, failed: 0, void: 0, okAt: NOW } }, /Telegram 通知可能收不到/], ['資料太舊', { scan: { ...live().scan, date: '2026-12-17' } }, /資料可能是舊的/], ['名單不完整', { scan: { ...live().scan, partial: ['缺上櫃'] } }, /系統有地方要看一下/]]) { t = await page('index.html', { st: live(o), orders: quiet, picks }); ok(`沒有要賣的、但${name}：不說沒事，紅框講`, /先不要買賣/.test(t) && re.test(t) && !/不用做任何事/.test(t) && !/頁面錯誤/.test(t), t); }
   t = await page('index.html', { st: live(), orders: { ...quiet, rows: quiet.rows.slice(0, 2) }, picks }); ok('有一檔沒寫在表裡：講出來，不說沒事', /範例丁沒有寫在掛單表裡/.test(t) && !/不用做任何事/.test(t) && clean(t), plain(t) + t);
   book['9003'] = undefined; t = await page('index.html', { st: live(), orders: quiet, picks }); ok('有一檔看不到價格：叫你自己看，不算在不用動', /看不出該不該賣/.test(t) && !/不用動：[^\n]*範例丁/.test(t) && clean(t), plain(t) + t); set(keep);

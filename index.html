@@ -70,11 +70,19 @@ W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 // 最上面「今天的結論」（today.js）：掛單表、處理帳現價、每日前三名另外讀，讀不到只影響自己那一格
 let ORD,      // undefined = 還沒讀到第一次、null = 讀不到
   OLIVE = {}, PICK = null, PAST = null, PICK_AT = 0;
+// 你說「還不想賣」的股票：只記在這台裝置，只改首頁怎麼寫，不改掛單表，也不影響 Telegram 通知
+function keepList() { try { const L = JSON.parse(localStorage.getItem('homeKeep') || '[]'); return Array.isArray(L) ? L.filter(c => typeof c === 'string') : []; } catch (e) { return []; } }
+$('today').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-keep]'); if (!b) return;
+  const c = b.dataset.keep, L = keepList();
+  localStorage.setItem('homeKeep', JSON.stringify(L.includes(c) ? L.filter(x => x !== c) : [...L, c]));
+  renderToday();
+});
 function renderToday() {
   const at = [...Object.values(LIVE), ...Object.values(OLIVE)].map(x => x.t || 0);
-  const box = $('today'), open = !!box.querySelector('.td-more[open]');
-  box.innerHTML = TODAY.html({ S, err: ERR, wait: S ? ORD === undefined : !ERR, merged: MERGED, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now() }, W);
-  if (open) box.querySelector('.td-more').open = true;      // 每分鐘重畫，不要把打開的收起來
+  const box = $('today'), open = [...box.querySelectorAll('details[open]')].map(x => x.dataset.k);
+  box.innerHTML = TODAY.html({ S, err: ERR, wait: S ? ORD === undefined : !ERR, merged: MERGED, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now(), keep: keepList() }, W);
+  box.querySelectorAll('details').forEach(x => { x.open = open.includes(x.dataset.k); });      // 每分鐘重畫，不要把打開的收起來
 }
 // 等太久就當作讀不到，不能一直停在「讀取中」
 const within = (p, ms = 8000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('等太久')), ms))]);

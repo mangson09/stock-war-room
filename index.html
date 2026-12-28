@@ -68,8 +68,9 @@ function renderHealth() {
 }
 W.mergedVer().then(v => { MERGED = v; if (S || ERR) renderHealth(); });
 // 最上面「今天的結論」（today.js）：掛單表、處理帳現價、每日前三名另外讀，讀不到只影響自己那一格
-let ORD,      // undefined = 還沒讀到第一次、null = 讀不到
-  OLIVE = {}, PICK = null, PAST = null, PICK_AT = 0;
+//   HOME = 同一輪讀到的狀態、掛單表和價格，四樣都有結果才一起換上去，不會新表配舊價格。null = 還沒有
+let HOME = null, BUSY = false, PICK = null, PAST = null, PICK_AT = 0;
+const LAST = {};      // 每檔上次真的成交的價格和時間
 // 你說「還不想賣」的股票：只記在這台裝置，只改首頁怎麼寫，不改掛單表，也不影響 Telegram 通知
 function keepList() { try { const L = JSON.parse(localStorage.getItem('homeKeep') || '[]'); return Array.isArray(L) ? L.filter(c => typeof c === 'string') : []; } catch (e) { return []; } }
 $('today').addEventListener('click', ev => {
@@ -79,20 +80,23 @@ $('today').addEventListener('click', ev => {
   renderToday();
 });
 function renderToday() {
-  const at = [...Object.values(LIVE), ...Object.values(OLIVE)].map(x => x.t || 0);
+  const H = HOME || {}, at = [...Object.values(H.price || {}), ...Object.values(H.live || {})].map(x => x.t || 0);
   const box = $('today'), open = [...box.querySelectorAll('details[open]')].map(x => x.dataset.k);
-  box.innerHTML = TODAY.html({ S, err: ERR, wait: S ? ORD === undefined : !ERR, merged: MERGED, orders: ORD, live: OLIVE, price: LIVE, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now(), keep: keepList() }, W);
+  box.innerHTML = TODAY.html({ S: H.S || null, err: H.err || null, wait: !HOME, merged: MERGED, orders: H.orders, live: H.live, price: H.price, radar: RD && RD.radar, DB: PICK, HIS: PAST, quoteAt: Math.max(0, ...at) || null, now: W.now(), keep: keepList() }, W);
+  // 正在更新：上一輪的內容先蓋住，免得照舊的價錢下單
+  box.classList.toggle('busy', BUSY && !!HOME);
   box.querySelectorAll('details').forEach(x => { x.open = open.includes(x.dataset.k); });      // 每分鐘重畫，不要把打開的收起來
 }
 // 等太久就當作讀不到，不能一直停在「讀取中」
 const within = (p, ms = 8000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('等太久')), ms))]);
-async function loadOrders(my) {
+async function loadHome(my, s, err, prices) {
   let o = null, L = {};
-  try { o = await within(W.call('/orders')); } catch (e) { /* 讀不到就是不知道，畫面會寫 */ }
+  if (s) try { o = await within(W.call('/orders')); } catch (e) { /* 讀不到就是不知道，畫面會寫 */ }
   // 表上沒有寫上市或上櫃，兩邊都問，問錯的那邊不會回資料
   if (o && Array.isArray(o.rows) && o.rows.length) try { L = await within(W.livePrices(o.rows.flatMap(r => [{ code: r.code, mkt: 'tse' }, { code: r.code, mkt: 'otc' }]))); } catch (e) { /* 沒有價格 */ }
+  const P = await prices;
   if (my !== SEQ) return;
-  ORD = o; OLIVE = L; renderToday();
+  HOME = { S: s, err, orders: o, live: TODAY.keepTrade(L, LAST, W.now()), price: TODAY.keepTrade(P, LAST, W.now()) }; BUSY = false; renderToday();
 }
 async function loadPicks() {
   if (Date.now() - PICK_AT < 600000) return;
@@ -142,14 +146,15 @@ function renderRadar() {
 let SEQ = 0;     // 只認最後一次發出的讀取：比較早發出、比較晚回來的舊回覆不用
 async function load() {
   const my = ++SEQ, radar = loadRadar();
-  const slow = setTimeout(() => { if (my === SEQ) { S = null; $('status').innerHTML = '<div class="notice err">⏳ 還在重新讀取，先不要照之前看到的內容操作</div>'; render(); renderRadar(); } }, 3000);
+  BUSY = true; renderToday();
+  const slow = setTimeout(() => { if (my === SEQ) { S = null; HOME = null; $('status').innerHTML = '<div class="notice err">⏳ 還在重新讀取，先不要照之前看到的內容操作</div>'; render(); renderRadar(); } }, 3000);
   let n = null, err = null;
   try { n = await W.api('state'); } catch (e) { err = e; }
   clearTimeout(slow);
   if (my !== SEQ) return;
   S = n; ERR = err; renderHealth();
-  if (S) loadOrders(my); else { ORD = null; OLIVE = {}; }
-  loadPicks();
+  const prices = S && S.positions.length ? within(W.livePrices(S.positions)).catch(() => ({})) : Promise.resolve({});      // 拿不到即時價就用收盤價
+  loadHome(my, S, err, prices); loadPicks();
   if (err) {
     $('status').innerHTML = `<div class="notice err">${err.code === 'nokey' || err.code === 'badkey'
       ? `${err.code === 'nokey' ? '還沒輸入' : '密碼不對，請重新輸入'}戰情室密碼。到 <a href="swing.html" style="color:var(--accent)">📈 波段帳</a> 右上角「⚙ 設定」輸入一次就好（只存在這台裝置）。`
@@ -157,8 +162,7 @@ async function load() {
   }
   render();
   if (S && S.positions.length) {
-    let L = {};
-    try { L = await W.livePrices(S.positions); } catch (e) { /* 拿不到即時價就用收盤價 */ }
+    const L = await prices;
     if (my !== SEQ) return;
     LIVE = L; render();
   }

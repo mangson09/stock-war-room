@@ -48,7 +48,8 @@ function listState(k, D, today, base) {
   return { st: why.length ? 'part' : 'full', why };
 }
 // 兩份清單差幾檔：a → b
-function diff(a, b) { let add = 0, gone = 0, chg = 0; for (const [c, x] of b) { const y = a.get(c); if (!y) add++; else if (y.v !== x.v || y.c !== x.c) chg++; } for (const c of a.keys()) if (!b.has(c)) gone++; return { add, gone, chg }; }
+function diff(a, b) { let add = 0, gone = 0, chg = 0, chgClose = 0;      // chg = 量或收盤價有變；chgClose = 其中收盤價有變的
+  for (const [c, x] of b) { const y = a.get(c); if (!y) add++; else if (y.v !== x.v || y.c !== x.c) { chg++; if (y.c !== x.c) chgClose++; } } for (const c of a.keys()) if (!b.has(c)) gone++; return { add, gone, chg, chgClose }; }
 // Yahoo 日線對官方收盤。ref = 官方逐檔（只看量 ≥ 300 張、有收盤價的）；同日 = 日期是今天而且有價格
 function match(bars, ref, suf, today) {
   const o = { cmp: 0, sameDay: 0, closeOk: 0, volOk: 0, noBar: 0 };

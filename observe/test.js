@@ -12,7 +12,8 @@ A.equal(L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume
 D = L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: '', ClosingPrice: '' })); A.deepEqual([D.a.blank, D.a.odd, L.listState('tse', D, T, 900).st], [1, 0, 'full']);      // 整列空白另外計
 A.equal(L.digest('tse', mk(900, '1151228', (r, i) => i ? r : { ...r, TradeVolume: '' })).a.odd, 1);
 A.throws(() => L.digest('tse', { stat: 'x' }));
-A.deepEqual(L.diff(new Map([['1', { v: 1, c: 1 }], ['2', { v: 1, c: 1 }]]), new Map([['1', { v: 2, c: 1 }], ['3', { v: 1, c: 1 }]])), { add: 1, gone: 1, chg: 1 });
+A.deepEqual(L.diff(new Map([['1', { v: 1, c: 1 }], ['2', { v: 1, c: 1 }]]), new Map([['1', { v: 2, c: 1 }], ['3', { v: 1, c: 1 }]])), { add: 1, gone: 1, chg: 1, chgClose: 0 });
+A.equal(L.diff(new Map([['1', { v: 1, c: 1 }]]), new Map([['1', { v: 1, c: 2 }]])).chgClose, 1);
 const R = new Map([['1101', { v: 1e6, c: 20 }], ['1102', { v: 1e6, c: 30 }], ['1103', { v: 1e6, c: 40 }], ['1104', { v: 1, c: 40 }]]);
 A.deepEqual(L.match({ '1101.TW': { d: T, c: 20, v: 1e6 }, '1102.TW': { d: '2026-12-24', c: 30, v: 1e6 }, '1103.TW': { d: T, c: 39.5, v: 9e5 } }, R, '.TW', T), { cmp: 3, sameDay: 2, closeOk: 1, volOk: 1, noBar: 0 });
 const rs = [['a', false], ['b', null], ['c', true]].map(([at, v]) => ({ at, v }));

@@ -78,7 +78,7 @@
 <div class="wrap">
   <div class="top">
     <h1>診斷卡（試用版）</h1>
-    <div class="fake"><b>試用版，還沒驗收完。</b>規則沒有做過效果驗證，不知道準不準，只能看，不要單靠它買賣。<ul><li>只看日線收盤，不是即時價。</li><li>60 分鐘線還沒開放，因為目前證明不了資料完整。</li><li>寫「待核」的，代表資料不齊，先不下結論。</li></ul></div>
+    <div class="fake"><b>試用版，還沒驗收完。</b>規則沒有做過效果驗證，不知道準不準，只能看，不要單靠它買賣。<ul><li>正式判斷只看日線收盤，不是即時價。</li><li>60 分鐘和 15 分鐘只供參考，約慢 20 分鐘，還沒確認，可能會變。</li><li>寫「待核」的，代表資料不齊，先不下結論。</li></ul></div>
   </div>
   <form class="form" id="form"><input id="codes" inputmode="text" autocomplete="off" aria-label="股票代號" placeholder="股票代號，用空白隔開"><button>看診斷</button></form>
   <p class="lab" id="say">代號只存在這台裝置的瀏覽器，不會放進公開程式。</p>
@@ -88,7 +88,7 @@
     <section class="box chart" id="chart"></section>
   </div>
   <details id="more" class="hide"><summary>為什麼這樣判斷</summary><div class="cols" id="cols"></div></details>
-  <p class="foot">規則版本 v1.0（30e）。價格來源：最近一個交易日用證交所或櫃買中心公布的收盤，更早的日子用 Yahoo 日線，沒有逐日跟官方核對。除權息用官方公布的前收盤價和參考價。⚠️ 僅供參考，買賣決定和風險由你自己承擔。</p>
+  <p class="foot">規則版本 v1.0（30e）。價格來源：最近一個交易日用證交所或櫃買中心公布的收盤，更早的日子用 Yahoo 日線，沒有逐日跟官方核對；60 分鐘和 15 分鐘也用 Yahoo。除權息用官方公布的前收盤價和參考價。⚠️ 僅供參考，買賣決定和風險由你自己承擔。</p>
 </div>
 <script src="../tt.js"></script>
 <script src="engine.js"></script>

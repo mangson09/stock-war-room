@@ -11,10 +11,12 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`, when = m => (m === 'otc' ? '櫃買中心通常當天下午 4 點多公布，有時會更晚' : '證交所通常隔天早上 5 點半左右才公布');
-  // 60 分鐘這一版還沒開放，卡片上不重複寫待核
+  // 60 分鐘另外當參考顯示，正式卡片上不重複寫待核
   const no60 = s => s.replace(/，60 分鐘(資料待核|尚無可信紀錄)/, '');
-  // 分鐘線的來源。正式頁沒有接，這裡就是 null，60 分鐘照舊寫「這一版還沒開放」；假資料頁由 demo.js 提供
-  const MINUTE = typeof TMINUTE === 'function' ? TMINUTE : null;
+  // 分鐘線只供參考：Yahoo 約慢 20 分鐘。讀不到就說讀不到，不影響日線。假資料頁改由 demo.js 提供
+  const YM = (c, m, i, r) => `https://query1.finance.yahoo.com/v8/finance/chart/${c}.${m === 'otc' ? 'TWO' : 'TW'}?interval=${i}&range=${r}&includePrePost=false`;
+  const minute = (c, m, d1) => Promise.all([['h1', '60m', '6mo'], ['m15', '15m', '1mo']].map(([tf, i, r]) => get(YM(c, m, i, r)).then(j => [tf, TINTRA.fromYahoo(j, tf, d1, Date.now())]).catch(() => [tf, { fail: true }]))).then(Object.fromEntries);
+  const MINUTE = typeof TMINUTE === 'function' ? TMINUTE : minute;
   let view = null, cur = null, round = 0, items = [];
 
   // 代號：四碼股票或 00 開頭的 ETF。看不懂的不猜，回報是哪幾個
@@ -51,7 +53,11 @@
         const [yahoo, rowsAhead] = await Promise.all([get(Y(it.code, mkt)), off(mkt, 'ahead').catch(() => null)]), ahead = TLIVE.readAhead(rowsAhead), now = Date.now();
         const r = TLIVE.assemble({ yahoo, list, ahead, code: it.code, mkt, data: TDATA, now });
         Object.assign(it, { st: 'ok', mkt, r, ahead: !!ahead, c: TCARD.build(r.inp, now), d: r.draft && TCARD.build(r.draft, now) });
-        if (MINUTE) { it.i = TINTRA.look(it.c, r.inp, await MINUTE(it.code, mkt).catch(() => ({})), now); }
+        // 日線先顯示，分鐘線到了再補上去
+        if (live()) { rows(); if (!cur && it === items.find(x => x.st === 'ok')) show(it.code); }
+        const bad = { h1: { fail: true }, m15: { fail: true } }, raw = await MINUTE(it.code, mkt, r.inp.d1).catch(() => bad);
+        try { it.i = TINTRA.look(it.c, r.inp, raw, Date.now()); } catch (e) { it.i = TINTRA.look(it.c, r.inp, bad, now); }
+        if (live() && cur === it.code) show(it.code);
       } catch (e) { it.st = 'fail'; }
       finally { if (live()) { rows(); if (!cur && it.st === 'ok' && it === items.find(x => x.st === 'ok')) show(it.code); } }
     };
@@ -79,7 +85,7 @@
   }
 
   // 盤中參考：日線是正式判斷，60 分鐘只供參考，兩排外觀要一眼分得出來
-  const line = (name, note, w) => `<div class="tf${w.tag ? ' ref' : ''}"><span class="n">${name}<small>${note}</small></span><span class="a w-${w.lean}" aria-hidden="true">${w.arrow}</span><span class="t"><b>${esc(w.word)}</b>${w.tag ? `<small class="nc">${esc(w.tag)}</small>` : ''}${w.at ? `<small>${esc(w.at)}</small>` : ''}</span></div>`;
+  const line = (name, note, w) => `<div class="tf${w.tag ? ' ref' : ''}"><span class="n">${name}<small>${note}</small></span><span class="a w-${w.lean}" aria-hidden="true">${w.arrow}</span><span class="t"><b>${esc(w.word)}</b>${w.tag ? `<small class="nc">${esc(w.tag)}</small>` : ''}${w.at ? `<small>${esc(w.at)}</small>` : ''}${w.since ? `<small>${esc(w.since)}</small>` : ''}</span></div>`;
   const intra = (i, c) => `<div class="tfs">${line('日線', '正式判斷', { ...i.d1, at: c.pending || !c.price ? '' : `${c.price.at} 收 ${c.price.text} 元` })}${line('60 分鐘', '只供參考', i.h1)}</div>
       <div class="sum"><p><span>合起來看</span>${esc(i.sum)}</p><p><span>要不要動作</span><b>${esc(i.act)}</b></p>${i.hit.map(x => `<p class="hit">${esc(x)}</p>`).join('')}</div>`;
 
@@ -90,7 +96,7 @@
     const src = [`最近一天（${md(r.day)}）用${it.mkt === 'otc' ? '櫃買中心' : '證交所'}公布的收盤${r.noTradeDay ? '，那天沒有成交' : r.match === true ? '，跟 Yahoo 相同' : r.match === false ? '，跟 Yahoo 不同，以官方為準' : ''}。`,
       r.late.length && `${r.late.map(md).join('、')} 有除權息或減資，還沒有官方參考價，所以先待核。`, r.jumps.length && `${r.jumps.map(md).join('、')} 的收盤一天差超過一成，又查不到除權息，資料可能有誤，所以待核。`, !it.ahead && '官方除權息預告這次讀不到，不能確定最近有沒有除權息，所以待核。'].filter(Boolean);
     $('card').className = 'box' + (c.risk ? ' t-risk' : tone === 'wait' ? ' t-wait' : '');
-    $('card').innerHTML = `<p class="lab"><b style="color:var(--text);font-size:18px">${esc(r.name)}</b>　${esc(code)}</p>${it.i ? '' : `<div class="chips" style="margin-top:6px">${chip('日線', c.chips.d1)}${chip('60 分鐘', ['這一版還沒開放', 'flat'])}</div>`}
+    $('card').innerHTML = `<p class="lab"><b style="color:var(--text);font-size:18px">${esc(r.name)}</b>　${esc(code)}</p>${it.i ? '' : `<div class="chips" style="margin-top:6px">${chip('日線', c.chips.d1)}${chip('60 分鐘', ['讀取中…', 'flat'])}</div>`}
       <div class="head">${esc(no60(c.headline))}</div>
       ${it.i ? intra(it.i, c) : ''}
       ${w ? `<div class="fake" style="margin:0 0 14px"><b>這是 ${md(r.day)} 收盤的結果，還沒算進 ${md(w.day)}。</b>${when(it.mkt)}，之後按「重新讀取」就會更新。${t ? `<br>先用 Yahoo 的 ${md(w.day)} 收盤 ${w.c} 元試算：<b>${t.chips.d1[0] === c.chips.d1[0] ? `還是「${esc(c.chips.d1[0])}」，沒有變` : `會變成「${esc(t.chips.d1[0])}」`}</b>。還沒跟官方核對，不算確認。` : ''}</div>` : ''}

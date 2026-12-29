@@ -1,0 +1,21 @@
+name: 收盤行情抓取（研究用）
+on:
+  push:
+    branches: ['claude/project-thread-5l8qbi']
+    paths: ['market-fetch/**']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: picks-data, path: pd }
+      - name: 等到 13:57（Yahoo 晚約 20 分鐘）
+        run: |
+          t=$(( $(date -u -d '05:57' +%s) - $(date +%s) )); if [ $t -gt 0 ] && [ $t -lt 2400 ]; then sleep $t; fi
+      - run: node market-fetch/fetch.js pd/market yahoo-close.json.gz
+      - run: gh release create "data-yahoo-close-${{ github.run_id }}" yahoo-close.json.gz --draft --title "Yahoo 收盤行情" --notes "日線與 1 小時線，研究用"
+        env: { GH_TOKEN: '${{ github.token }}' }

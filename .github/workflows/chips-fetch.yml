@@ -1,0 +1,14 @@
+name: 抓籌碼歷史資料（研究用）
+on:
+  push:
+    branches: [claude/project-thread-9qpmaw]
+    paths: [chips/probe.js]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: node chips/probe.js

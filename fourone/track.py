@@ -91,7 +91,7 @@ def run():
             V=books.get(b) or book.new(D0)
             if not c['late']: books[b]=V
             if V['date']!=D0: c['book_note']=f"可核對帳只更新到 {V['date']}：{V.get('wait')}"; print('注意',c['book_note'])
-            own,_=core.choose(s,ok,[P.at[x] for x in V['pos'] if x in P.at],al,np.ones(len(ok),bool)); c['plan'][b]=book.plan(V,[P.codes[j] for j in own],gate); snap['score_'+b]=[None if not np.isfinite(x) else round(float(x),6) for x in s]
+            own,_=core.choose(s,ok,[P.at[x] for x in V['pos'] if x in P.at],al,np.ones(len(ok),bool)); c['plan'][b]=book.plan(V,[P.codes[j] for j in own],gate); v_=np.array([x[1] for x in V['nav']]); V['paused']=V.get('paused') or (D0 if (v_/np.maximum.accumulate(v_)-1).min()<=-.10 else None); c['plan'][b]['new']=[] if V['paused'] else c['plan'][b]['new']; snap['score_'+b]=[None if not np.isfinite(x) else round(float(x),6) for x in s]
         os.makedirs(f'{HERE}/snap',exist_ok=True); gzip.open(f"{HERE}/snap/{'test-' if test else ''}{month}.json.gz",'wt').write(json.dumps(snap,ensure_ascii=False))
         st['cohorts'].append(c)
     settle(st,P,tr,cal); [book.verify(B,b,st['cohorts'],P,five) for b,B in st.get('book',{}).items()]; [revised(q) for q in st['cohorts'][-1:] if test or not want]; st['updated']=now.strftime('%Y-%m-%d %H:%M'); wr(sf,st); wr('names.json',names); wr('market.json',mk); t=report(st,bool(test)); open(f"{HERE}/{'試跑' if test else '紀錄'}.md",'w').write(t); print(t)
@@ -150,6 +150,8 @@ def report(st,test):
     p=lambda v:f'{v*100:+.1f}%'; o=['# 四合一每月選股：記帳'+('（試跑，不計入成績）' if test else ''),'',f"更新：{st['updated']}　只記錄，不下單、不推播。",'']; C=st['cohorts']
     for b,B in st.get('book',{}).items():
         k=book.stats(B,C,st['taiex']); a,n=k['fill']; o+=[f"## 可核對帳：{NAME[b]}",'','開盤前排好，買不到留現金，賣不掉留在帳上；買賣價取開盤與前 30 分鐘均價較差的一邊。','',f"- {B['nav'][0][0]} 到 {B['date']}：{p(k['ret'])}，最大回落 {p(k['dd'])}",f"- 主要比較對象（45% 含息大盤＋55% 現金）：{p(k['mkt'])}，最大回落 {p(k['mdd'])}；大盤全部投入：{p(k['full'])}",f"- 新買 {n} 格，成交 {a} 格"+(f"（{a/n:.0%}），待核 {k['wait']} 格" if n else '')+f"；已出清 {k['closed']} 檔"+(f"，平均 {p(k['avg'])}" if k['closed'] else ''),f"- 現在持有 {len(B['pos'])} 檔，現金 {B['cash']/B['nav'][-1][1]:.0%}"]
+        if b=='A' and not test:
+            g=k['ret']-k['mkt']; q=a/n if n else None; six=len(C)>=6; late=sum(bool(c.get('late')) for c in C); o+=['','| 標準（Manson 2026-12-30 同意，不改） | 目前 | 判定 |','|---|---|---|',f"| 從高點跌 10%：暫停新買 | {p(k['dd'])} | {'暫停新買' if k['dd']<=-.10 else '沒碰到'} |",f"| 比 45% 大盤：落後 15 點暫停新買，沒贏不升級 | {g*100:+.1f} 點 | {'還沒滿 6 批' if not six else '暫停新買，交 Manson 檢討' if g<=-.15 else '不升級' if g<=0 else '通過'} |",f"| 買得到的比例：60% 以下暫停新買，80% 以下不升級 | {'—' if q is None else f'{q:.0%}'} | {'還沒滿 6 批' if not six else '證據不足' if q is None else '暫停新買，交 Manson 檢討' if q<.6 else '不升級' if q<.8 else '通過'} |",f"| 遲到的批次 | {late} 批 | {'要有連續 6 批準時' if late else '沒有'} |",'','第一次檢查 2027-07-12，漏掉的月份另外人工核對。全部通過也只代表可以討論，不會自動用真錢。','']
         w=[r for r in B['log'] if r['status']!='成交']; nm={x['code']:x['name'] for c in C for x in c['list'][b]}; o+=[f"- {r['date']} {nm.get(r['code'],'')} {r['code']} {r['kind']}：{r['status']}"+(f"（{r['why']}）" if r.get('why') else '') for r in w[-20:]]+([f"- 還停在 {B['date']}：{B['wait']}，下次補"] if B.get('wait') else [])+['']
     o+=['## 模型帳（和回測同算法，買不到會換下一名，偏理想）','']
     for b in BOOK:

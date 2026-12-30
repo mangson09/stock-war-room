@@ -2,13 +2,23 @@ name: 抓籌碼歷史資料（研究用）
 on:
   push:
     branches: [claude/project-thread-9qpmaw]
-    paths: [chips/probe.js]
+    paths: [chips/fetch.js, chips/days.json]
 permissions:
-  contents: read
+  contents: write
 jobs:
-  probe:
+  fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        g: [a, b, c, d]
     steps:
       - uses: actions/checkout@v4
-      - run: node chips/probe.js
+      - run: node chips/fetch.js ${{ matrix.g }}
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -C chips -cf chips-${{ matrix.g }}.tar out
+          gh release create data-chips-${{ matrix.g }}-${{ github.run_id }} chips-${{ matrix.g }}.tar --draft --title "籌碼歷史資料 ${{ matrix.g }}" --notes "研究用，不公開"

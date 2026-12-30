@@ -5,6 +5,12 @@ from engine import Data
 warnings.simplefilter('ignore')
 W=os.environ.get('RSW','/home/user/work')
 D=Data(f'{W}/panel.npz',f'{W}/dead-rev.json'); z=np.load(f'{W}/panel.npz'); V=z['V']; RAW=z['R']; S=len(D.codes); cal=np.array(D.cal); pos={c:j for j,c in enumerate(D.codes)}
+CUT=os.environ.get('CUT'); NOW=os.environ.get('NOW')
+if CUT:
+    e=int(np.searchsorted(cal,CUT)); D.C[e:]=np.nan; D.O[e:]=np.nan; D.CF[e:]=np.nan; V[e:]=0; D.tr=D.tr.copy(); D.tr[e:]=1
+    k=sum(m<CUT[:7] for m in D.months); D.cur[k:]=np.nan; D.ly[k:]=np.nan
+if NOW:
+    i=len(D.D0)-1; d=len(cal)-2; D.D0[i]=d; cv0=np.vstack([np.zeros((1,S)),np.cumsum(V,0)]); v=(cv0[d+1]-cv0[d-19])/20; D.pool[i]=[(v>=2e7)&(RAW[d]>=10)&~np.isnan(D.C[d])]
 rawF=np.where(np.isnan(RAW),0,RAW)
 def num(s):
     try: return float(str(s).replace(',',''))
@@ -39,5 +45,5 @@ nx=np.full((len(ks),S),np.nan)
 for q,i in enumerate(ks):
     a=D.D0[i]+1; b=(D.D0[ks[q+1]]+1) if q+1<len(ks) else len(cal)-1
     p0=np.where(D.O[a]>0,D.O[a],np.nan); p1=np.where(D.O[b]>0,D.O[b],D.CF[b-1]); nx[q]=np.where(D.up[a],np.nan,p1/p0-1)
-np.savez(f'{W}/feats.npz',X=X,P=P,nx=nx,V20=V20,ks=ks,names=NM,d0=[cal[D.D0[i]] for i in ks])
+np.savez(f'{W}/{os.environ.get("OUTF","feats")}.npz',X=X,P=P,nx=nx,V20=V20,ks=ks,names=NM,d0=[cal[D.D0[i]] for i in ks])
 print(len(ks),cal[D.D0[ks[0]]],P.sum(1)[[0,60,120,180,-1]]); print({n:round(float(np.isnan(X[...,k][P]).mean()),3) for k,n in enumerate(NM)})

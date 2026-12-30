@@ -9,8 +9,8 @@ const N = D.length, P = N - 2;      // P = 恐慌日，最後一天 = 轉強
 const bar = (t, o, h, l, c, v) => ({ t, o, h, l, c, raw: c, val: c * v });
 // 先在 100，最後 25 天慢慢跌到 60 附近，恐慌日爆量，隔天站上
 function stock(o = {}) {
-  const { depth = 0.62, vol = 2.5, last = 61, hi = 58, crash = 56, len = N, lead = 0 } = o, B = [];
-  for (let i = 0; i < len; i++) { const c = i < N - 27 ? 100 : 100 - (100 - 100 * depth) * Math.min(1, (i - (N - 27)) / 24); B.push(bar(D[i], c, c + .5, c - .5, c, 1e6)); }
+  const { depth = 0.62, vol = 2.5, last = 61, hi = 58, crash = 56, len = N, lead = 0 } = o, B = [], p0 = P - lead - 25;
+  for (let i = 0; i < len; i++) { const c = i < p0 ? 100 : 100 - (100 - 100 * depth) * Math.min(1, (i - p0) / 24); B.push(bar(D[i], c, c + .5, c - .5, c, 1e6)); }
   const p = P - lead; if (p < len) B[p] = bar(D[p], 57.5, hi, 55, crash, 1e6 * vol);
   for (let i = p + 1; i < Math.min(len, N); i++) { const c = i === N - 1 ? last : 57; B[i] = bar(D[i], 57, Math.max(c, 57.5), 56, c, 1e6); }
   return B;

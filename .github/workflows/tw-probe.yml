@@ -1,4 +1,0 @@
-name: 當沖資料來源試抓
-on: { push: { branches: ['claude/project-thread-iqzm17'], paths: ['day-trader-tw/probe.py'] } }
-permissions: { contents: read }
-jobs: { p: { runs-on: ubuntu-latest, timeout-minutes: 10, steps: [ { uses: actions/checkout@v4 }, { run: python3 day-trader-tw/probe.py } ] } }

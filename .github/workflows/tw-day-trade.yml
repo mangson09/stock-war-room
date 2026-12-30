@@ -1,0 +1,24 @@
+# 台股當沖工具：手動跑，只讀行情，不下單、不推播、不碰網站。改 day-trader-tw/run-day.txt 再推上去就會跑
+# 富果只查 run-day.txt 指定的股票（最多 10 檔），避免佔用戰情室的額度；結果只放草稿版本，不印在公開紀錄
+name: 台股當沖工具
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['day-trader-tw/run-day.txt']
+permissions:
+  contents: write
+jobs:
+  day:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 讀設定（只收數字，其他一律不要）
+        run: |
+          g(){ grep "^$1=" day-trader-tw/run-day.txt | head -1 | cut -d= -f2- | tr -cd "$2"; }
+          { echo "D=$(g 日期 '0-9-')"; echo "T=$(g 時間 '0-9:')"; echo "C=$(g 股票 '0-9,')"; echo "L=$(g 停損上限 '0-9')"; echo "F=$(g 手續費折扣 '0-9.')"; } >> "$GITHUB_ENV"
+      - run: python3 day-trader-tw/daytrade.py fetch --out tw-day-data.json.gz --date "$D" --codes "$C"
+        env: { FUGLE_KEY: '${{ secrets.FUGLE_KEY }}' }
+      - run: python3 day-trader-tw/daytrade.py run --data tw-day-data.json.gz --out tw-day --at "$T" --max-loss "${L:-0}" --discount "${F:-1}"
+      - run: gh release create "data-tw-day-${{ github.run_id }}" tw-day-data.json.gz tw-day.md tw-day.json --draft --title "台股當沖工具" --notes "5 分 K 與結果，只能個人使用"
+        env: { GH_TOKEN: '${{ github.token }}' }

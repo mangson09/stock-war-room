@@ -1095,22 +1095,8 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 1.17,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-30",
-      "entry": 31,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-30",
-        "ret": -4.13,
-        "hi": 0.81,
-        "lo": -5.48,
-        "idx": 0.92
-       }
-      ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -1131,22 +1117,8 @@
      "targetFrom": "前波高點",
      "atr": 9.43,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-30",
-      "entry": 163.5,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-30",
-        "ret": -1.81,
-        "hi": 7.34,
-        "lo": -1.22,
-        "idx": 0.92
-       }
-      ],
-      "first": "target",
-      "firstDay": 1,
-      "plan": 3.39
+      "status": "wait",
+      "days": []
      }
     },
     {
@@ -1167,22 +1139,8 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 4.6,
      "track": {
-      "status": "open",
-      "entryDate": "2026-12-30",
-      "entry": 91.2,
-      "days": [
-       {
-        "d": 1,
-        "date": "2026-12-30",
-        "ret": -13.74,
-        "hi": 0.44,
-        "lo": -14.91,
-        "idx": 0.92
-       }
-      ],
-      "first": "stop",
-      "firstDay": 1,
-      "plan": -14.73
+      "status": "wait",
+      "days": []
      }
     }
    ]
@@ -1335,6 +1293,6 @@
    ]
   }
  ],
- "updated": "2026-12-30T07:24:28.479Z",
+ "updated": "2026-12-30T17:51:48.829Z",
  "lastDate": "2026-12-30"
 }

@@ -22,6 +22,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python fourone/track.py seal
           git add fourone
           git commit -m "四合一記帳 $(TZ=Asia/Taipei date +'%Y-%m-%d %H:%M')" || exit 0
           git pull --rebase -q && git push

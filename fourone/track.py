@@ -5,7 +5,7 @@ import sys,os,json,re,time
 from datetime import datetime,timedelta
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-import base,core
+import base,core,book,gzip
 from base import get,TW,BUY,SELL
 HERE=os.path.dirname(os.path.abspath(__file__)); base.HERE=HERE; base.REV=REV=f'{HERE}/rev'; N=10; BOOK=dict(A='RVLM',B='RVLMC'); NAME=dict(A='四合一',B='四合一＋投信（對照）')
 rd=lambda f,d=None:json.load(open(f'{HERE}/{f}')) if os.path.exists(f'{HERE}/{f}') else d
@@ -54,7 +54,7 @@ def make(P,tr,cal,D0,month,R):
     y2,m2=back(int(D0[:4]),int(D0[5:7]),3); q0=base.d0_of(cal,y2,m2); f1=foreign(D0); time.sleep(3); f0=foreign(q0); tw=trust(cal,D0); g=lambda o:np.array([o.get(c,np.nan) for c in codes],float); X['dfor3']=g(f1)-g(f0); X['trust4']=g(tw)*core.ffill(P.RAW)[k]/(20*v+1)
     miss={n:round(float(np.isnan(np.asarray(X[n],float)[ok]).mean()),3) for n in X}; print('股票池',ok.sum(),'缺值比例',miss,'本益比表',ped,'外資',q0,D0)
     if ok.sum()<400 or max(miss[n] for n in('revz','ep','mom12'))>.12: raise SystemExit('資料不完整，不出名單')
-    return X,ok,ped
+    snap=dict(D0=D0,month=month,pe_date=ped,foreign_dates=[q0,D0],source='Yahoo 日線、公開資訊觀測站月營收、證交所與櫃買中心本益比表、證交所外資持股與投信週報',codes=codes,ok=[int(x) for x in ok],close=[None if np.isnan(x) else round(float(x),2) for x in P.RAW[k]],factors={n:[None if not np.isfinite(x) else round(float(x),6) for x in np.asarray(X[n],float)] for n in X}); return X,ok,ped,miss,snap
 def run():
     test=sys.argv[sys.argv.index('--test')+1] if '--test' in sys.argv else None; now=datetime.now(TW); sf='test-state.json' if test else 'state.json'; st={'cohorts':[]} if test else rd(sf,{'cohorts':[]}); tr=base.index_tr(now.strftime('%Y-%m-%d'),18); cal=sorted(tr)
     y,m=(int(test[:4]),int(test[5:7])) if test else (now.year,now.month); D0=base.d0_of(cal,y,m); py,pm=back(y,m,1); month=f'{py}-{pm:02d}'; want=bool(D0) and (test or (month>='2026-12' and month not in {c['month'] for c in st['cohorts']})); print(now,'最後交易日',cal[-1],'D0',D0,month,'要出名單',bool(want))
@@ -65,7 +65,7 @@ def run():
         if any(len(R[q])<p*.97 for q,p in zip(('sii','otc'),prev)): raise SystemExit('月營收還不完整，不出名單')
         if not test: [wr(f'rev/{q}-{py-1911}-{pm}.json',R[q]) for q in R]
         mk.update({c:'TW' if q=='sii' else 'TWO' for q in R for c in R[q]})
-    held={c for co in st['cohorts'][-2:] for b in BOOK for c in co.get('pos',{}).get(b,[])+[x['code'] for x in co['list'].get(b,[])]}; todo=sorted(set().union(held,*R.values()) if want else held); got={}
+    held={c for co in st['cohorts'][-2:] for b in BOOK for c in co.get('pos',{}).get(b,[])+[x['code'] for x in co['list'].get(b,[])]}|{x for B in st.get('book',{}).values() for x in B['pos']}|{x for co in st['cohorts'][-2:] for q in co.get('plan',{}).values() for x in q['keep']+q['new']+q['sell']}; todo=sorted(set().union(held,*R.values()) if want else held); got={}
     if todo:
         def one(c):
             try: r=base.yahoo(f'{c}.{mk[c]}'); return c,base.bars(r) if r else {}
@@ -73,20 +73,25 @@ def run():
         with ThreadPoolExecutor(6) as ex: got={c:b for c,b in ex.map(one,todo) if b}
         print('股價',len(got),'/',len(todo))
         if len(got)<len(todo)*.95: raise SystemExit('股價缺太多，不更新')
-    P=base.Px(cal,got)
+    P=base.Px(cal,got); five=lambda x,d:base.first5(f'{x}.{mk[x]}',d)
     if want:
         fresh=np.mean([D0 in got[c] for c in got]); print('D0 有股價',round(fresh,3))
         if fresh<.9: raise SystemExit('D0 的股價還沒到齊')
-        c=dict(month=month,D0=D0,made=now.strftime('%Y-%m-%d %H:%M'),gate=gate,index=tr[D0],ma200=round(ma,2),list={},version=os.environ.get('GITHUB_SHA','')[:7]); c['late']=not test and base.is_late(D0,now,cal[-1]); X,ok,c['pe_date']=make(P,tr,cal,D0,month,R); al=[ind.get(x,'?'+x) for x in P.codes]
-        last=st['cohorts'][-1] if st['cohorts'] else {}
+        c=dict(month=month,D0=D0,made=now.strftime('%Y-%m-%d %H:%M'),gate=gate,index=tr[D0],ma200=round(ma,2),list={},version=os.environ.get('GITHUB_SHA','')[:7]); c['late']=not test and base.is_late(D0,now,cal[-1]); X,ok,c['pe_date'],c['missing_ratio'],snap=make(P,tr,cal,D0,month,R); al=[ind.get(x,'?'+x) for x in P.codes]
+        last=next((q for q in reversed(st['cohorts']) if not q.get('late') and 'pos' in q),{}); c['plan']={}; c['fresh']=True; was={x for q in('sii','otc') for x in rd(f"rev/{q}-{back(py,pm,1)[0]-1911}-{back(py,pm,1)[1]}.json",{})}; now_={x for q in R for x in R[q]}; c['companies']=len(now_); c['gone']=sorted(was-now_); c['added']=sorted(now_-was); books=st.setdefault('book',{}); [book.verify(books[b],b,st['cohorts'],P,five) for b in books]
         for b,fams in BOOK.items():
             s,A=core.score(X,ok,fams); prev=[P.at[x] for x in last.get('pos',{}).get(b,[]) if x in P.at]; _,rk=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); od=[int(j) for j in np.argsort(rk) if ok[j] and np.isfinite(s[j])][:60]; plan,_=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); c['list'][b]=[dict(code=P.codes[j],name=names.get(P.codes[j],P.codes[j]),ind=al[j],rank=int(rk[j])+1,score=round(float(s[j]),4),close=float(P.RAW[k,j]),plan=j in plan,**{f:int(A[f][j]*100) if np.isfinite(A[f][j]) else None for f in fams}) for j in od]
             if not gate: [x.update(plan=False) for x in c['list'][b]]
+            V=books.get(b) or book.new(D0)
+            if not c['late']: books[b]=V
+            if V['date']!=D0: c['book_note']=f"可核對帳只更新到 {V['date']}：{V.get('wait')}"; print('注意',c['book_note'])
+            own,_=core.choose(s,ok,[P.at[x] for x in V['pos'] if x in P.at],al,np.ones(len(ok),bool)); c['plan'][b]=book.plan(V,[P.codes[j] for j in own],gate); snap['score_'+b]=[None if not np.isfinite(x) else round(float(x),6) for x in s]
+        os.makedirs(f'{HERE}/snap',exist_ok=True); gzip.open(f"{HERE}/snap/{'test-' if test else ''}{month}.json.gz",'wt').write(json.dumps(snap,ensure_ascii=False))
         st['cohorts'].append(c)
-    settle(st,P,tr,cal); st['updated']=now.strftime('%Y-%m-%d %H:%M'); wr(sf,st); wr('names.json',names); wr('market.json',mk); t=report(st,bool(test)); open(f"{HERE}/{'試跑' if test else '紀錄'}.md",'w').write(t); print(t)
+    settle(st,P,tr,cal); [book.verify(B,b,st['cohorts'],P,five) for b,B in st.get('book',{}).items()]; [revised(q) for q in st['cohorts'][-1:] if test or not want]; st['updated']=now.strftime('%Y-%m-%d %H:%M'); wr(sf,st); wr('names.json',names); wr('market.json',mk); t=report(st,bool(test)); open(f"{HERE}/{'試跑' if test else '紀錄'}.md",'w').write(t); print(t)
 def settle(st,P,tr,cal):
     """每批重算：D0 隔天開盤換股，調回等權重；下一批換股當天開盤是這批的終點。帳戶淨值從 1 開始"""
-    L=len(cal)-1; C=st['cohorts']
+    L=len(cal)-1; C=[c for c in st['cohorts'] if not c.get('late')]
     for q,c in enumerate(C):
         if c.get('done'): continue
         e=cal.index(c['D0'])+1; last=C[q-1] if q else {}; end=cal.index(C[q+1]['D0'])+1 if q+1<len(C) else None
@@ -104,30 +109,50 @@ def settle(st,P,tr,cal):
                     c['pos'][b]=new
                 c['open']={**c.get('open',{}),**{x:round(float(P.RO[e,at(x)]),2) for x in c['pos'][b] if P.RO[e,at(x)]>0}}
             # 從這批開盤重新估值：前一批的終值 × 換股成本
-            v0=last.get('book',{}).get(b,{}).get('end',1.) if q else 1.; w0=last.get('book',{}).get(b,{}).get('endw',{}) if q else {}; new=c['pos'][b]; w={x:1/N for x in new}; cost=sum(max(w.get(x,0)-w0.get(x,0),0)*BUY+max(w0.get(x,0)-w.get(x,0),0)*SELL for x in set(w)|set(w0)); v0*=1-cost; F=core.ffill(P.C) if new else None; stop=c['book'].get(b,{}).get('stop',{}); nav=[]
+            v0=last.get('book',{}).get(b,{}).get('end',1.) if q else 1.; w0=last.get('book',{}).get(b,{}).get('endw',{}) if q else {}; new=c['pos'][b]; w={x:1/N for x in new}; cost=sum(max(w.get(x,0)-w0.get(x,0),0)*BUY+max(w0.get(x,0)-w.get(x,0),0)*SELL for x in set(w)|set(w0)); v0*=1-cost; F=core.ffill(P.C) if new else None; nav=[]
             base_=lambda x:P.O[e,at(x)] if P.O[e,at(x)]>0 else F[e,at(x)]
             hi=min(L,end-1 if end else L)
             for i in range(e,hi+1):
                 nav.append([cal[i],round(v0*(1-len(new)/N+sum(F[i,at(x)]/base_(x) for x in new)/N),6)])
-                for x in new:
-                    if x not in stop and F[i,at(x)]<base_(x)*.85: stop[x]=cal[i]
-            B=c['book'][b]=dict(nav=nav,stop=stop,ret={x:round(float(F[hi,at(x)]/base_(x)-1),4) for x in new})
+            B=c['book'][b]=dict(nav=nav,ret={x:round(float(F[hi,at(x)]/base_(x)-1),4) for x in new})
             if end and end<=L:
                 p={x:(P.O[end,at(x)] if P.O[end,at(x)]>0 else F[end,at(x)])/base_(x)/N for x in new}; t=1-len(new)/N+sum(p.values()); B['end']=float(v0*t); B['endw']={x:float(y/t) for x,y in p.items()}; B['ret']={x:round(float(y*N-1),4) for x,y in p.items()}
         if end and end<=L and all('end' in c['book'].get(b,{}) for b in BOOK): c['done']=True
     st['taiex']={d:tr[d] for d in cal if C and d>=C[0]['D0']} if not st.get('taiex') else {**st['taiex'],**{d:tr[d] for d in cal if d>=C[0]['D0']}}
+def revised(c):
+    """名單存好後營收有沒有更正；只註記，不重排"""
+    q=dict(month=c['month'],list=c['list']['A']); base.revised(q); c['revised'],c['afterwards']=q['revised'],q['afterwards']
+def seal():
+    """推送前最後一步：記完成時間。08:58 以後才完成就算遲到，不進任何一本帳"""
+    now=datetime.now(TW)
+    for f in('state.json','test-state.json'): seal1(f,now)
+def seal1(f,now):
+    st=rd(f); ch=False; test=f[0]=='t'
+    if not st: return
+    for c in st['cohorts']:
+        if not c.pop('fresh',None): continue
+        ch=True; c['frozen_at']=now.strftime('%Y-%m-%d %H:%M:%S')
+        if not test and not c['late'] and now.strftime('%Y-%m-%d')>c['D0'] and now.strftime('%H:%M')>='08:58':
+            c['late']=True
+            for b,B in list(st.get('book',{}).items()):
+                if len(B['nav'])==1 and B['date']==c['D0']: del st['book'][b]
+        print('完成',c['frozen_at'],'遲到' if c['late'] else '準時')
+    if ch: wr(f,st); open(f"{HERE}/{'試跑' if test else '紀錄'}.md",'w').write(report(st,test))
 def report(st,test):
     p=lambda v:f'{v*100:+.1f}%'; o=['# 四合一每月選股：記帳'+('（試跑，不計入成績）' if test else ''),'',f"更新：{st['updated']}　只記錄，不下單、不推播。",'']; C=st['cohorts']
+    for b,B in st.get('book',{}).items():
+        k=book.stats(B,C,st['taiex']); a,n=k['fill']; o+=[f"## 可核對帳：{NAME[b]}",'','開盤前排好，買不到留現金，賣不掉留在帳上；買賣價取開盤與前 5 分鐘均價較差的一邊。','',f"- {B['nav'][0][0]} 到 {B['date']}：{p(k['ret'])}，最大回落 {p(k['dd'])}",f"- 主要比較對象（45% 含息大盤＋55% 現金）：{p(k['mkt'])}，最大回落 {p(k['mdd'])}；大盤全部投入：{p(k['full'])}",f"- 新買 {n} 格，成交 {a} 格"+(f"（{a/n:.0%}），待核 {k['wait']} 格" if n else '')+f"；已出清 {k['closed']} 檔"+(f"，平均 {p(k['avg'])}" if k['closed'] else ''),f"- 現在持有 {len(B['pos'])} 檔，現金 {B['cash']/B['nav'][-1][1]:.0%}"]
+        w=[r for r in B['log'] if r['status']!='成交']; nm={x['code']:x['name'] for c in C for x in c['list'][b]}; o+=[f"- {r['date']} {nm.get(r['code'],'')} {r['code']} {r['kind']}：{r['status']}"+(f"（{r['why']}）" if r.get('why') else '') for r in w[-20:]]+([f"- 還停在 {B['date']}：{B['wait']}，下次補"] if B.get('wait') else [])+['']
+    o+=['## 模型帳（和回測同算法，買不到會換下一名，偏理想）','']
     for b in BOOK:
         nav=[x for c in C for x in c.get('book',{}).get(b,{}).get('nav',[])]
         if nav:
             v=np.array([1.]+[x[1] for x in nav]); r=v[1:]/v[:-1]-1; h=np.r_[1,np.cumprod(1+.45*r)]; dd=lambda z:(z/np.maximum.accumulate(z)-1).min(); t=st['taiex']; o+=[f"- **{NAME[b]}**：全額投入 {p(v[-1]-1)}，最大回落 {p(dd(v))}；投入 45% {p(h[-1]-1)}，最大回落 {p(dd(h))}；同期大盤 {p(t[nav[-1][0]]/t[C[0]['D0']]-1)}（到 {nav[-1][0]}）"]
     for c in reversed(C):
-        o+=['',f"## {c['month']} 營收｜名單日 {c['D0']}",'',f"- 含息大盤 {c['index']:,.0f}，200 日均線 {c['ma200']:,.0f}："+('**過關，可以買**' if c['gate'] else f"**沒過關（低 {1-c['index']/c['ma200']:.1%}），這個月不買，全部現金**")+('　⚠ 名單在開盤後才產生，不計入成績' if c.get('late') else '')]
+        o+=['',f"## {c['month']} 營收｜名單日 {c['D0']}",'',f"- 含息大盤 {c['index']:,.0f}，200 日均線 {c['ma200']:,.0f}："+('**過關，可以買**' if c['gate'] else f"**沒過關（低 {1-c['index']/c['ma200']:.1%}），這個月不買，全部現金**")+('　⚠ 名單在開盤後才完成，不計入任何一本帳' if c.get('late') else ''),'',f"- 名單完成時間：{c.get('frozen_at') or c['made']}；營收公司 {c.get('companies','—')} 家（比上月少 {len(c.get('gone',[]))}、多 {len(c.get('added',[]))}）；本益比表 {c['pe_date']}；程式版本 {c['version'] or '—'}"]+([f"- 名單後營收更正：{'、'.join(c['revised'])}"] if c.get('revised') else [])
         for b in BOOK:
             L=c['list'][b]; pos=c.get('pos',{}).get(b); show=[x for x in L if (x['code'] in pos if pos else x['plan'])] or L[:10]; o+=['',f"### {NAME[b]}"+('' if c['gate'] else '（大盤沒過，下面只是排名前 10，不買）'),'','| 名次 | 股票 | 產業 | 營收 | 便宜 | 低波動 | 走勢 | 收盤 | 開盤買價 | 報酬 |','|---|---|---|---|---|---|---|---|---|---|']
             o+=[f"| {x['rank']} | {x['name']} {x['code']} | {x['ind']} | {x['R']} | {x['V']} | {x['L']} | {x['M']} | {x['close']:g} | {c.get('open',{}).get(x['code'],'—')} | {p(c['book'][b]['ret'][x['code']]) if x['code'] in c.get('book',{}).get(b,{}).get('ret',{}) else '—'} |" for x in show]
             if c.get('skipped',{}).get(b): o+=['','開盤漲停或沒成交，換下一名：'+'、'.join(c['skipped'][b])]
-            if c.get('book',{}).get(b,{}).get('stop'): o+=['','收盤跌破買價 15%（成績沒有算停損）：'+'、'.join(f'{x}（{d}）' for x,d in c['book'][b]['stop'].items())]
     return '\n'.join(o+['','記帳不是買進建議。僅供參考，最後決定由你自己負責。',''])
-if __name__=='__main__': run()
+if __name__=='__main__': seal() if sys.argv[1:2]==['seal'] else run()

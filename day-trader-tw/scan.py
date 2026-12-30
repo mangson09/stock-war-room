@@ -288,7 +288,8 @@ def setups(b):
     if last >= limit_up(prev) - 1e-9: warn.append("收在漲停")
     if rng and rng / prev >= .02 and pos < .5 and any(k in t for k in ("breakout_20d", "reclaim_ma20", "tt_flip", "vol_surge")): warn.append("留上影線，收在下半部")
     if "breakout_20d" in t and last <= max(h[-21:-1]): warn.append("還沒過20日最高價%g" % round(max(h[-21:-1]), 2))
-    if "breakout_20d" in t and volx < 1: warn.append("突破但量比平常少")
+    if volx < 1 and last > prev and t != ["bull_flag"]: warn.append("上漲但量比平常少")
+    if .08 <= last / prev - 1 and "收在漲停" not in warn: warn.append("當天已漲8%以上")
     if last / ma20 > 1.15 or r > 80: warn.append("短線漲多")
     return t, warn, {"close": last, "pct": round((last / prev - 1) * 100, 2), "rsi": round(r, 1), "volx": round(volx, 2), "ma20": round(ma20, 2),
                      "from_hi60": round((last / hi60 - 1) * 100, 1), "tt": tr[-1], "tt_up": up, "tt_dn": dn, "bayes": None if p is None else round(p[-1], 2)}
@@ -350,19 +351,20 @@ def cmd_daily(a):
                                                                           "、".join(SETUPS[k][0] for k in h["setups"]), "、".join(h["warn"]) or "無")
     head = "| 股票 | 收盤 | 漲跌 | 量比 | 日線／1小時 | 符合的條件 | 要小心 |\n|---|---|---|---|---|---|---|"
     out = ["# 台股圖形掃描 %s 收盤" % res["day"], "",
-           "加權指數 %s，日線 Target Trend **%s**（收盤站上 %s 翻多）。" % ("{:,.0f}".format(ix["close"]), w[ix["tt"]], "{:,}".format(ix["tt_up"])), "",
+           "加權指數 %s，日線 Target Trend **%s**（收盤%s %s 才會翻%s）。" % (("{:,.0f}".format(ix["close"]), w[ix["tt"]]) + (("跌破", "{:,}".format(ix["tt_dn"]), "空") if ix["tt"] == 1 else ("站上", "{:,}".format(ix["tt_up"]), "多"))), "",
            "上市上櫃普通股 %d 檔 → 成交值夠、真的掃描的 %d 檔 → 符合任一條件的 %d 檔 → 重點觀察 %d 檔。" % (n["official"], n["scanned"], n["hits"], len(f)),
            "沒掃的：成交值太小或股價低於 10 元 %d 檔、上市不夠久 %d 檔、近 60 天有除權減資或異常跳動 %d 檔、行情抓不到 %d 筆。" % (
                n["official"] - n["fetched"] + n["illiquid"], n["short"], n["adjusted"], res["miss"]),
            "處置／注意股名單：" + "、".join("%s %s" % (k, "%d 筆" % v if isinstance(v, int) else v) for k, v in res["special_status"].items()), "",
-           "## 重點觀察", "", "至少三類條件同時出現、日線偏多、而且沒有警告。", "", head] + [line(h) for h in f] + ["", "## 各條件的名單（成交值大的在前，各列 10 檔）"]
+           "## 重點觀察", "", "至少三類條件同時出現、日線偏多、而且沒有警告。", "", head] + ([line(h) for h in f] or ["| 今天沒有 |  |  |  |  |  |  |"]) + [
+           "", "## 條件也多，但有警告或日線偏空", "", head] + [line(h) for h in res["hits"] if h["groups"] >= 3 and h not in f] + ["", "## 各條件的名單（成交值大的在前，各列 10 檔）"]
     for k, (nm, _) in SETUPS.items():
         s = sorted((h for h in res["hits"] if k in h["setups"]), key=lambda h: -h["value"])
         out += ["", "### %s：%d 檔" % (nm, len(s)), "", head] + [line(h) for h in s[:10]]
     out += ["", NOTE]
     open(a.out + ".md", "w", encoding="utf-8").write("\n".join(out) + "\n")
     json.dump(res, open(a.out + ".json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print("\n".join(out[:16 + len(f)]))
+    print("\n".join(out[:out.index("## 各條件的名單（成交值大的在前，各列 10 檔）")]))
 
 
 def main():

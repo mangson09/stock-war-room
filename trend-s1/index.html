@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<!-- 只准讀同一個位置的檔案：共用樣式檔會去外面抓字型，這裡一起擋掉 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; worker-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>多週期趨勢診斷（S1 隔離候選）</title>
+<link rel="stylesheet" href="../war.css">
+<style>
+  body { font-size: 16px; line-height: 1.6; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px 48px; }
+  .top { padding: 18px 0 12px; }
+  .top h1 { font-size: 22px; line-height: 1.3; }
+  .fake { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 14px; }
+  .pick { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+  .pick button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border2); background: var(--bg2); color: var(--text2); font: 500 14px var(--sans); cursor: pointer; }
+  .pick button[aria-pressed=true] { border-color: var(--accent); background: rgba(59,130,246,.18); color: #fff; }
+  .pick button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lab { font-size: 14px; color: var(--text2); }
+  .swipe { display: none; }
+  .main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .box { background: var(--card); border: 1px solid var(--border2); border-radius: 12px; padding: 18px; min-width: 0; }
+  .box.t-risk { border-color: var(--red); } .box.t-wait { border-color: var(--yellow); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--text2); }
+  .chips b { color: var(--text); font-weight: 700; }
+  .chips i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--text3); }
+  .chips .c-up i { background: var(--long); } .chips .c-down i { background: var(--short); } .chips .c-risk i { background: var(--red); border-radius: 2px; } .chips .c-watch i, .chips .c-wait i { background: var(--yellow); border-radius: 2px; }
+  .head { font-size: 24px; line-height: 1.45; font-weight: 700; margin: 12px 0 16px; text-wrap: pretty; }
+  .lv { border-top: 1px solid var(--border); padding: 12px 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 10px; }
+  .lv .k { color: var(--text2); font-size: 15px; padding-top: 2px; }
+  .lv .v { font-size: 18px; font-weight: 700; line-height: 1.5; }
+  .lv .v em { font-style: normal; font-size: 14px; font-weight: 500; color: #dbeafe; background: rgba(59,130,246,.22); border-radius: 5px; padding: 2px 7px; margin-right: 8px; white-space: nowrap; }
+  .lv .m b { display: block; font-weight: 500; color: #fcd34d; }
+  .lv .v.miss { font-size: 16px; font-weight: 500; }
+  .lv .m { grid-column: 2; text-wrap: pretty; font-size: 14px; color: var(--text2); }
+  .lv.now { background: var(--bg3); border: 0; border-radius: 8px; padding: 8px 10px; margin: 0 -10px; }
+  .lv.now + .lv { border-top: 0; }
+  .facts { border-top: 1px solid var(--border); padding: 10px 0; font-size: 15px; }
+  .facts p + p { margin-top: 4px; }
+  .time { border-top: 1px solid var(--border); padding-top: 12px; font-size: 14px; color: var(--text2); }
+  .disc { margin-top: 8px; font-size: 13px; color: var(--text2); }
+  .chart { position: relative; } .chart svg { display: block; width: 100%; height: 300px; touch-action: pan-y; }
+  .chart h2 { margin: 0 0 6px; font-size: 16px; }
+  .key { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 13px; color: #cbd5e1; margin-bottom: 4px; } .key i { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; } .key .dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+  .nodata { min-height: 220px; display: grid; place-content: center; text-align: center; color: var(--text2); font-size: 15px; } .nodata b { color: #fcd34d; font-size: 18px; }
+  .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; font-size: 13px; white-space: nowrap; display: none; }
+  details { margin-top: 16px; background: var(--card); border: 1px solid var(--border2); border-radius: 12px; padding: 0 18px; }
+  summary { min-height: 52px; padding: 10px 0; display: flex; align-items: center; cursor: pointer; font-weight: 700; font-size: 16px; list-style: none; }
+  summary::before { content: '＋'; margin-right: 8px; color: var(--accent); } details[open] > summary::before { content: '－'; }
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; padding-bottom: 18px; }
+  .cols h3 { font-size: 15px; margin: 12px 0 4px; } .cols ul { padding-left: 1.2em; font-size: 14px; color: #cbd5e1; } .cols li { margin: 3px 0; }
+  .say { margin: -4px 0 16px; font-size: 15px; color: #cbd5e1; max-width: 46em; text-wrap: pretty; }
+  .old { border-top: 1px solid var(--border); padding: 10px 0; font-size: 15px; font-weight: 700; color: #fecaca; } .old span { display: block; font-size: 13px; font-weight: 500; color: var(--text2); }
+  .hold { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: #fcd34d; font-size: 15px; }
+  .aged { opacity: .78; }
+  .asof { font-size: 13px; color: var(--text2); margin-bottom: 6px; } .asof b { color: #fcd34d; font-weight: 500; } .cols .asof { grid-column: 1 / -1; }
+  .foot { margin-top: 24px; font-size: 13px; color: var(--text2); }
+  @media (max-width: 760px) {
+    .swipe { display: inline; }
+    .main, .cols { grid-template-columns: minmax(0, 1fr); }
+    .head { font-size: 21px; } .box { padding: 16px; } .chart svg { height: 260px; }
+    .pick { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 2px 16px 6px; } .pick button { flex: none; }
+    .lv .v em { display: table; margin: 0 0 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>多週期趨勢診斷</h1>
+    <div class="fake">隔離開發的候選版，還沒上線。這一頁全部是<b>自編資料</b>，連「來源的保證」也是編的，沒有連到任何行情。</div>
+  </div>
+  <p class="lab" id="lab">選一種狀況，看卡片怎麼說<span class="swipe">（左右滑動看更多）</span></p>
+  <div class="pick" id="pick" role="group" aria-labelledby="lab"></div>
+  <p class="say" id="say"></p>
+  <div class="main">
+    <section class="box" id="card" aria-live="polite"></section>
+    <section class="box chart" id="chart"></section>
+  </div>
+  <details id="more"><summary id="sum">為什麼這樣判斷</summary><div class="cols" id="cols"></div></details>
+  <p class="foot">規則版本 v1.0（30e），永久缺棒依 2026-12-24 裁示。日線決定主方向，60 分鐘只說明波段變化，15 分鐘只作補充。這套規則還沒有做過效果驗證，不知道是否比原本的方法準。</p>
+</div>
+<script src="../tt.js"></script>
+<script src="engine.js"></script>
+<script src="bars.js"></script>
+<script src="card.js"></script>
+<script src="contract.js"></script>
+<script src="sessions.js"></script>
+<script src="events.js"></script>
+<script src="reconcile.js"></script>
+<script src="guard.js"></script>
+<script src="adapter.js"></script>
+<script src="alerts.js"></script>
+<script src="evidence.js"></script>
+<script src="fake.js"></script>
+<script src="demo.js"></script>
+<script src="cases.js"></script>
+<script src="book.js"></script>
+<script src="scenes.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let cur = null, view = null;
+
+  function level(k, l) {
+    if (!l) return '';
+    if (l.miss) return `<div class="lv"><span class="k">${k}</span><span class="v miss">${esc(l.text)}</span></div>`;
+    return `<div class="lv"><span class="k">${k}要看</span><span class="v"><em>${esc(l.label)}收盤</em>${esc(l.reach)}</span><span class="m">${l.dist != null ? `離最近收盤 ${l.dist} 元${l.far ? '，距離較遠' : ''}。` : ''}${esc(l.mean)}。${l.price != null && l.ruleDay ? `價位依 ${+l.ruleDay.slice(5, 7)}/${+l.ruleDay.slice(8)} 的升降單位。` : ''}${l.note ? `<b>${esc(l.note)}</b>` : ''}</span></div>`;
+  }
+  // 計算全部在背景做。這一頁只畫「最新那次要求」算完的整張卡，其他情形都不當成現況
+  // 來源（假的）：每次問都要回一份新的更新證據。停用、休眠、過期以後，沒有拿到新的一份就不發布
+  const src = { ver: 1, on: true, feed: null, seq: 0, data: 1, delay: 0, fail: false, turn: 0 }, last = new Map(), prints = new Map(), OLD = S1G.LIMIT.wakeMs, aged = () => !src.feed || Date.now() < src.feed.at || Date.now() - src.feed.at > OLD;
+  const fetchProof = () => new Promise((y, n) => { const { fail, delay } = src; setTimeout(() => (fail || !src.on ? n(new Error('沒有回應')) : y({ seq: ++src.seq, at: Date.now(), data: src.data })), delay); });
+  const spawn = req => { const w = new Worker('demo-job.js'); return { done: new Promise((y, n) => { w.onmessage = e => { w.terminate(); y(e.data); }; w.onerror = e => { e.preventDefault(); w.terminate(); n(new Error('背景計算失敗')); }; w.postMessage({ ...req, feed: src.feed }); }), kill: () => w.terminate() }; };
+  const desk = S1G.desk({
+    spawn, stamp: () => (src.on && !aged() ? src.ver : null),
+    // 畫面只讀核對過、另外複製凍結的那一份（view），不讀背景交來的原包
+    // 只畫轉接層發出、帶自編資料標記的卡片；整包結果由畫面拿自己的帳核對（S1D.verify），不看結果自己怎麼說；同一版資料，整包內容也不能變
+    accept(o) {
+      if (o.origin !== 'synthetic' || o.card.stopped || o.card.synthetic !== true || aged() || S1D.verify(o, src.feed) !== null) return false;
+      const k = `${o.key}#${src.feed.data}`, p = S1D.pack(o); if (prints.has(k) && prints.get(k).p !== p) return false; prints.set(k, { p, view: S1D.view(o) }); return true;
+    },
+    show(r) {
+      if (r.state === 'ok') last.set(r.key, { ...prints.get(`${r.key}#${src.feed.data}`).view, seq: src.feed.seq });
+      const old = last.get(r.key);                                                                // 只留同一檔自己的上一份，不拿別檔的來墊
+      $('card').dataset.state = r.state; $('card').dataset.key = r.key;
+      if (old) { paint(old, r.state === 'ok' ? null : r.state === 'busy' ? '重新計算中' : r.why); return; }
+      view = null; $('card').className = 'box t-wait'; $('cols').innerHTML = ''; $('sum').textContent = '為什麼這樣判斷'; ['chart', 'more'].forEach(k => { $(k).dataset.live = 'none'; });
+      $('card').innerHTML = `<div class="head">${r.state === 'busy' ? '計算中……' : '待核'}</div><p>${esc(r.state === 'busy' ? '算完以前不顯示方向和價位。' : r.why)}</p>`;
+      $('chart').innerHTML = '<h2>日線收盤走勢</h2><div class="nodata"><b>還沒有可以畫的資料</b></div>';
+    },
+  });
+  function show(id) {
+    const sc = S1D.SCENES.find(s => s.id === id) || S1D.SCENES[0];
+    cur = sc.id;
+    document.querySelectorAll('.pick button').forEach(b => { const on = b.dataset.id === cur; b.setAttribute('aria-pressed', on); if (on) { const p = b.parentNode; p.scrollLeft = b.offsetLeft - (p.clientWidth - b.offsetWidth) / 2; } });
+    $('say').textContent = sc.say;
+    if (src.on && !aged()) desk.ask(cur); else refresh('待檢查');
+  }
+  // 先跟來源要一份新的更新證據，拿到才開始算。要的期間和要不到，都不能把舊判斷當現況
+  function refresh(why) {
+    const mine = ++src.turn; src.feed = null; src.ver++; desk.drop(cur, src.on ? why : '來源已停用，待核'); if (!src.on) return;
+    fetchProof().then(f => { if (mine === src.turn && src.on) { src.feed = f; src.ver++; desk.ask(cur); } }, () => { if (mine === src.turn) desk.drop(cur, src.on ? '還沒拿到新的更新證據，待核' : '來源已停用，待核'); });
+  }
+  // 來源狀態改變：停用就中止計算、現況待核，舊警戒照列；恢復或有新資料就重算
+  addEventListener('s1-source', e => { ['on', 'fail', 'delay', 'data'].forEach(k => { if (e.detail[k] !== undefined) src[k] = e.detail[k]; }); refresh('待檢查'); });
+  // 休眠或切到別的分頁太久，醒來先標「待檢查」再重算
+  let tick = Date.now();
+  const wake = () => { if (document.hidden) { tick = Date.now(); return; } const f = S1G.fresh({ now: Date.now(), tick, source: 'ok', got: true, proof: true }); tick = Date.now(); if (!f.live || aged()) refresh('待檢查'); };
+  // 一直開著也一樣：更新證據超過期限，先標過期再重新要
+  setInterval(() => { if (!document.hidden && src.on && src.feed && aged()) refresh('已過期'); }, 5000);
+  document.addEventListener('visibilitychange', wake); addEventListener('pageshow', wake); addEventListener('focus', wake);
+  function paint({ card: c, plot, alerts, fresh, now, seq }, hold) {
+    if (hold) fresh = { live: false, state: hold };
+    const d = new Date(now + 288e5), z = v => String(v).padStart(2, '0'), asof = `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`;
+    view = { c, plot, live: fresh.live, asof, seq }; ['chart', 'more'].forEach(k => { $(k).dataset.live = fresh.live ? 'yes' : 'no'; });
+    $('sum').textContent = fresh.live ? '為什麼這樣判斷' : `為什麼這樣判斷（上次的資料，截至 ${asof}）`;
+    const chip = (n, [t, tone]) => `<span class="c-${tone}"><i></i>${n}${fresh.live ? '' : '（上次）'}　<b>${esc(t)}</b></span>`;
+    const tone = c.chips.d1[1];
+    $('card').className = 'box' + (c.risk ? ' t-risk' : tone === 'wait' ? ' t-wait' : '');
+    $('card').innerHTML = `${fresh.live ? '' : `<div class="hold"><b>${esc(fresh.state)}</b>　下面是上次的判斷，資料截至 ${asof}，不代表現在。</div>`}<div class="${fresh.live ? '' : 'aged'}"><div class="chips">${chip('日線', c.chips.d1)}${chip('60 分鐘', c.chips.h1)}</div>
+      <div class="head">${esc(c.headline)}</div>
+      ${level('轉好', c.good)}
+      ${c.price ? `<div class="lv now"><span class="k">最近收盤</span><span class="v">${esc(c.price.text)} 元</span><span class="m">${esc(c.price.note)}</span></div>` : ''}
+      ${level('轉壞', c.bad)}
+      ${c.facts.length ? `<div class="facts">${c.facts.map(f => `<p>${esc(f)}</p>`).join('')}</div>` : ''}
+      ${c.notes.length ? `<div class="facts">${c.notes.map(f => `<p>${esc(f)}</p>`).join('')}</div>` : ''}</div>
+      ${alerts.line ? `<div class="old">⚠ ${esc(alerts.line)}</div>` : ''}
+      <div class="time">${esc(c.time)}<br>資料截至 ${asof}，第 ${seq} 次取得</div>
+      <p class="disc">⚠️ 僅供參考。價位是判讀條件，不代表一定成交，也不是買賣指示。</p>`;
+    const ul = a => `<ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, m = c.more, st = a => ul(a.length ? a.map(e => `${e.at}　${e.text}${e.late ? `（${e.late}）` : ''}`) : ['這段期間沒有變化']);
+    $('cols').innerHTML = `<p class="asof">${mark()}</p><div><h3>日線的依據</h3>${ul(m.basis.d1)}${m.ref.filter(x => x.tf === 'd1').map(x => `<h3>${esc(x.title)}</h3>${ul(x.lines)}`).join('')}<h3>日線最近的變化</h3>${st(m.story)}</div>
+      <div><h3>60 分鐘的依據</h3>${ul(m.basis.h1)}<h3>60 分鐘最近的變化</h3>${st(m.storyH1)}${m.m15 ? `<h3>15 分鐘（只作補充）</h3>${ul([m.m15.text])}` : ''}${m.ref.filter(x => x.tf === 'h1').map(x => `<h3>${esc(x.title)}</h3>${ul(x.lines)}`).join('')}${m.refLevels.length ? `<h3>60 分鐘自己的關卡（僅供參考）</h3>${ul(m.refLevels)}` : ''}${m.far.length ? `<h3>距離較遠的關卡</h3>${ul(m.far)}` : ''}<h3>原版通道方向（只供對照，不影響判斷）</h3>${ul(m.channel)}</div>`;
+    draw();
+  }
+
+  // 每一區自己寫明資料截至幾點；不是現況就說不是，不靠最上面那一條
+  const mark = () => (view.live ? `資料截至 ${view.asof}` : `<b>上次的資料，截至 ${view.asof}，不代表現在</b>`);
+
+  // 日線收盤走勢：藍線是日線收盤，白點是最近一根收完的 60 分鐘收盤，虛線是本次條件
+  function draw() {
+    if (!view) return;
+    const c = view.c, d = view.plot, all = d.main, part = !d.stale && !d.refStale ? d.ref : [],
+      room = Math.max(20, 75 - part.length), old = all.slice(-room), hole = part.length ? 3 : 0, pts = old.concat(part.slice(-75)), m = old.length, n = pts.length + hole, gap = d.pending;
+    if (!old.length) { $('chart').innerHTML = `<h2>日線收盤走勢</h2><p class="asof">${mark()}</p><div class="nodata"><b>日線待核</b>沒有可信的日線資料，所以不畫圖，也不用 60 分鐘代替。</div>`; return; }
+    const px = c.price && c.price.tf === 'h1' && !gap ? c.price.value : null;
+    const lines = [['轉好', c.good], ['轉壞', c.bad]].filter(([, l]) => l && !l.miss && l.price != null).map(([k, l]) => ({ k, v: l.price, tf: l.label }));
+    const key = [`<span><i style="border-top:2px solid #60a5fa"></i>日線收盤${gap && d.stale ? '（換算前）' : gap && d.tail ? '（已換算）' : ''}</span>`, part.length && '<span><i style="border-top:2px solid #c4b5fd"></i>缺口後，僅供參考</span>', px != null && `<span><i class="dot"></i>${esc(c.price.at)}，60 分鐘收 ${esc(c.price.text)}</span>`, lines.length && '<span><i style="border-top:2px dashed #cbd5e1"></i>本次條件</span>'].filter(Boolean).join('');
+    $('chart').innerHTML = `<h2>日線收盤走勢（${part.length ? '缺口前後分開畫' : `最近 ${pts.length} 個交易日`}）</h2><p class="asof">${mark()}</p><div class="key">${key}</div><svg class="${view.live ? '' : 'aged'}" role="img" aria-label="日線收盤走勢和本次的兩個條件"></svg><div class="tip"></div>`;
+    const svg = $('chart').querySelector('svg'), tip = $('chart').querySelector('.tip'), W = svg.clientWidth, H = svg.clientHeight, L = 6, R = 48, T = 24, B = 26;
+    const vs = pts.map(p => p.v).concat(lines.map(l => l.v), px == null ? [] : [px]), min = Math.min(...vs), max = Math.max(...vs), flat = Math.max(0, max * 0.02 - (max - min)) / 2;   // 價格幾乎不動時，縱軸至少留 2%
+    const lo = min - flat, hi = max + flat, pad = (hi - lo) * 0.06, last = d.last;
+    const at = i => i + (i >= m ? hole : 0), X = i => L + (W - L - R) * i / (n + 1), Y = v => T + (H - T - B) * (hi + pad - v) / (hi - lo + 2 * pad), md = t => { const x = new Date(t + 288e5); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+    const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => (hi - lo) / s <= 6) || 1000, grid = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid.push(v);
+    let s = grid.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#1e2d4a"/><text x="${W - R + 8}" y="${Y(v) + 4}" fill="#94a3b8" font-size="12">${+v.toFixed(2)}</text>`).join('');
+    [...new Set(part.length ? [0, m - 1, pts.length - 1].filter(i => i !== m - 1 || X(at(pts.length - 1)) - X(m - 1) > 50) : [0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1])].forEach((i, k) => { s += `<text x="${X(at(i))}" y="${H - 6}" fill="#94a3b8" font-size="12" text-anchor="${k ? 'middle' : 'start'}">${md(pts[i].t)}</text>`; });
+    [[old, 0, '#60a5fa'], [pts.slice(m), m, '#c4b5fd']].forEach(([a, k, color]) => { if (a.length) s += `<polyline points="${a.map((p, i) => X(at(i + k)) + ',' + Y(p.v)).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`; });
+    if (part.length) s += `<rect x="${X(m - 1) + 2}" y="${T}" width="${X(m + hole) - X(m - 1) - 4}" height="${H - T - B}" fill="#f59e0b" opacity=".18"/>`;
+    lines.forEach(l => { const y = Y(l.v), up = l.k === '轉好'; s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${up ? '#14b8a6' : '#e09a3a'}" stroke-width="2" stroke-dasharray="6 5"/><text x="${L + 2}" y="${up ? y - 7 : y + 17}" fill="#e2e8f0" font-size="13" font-weight="700" stroke="#111827" stroke-width="4" paint-order="stroke">${l.k} ${l.v}（${l.tf}收盤）</text>`; });
+    if (px != null) s += `<circle cx="${X(n)}" cy="${Y(px)}" r="5" fill="#fff" stroke="#111827" stroke-width="2"/>`;
+    if (gap) s += `<text x="${part.length ? X(m - 1) : X(n - 1)}" y="${T - 8}" text-anchor="${part.length ? 'middle' : 'end'}" fill="#fcd34d" font-size="13">${last ? md(last) + ' 之後待核' + (part.length ? '' : '，先不畫') : '日線待核'}</text>`;
+    s += `<line class="x" y1="${T}" y2="${H - B}" stroke="#94a3b8" visibility="hidden"/>`;
+    svg.innerHTML = s;
+    const cross = svg.querySelector('.x');
+    svg.onpointermove = e => {
+      const r = svg.getBoundingClientRect(), j = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - L) / (W - L - R) * (n + 1)))), i = j < m ? j : Math.max(m, j - hole), p = pts[i] || pts[m - 1];
+      cross.setAttribute('x1', X(at(i))); cross.setAttribute('x2', X(at(i))); cross.setAttribute('visibility', 'visible');
+      tip.style.display = 'block'; tip.textContent = `${md(p.t)} 收盤 ${Math.round(p.v * 100) / 100}`;
+      tip.style.top = '44px'; tip.style.left = Math.min(Math.max(0, X(at(i)) - 50), W - 120) + 18 + 'px';
+    };
+    svg.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
+  }
+
+  $('pick').innerHTML = S1D.SCENES.map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('');
+  $('pick').onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.id); history.replaceState(null, '', '#' + b.dataset.id); } };
+  show(location.hash.slice(1));
+  addEventListener('hashchange', () => show(location.hash.slice(1)));
+  let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; draw(); } });
+}
+</script>
+</body>
+</html>

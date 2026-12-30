@@ -1,0 +1,102 @@
+/*
+ * 30zf 必修的反例和正常例。用法：unshare -rn node trend-s1/check/test-zf.js [--all]
+ * 每一項分開包：測試程式自己出錯記成「測具中斷」，不算抓到問題
+ */
+'use strict';
+const fs = require('fs'), path = require('path'), crypto = require('crypto'), dir = process.env.S1DIR ? path.resolve(process.env.S1DIR) : path.join(__dirname, '..'), need = f => require(path.join(dir, f));
+const K = need('bars.js'), C = need('card.js'), Q = need('contract.js'), R = need('reconcile.js'), EV = need('evidence.js'), N = need('alerts.js'), F = need('fake.js'), D = need('scenes.js'), S1A = need('adapter.js'), { LEAD, mk, feed } = need('cases.js'), SQ = require('./square.js')(K);
+const T = '2026-12-24', Y = '2026-12-23', at = (h, d) => F.at(d || T, h), sel = F.sel, OPT = { fixedA: 2, lag: { d1: 180, h1: 5, m15: 5 } }, D0 = LEAD(0.5), sha = s => crypto.createHash('sha256').update(s).digest('hex');
+let n = 0, bad = 0, crash = 0; const ok = (id, what, f) => { n++; let v, e; try { v = f(); } catch (x) { e = x; } if (e) { crash++; console.log(`！ 測具中斷　${id}　${what}　→ ${process.env.STACK ? e.stack : e.message}`); } else if (v !== true) { bad++; console.log(`✗ 錯誤　${id}　${what}　→ ${JSON.stringify(v)}`); } else if (process.argv.includes('--all')) console.log(`✓　${id}　${what}`); };
+const all = o => { const l = Object.entries(o).filter(([, v]) => v !== true).map(([k, v]) => [k, v === undefined ? null : v]); return l.length ? l : true; };
+const slots = (d, tf) => K.slotsOf(d, tf), H = i => slots(T, 'h1')[i], bar = (r, tf, d, i) => { const s = slots(d, tf)[i]; return r.find(x => x.type === 'bars' && x.tf === tf && x.day === d && x.rows[0].t === (tf === 'd1' ? d : F.iso(s.start))); };
+const show = (r, t) => F.diagnose(r, sel, t, OPT), asm = (r, t) => F.assemble(r, sel, { ...OPT, now: t }), dig = (r, t) => EV.digest(show(r, t)), swap = (r, b, z) => r.map(x => (x === b ? z : x)), drop = (r, f) => r.filter(x => !f(x)), byTime = r => r.slice().sort((a, b) => a.known - b.known);
+const make = (d, h, o) => { o = o || {}; return F.fromInput((o.raw ? x => x : SQ)({ d1: feed('d1', d, at('13:30', o.dd || Y)), h1: feed('h1', h, o.uh || at('11:00')), ...(o.m ? { m15: feed('m15', o.m, at('13:30')) } : {}) })); }, clone = v => JSON.parse(JSON.stringify(v));
+
+// 指紋算錯的話，後面連資料都準備不起來，所以最先單獨驗
+ok('ZFS', '指紋算法：跟系統內建的逐字相同，含各種長度的邊界和中文', () => { for (let i = 0; i < 700; i++) { const s = (i % 3 ? 'a' : '警') .repeat(i % 260) + i; if (Q.sha256(s) !== sha(s)) return i; } return Q.sha256('') === sha('') && Q.sha256('警'.repeat(200000)) === sha('警'.repeat(200000)); });
+// 一節準備不起來，記成中斷，其他節照跑、最後照樣有摘要
+const part = (id, f) => { try { f(); } catch (e) { crash++; console.log(`！ 測具中斷　${id}　這一節準備不起來　→ ${e.message}`); } };
+
+// ── 30zf-6 畫面實際拿來畫的資料 ──
+part('ZF6', () => {
+  const fd = { seq: 1, at: 5, data: 1 };
+  // 多做一個真的有參考段的情境（中間一根確認永久缺、之後 24 根），只在測試裡，不放進示範頁
+  const long = make(D0.concat(mk(Array.from({ length: 25 }, (_, i) => 103 + (i % 3)), 0.5)), D0.concat(mk([102, 103], 0.5)), { raw: true }), seq = [...new Set(long.filter(x => x.type === 'bars' && x.tf === 'd1').map(x => x.day))].sort(), hole = seq[seq.length - 25], aft = seq.slice(-24), hs = slots(hole, 'd1')[0];
+  const gap = drop(long, x => x === bar(long, 'd1', hole, 0)), tr = [0, 1, 2].map(i => F.receipt('d1', hole, hs.start, hs.end, at('18:00', aft[i]))), lostRec = F.sign({ type: 'lost', id: 'LOST', market: 'TWSE', symbol: F.SYM, tf: 'd1', day: hole, start: hs.start, known: at('19:00', aft[4]), by: 'Manson', tries: tr.map(x => x.id) });
+  const refScene = { id: 'refgap', make: () => ({ recs: gap.concat(tr, lostRec), now: at('11:05'), opt: OPT }) }, all13 = D.SCENES.concat(refScene); D.BOOK.refgap = D.build(refScene).marks;
+  const full = Object.fromEntries(all13.map(s => [s.id, D.build(s)])), pack = (id, raw) => { const o = full[id]; return { token: 1, key: id, ...clone(raw ? o : D.send(o)), versions: D.versions(id, fd, o.marks), origin: S1A.origin(o.card) }; }, why = (o, f) => { if (f) f(o); return D.verify(o, fd); };
+  ok('ZF6', '正例：十二個情境加一個有參考段的，正常包都採用；送出去的包不帶原始計算過程', () => all(Object.fromEntries(all13.map(s => { const o = pack(s.id); return [s.id, why(o) === null && why(pack(s.id, true)) === null && o.card.raw === undefined && D.sound(o.plot)]; }))));
+  ok('ZF6', '這個測試用的情境真的有主段和參考段', () => all({ 主段: full.refgap.plot.main.length >= 15 || full.refgap.plot.main.length, 參考段: full.refgap.plot.ref.length >= 21 || full.refgap.plot.ref.length, 參考段在後: full.refgap.plot.ref[0].t > full.refgap.plot.main[full.refgap.plot.main.length - 1].t }));
+  const cut = {
+    最後一點價格: p => { p.main[p.main.length - 1].v += 0.05; }, 中間一點價格: p => { p.main[p.main.length >> 1].v += 30; }, 第一點價格: p => { p.main[0].v -= 0.05; }, 一點的時間: p => { p.main[p.main.length - 2].t -= 1000; }, 相鄰兩點價格對調: p => { const l = p.main, i = l.findIndex((x, j) => j && x.v !== l[j - 1].v); [l[i].v, l[i - 1].v] = [l[i - 1].v, l[i].v]; },
+    少一點: p => { p.main.splice(p.main.length >> 1, 1); }, 多一點: p => { const l = p.main; l.splice(1, 0, { v: l[0].v, t: l[0].t + 1000 }); }, 兩點順序對調: p => { const l = p.main; [l[0], l[1]] = [l[1], l[0]]; }, 主段切一塊當參考段: p => { p.ref = p.main.splice(-5); }, 換算標記: p => { p.stale = !p.stale; }, 參考段換算標記: p => { p.refStale = !p.refStale; }, 尾端標記: p => { p.tail = !p.tail; }, 待核標記: p => { p.pending = !p.pending; }, 最後一根時間: p => { p.last -= 1000; }, 全部清空: p => { p.main = []; p.ref = []; p.last = 0; },
+  };
+  for (const [w, f] of Object.entries(cut)) ok('ZF6', `每個情境，第一次收到只改「${w}」的包：認得出是圖被換掉，不採用`, () => all(Object.fromEntries(all13.map(s => [s.id, why(pack(s.id), o => f(o.plot)) === 'plot' || why(pack(s.id), o => f(o.plot))]))));
+  ok('ZF6', '有參考段時：參考段一點的價格、時間、少一點、併回主段、拿走，都不採用', () => all(Object.fromEntries(Object.entries({ 價格: p => { p.ref[3].v += 1; }, 時間: p => { p.ref[3].t += 1000; }, 少一點: p => { p.ref.pop(); }, 併回主段: p => { p.main.push(p.ref.shift()); }, 拿走: p => { p.ref = []; } }).map(([k, f]) => [k, why(pack('refgap'), o => f(o.plot)) === 'plot']))));
+  ok('ZF6', '換成別的情境的圖、圖的截止時間不同、沒有圖：都不採用', () => all({ 別的: why(pack('ok'), o => { o.plot = { ...clone(full.read.plot), now: o.now }; }) === 'plot', 截止: why(pack('ok'), o => { o.plot.now += 1; }) === 'cutoff', 沒有圖: why(pack('ok'), o => { delete o.plot; }) === 'missing', 沒有亮燈清單: why(pack('ok'), o => { delete o.on; }) === 'missing' }));
+  ok('ZF6', '包裡若還帶著原始結果：圖沒改、只改原始結果一點，也不採用', () => all(Object.fromEntries(['ok', 'read', 'reopen', 'refgap'].map(id => [id, why(pack(id, true), o => { const b = o.card.raw.d.bars; b[b.length - 2].c += 1e8; }) === 'plot']))));
+  ok('ZF6', '包裡還帶著正確的原始結果、只改真正拿來畫的那一份：不採用', () => all(Object.fromEntries(['ok', 'read', 'reopen', 'refgap'].map(id => [id, why(pack(id, true), o => { o.plot.main[2].v += 1; }) === 'plot']))));
+  ok('ZF6', '亮著的警戒清單被改（少一輪、多一輪、換順序），總表沒改：不採用', () => all({ 少: why(pack('read'), o => { o.on.pop(); }) === 'rounds' || why(pack('read'), o => { o.on.pop(); }), 多: why(pack('read'), o => { o.on.push('假的'); }) === 'rounds', 順序: why(pack('read'), o => { o.on.reverse(); }) === 'card', 帶著原始結果時: why(pack('read', true), o => { o.on.reverse(); }) === 'card' }));
+  ok('ZF6', '畫圖資料的規則：價格要有值、時間嚴格往後、不晚於截止點、參考段在主段之後、最後一根對得上', () => { const p = full.refgap.plot, z = f => { const q = clone(p); f(q); return !D.sound(q); }; return all({ 正例: D.sound(p), 沒價格: z(q => { q.main[3].v = null; }), 零元: z(q => { q.main[3].v = 0; }), 同時間: z(q => { q.main[3].t = q.main[2].t; }), 倒退: z(q => { q.main[3].t = q.main[1].t; }), 未來: z(q => { q.ref[q.ref.length - 1].t = q.now + 1; }), 參考段插進主段: z(q => { q.ref[0].t = q.main[2].t; }), 最後一根: z(q => { q.last += 1; }), 沒時間: z(q => { q.main[3].t = null; }) }); });
+  ok('ZF6', '發布端自己算出的圖不合規則：整包不發布', () => { const old = F.examine; try { F.examine = (...a) => { const x = old(...a), d = x.card.raw.d; return { ...x, card: { ...x.card, raw: { ...x.card.raw, d: { ...d, seq: d.seq.map((b, i) => (i === 3 ? { ...b, end: d.seq[1].end } : b)) } } } }; }; let e = ''; try { D.build(D.SCENES.find(s => s.id === 'ok')); } catch (x) { e = x.message; } return /畫圖資料/.test(e) || e; } finally { F.examine = old; } });
+  // 頁面自己的驗收函式：先看第一次，再看同一版的後續包
+  const src = fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), body = /accept\(o\) \{\n([\s\S]*?)\n    \},/.exec(src)[1], page = () => { const prints = new Map(), f = new Function('o', 'S1D', 'src', 'prints', 'aged', body); return { prints, take: o => f(o, D, { feed: fd }, prints, () => false) }; };
+  ok('ZF6', '第一次就是換過的圖：不採用，也沒有留下任何可畫的東西；之後的正常包照常採用', () => { const g = page(), o = pack('ok'); o.plot.main[5].v += 9; return all({ 不採用: g.take(o) === false, 沒留下: g.prints.size === 0, 正常包: g.take(pack('ok')) === true && g.prints.size === 1 }); });
+  ok('ZF6', '先收正常包、再收同一版換過圖的：不採用，手上那份圖一點都沒變', () => { const g = page(); g.take(pack('ok')); const a = Q.stable([...g.prints.values()][0].view); return all({ 每一種: all(Object.fromEntries(Object.entries(cut).map(([w, f]) => { const o = pack('ok'); f(o.plot); return [w, g.take(o) === false]; }))), 沒變: Q.stable([...g.prints.values()][0].view) === a }); });
+  ok('ZF6', '畫面拿到的是另外複製、凍結的一份：採用以後再改原來那包，圖不會跟著變', () => { const g = page(), o = pack('read'); g.take(o); const v = [...g.prints.values()][0].view, a = Q.stable(v); o.plot.main[5].v = 1; o.plot.ref.push({ v: 1, t: 1 }); o.card.headline = '轉好'; o.alerts.rows.pop(); let threw = false; try { v.plot.main[5].v = 1; } catch (e) { threw = true; } return all({ 沒變: Q.stable(v) === a && Q.stable(v.plot) === Q.stable(full.read.plot), 不能改: threw && Object.isFrozen(v.plot.main[0]) && Object.isFrozen(v.alerts.rows) }); });
+  ok('ZF6', '畫面程式不再讀原始計算結果，也沒有直接拿背景原包來畫', () => !/\braw\b/.test(src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\/.*$/gm, '')) && !/\.\.\.r\.out/.test(src));
+});
+
+// ── 30zf-5B 無成交換了一筆證明，舊對帳就不算 ──
+part('ZF5B', () => {
+  const HV = D0.concat(mk([102, 103, 104, 103, 103.5], 0.5)), dz = D0.concat([{ c: 103.5, h: 104.5, l: 101.5 }]), MV = D0.concat(mk([102, 103, 104, 103].flatMap(v => [v, v, v, v]).concat([103.5, 103.5]), 0.5)), base = m => F.fromInput(SQ({ d1: feed('d1', dz, at('13:30')), h1: feed('h1', HV, at('13:30')), ...(m ? { m15: feed('m15', MV, at('13:30')) } : {}) }));
+  const nt = (tf, i, id, t, z) => { const s = slots(T, tf)[i]; return F.sign({ type: 'noTrade', id, market: 'TWSE', symbol: F.SYM, tf, day: T, start: s.start, known: at(t), dataset: tf === 'd1' ? 'fake-day' : 'fake-min', endpoint: tf === 'd1' ? 'close' : 'candles', proof: F.proof(tf, T, at(t)), ...z }); }, st = (l, t) => { const a = asm(l, at(t)); return a.violations.length ? `停:${a.violations[0].why}` : a.recons.get(T) || 'await'; }, code = (l, t) => { const c = show(l, at(t)); return c.stopped ? 'stop' : c.raw.h.sn.pending || 'ok'; }, rec = (l, t) => F.reconcile(l, sel, T, at(t));
+  const r0 = base(), old = nt('h1', 1, 'NT-old', '13:41'), r = drop(r0, x => x === bar(r0, 'h1', T, 1)).concat(old), a = rec(r, '15:10'), A = r.concat(a), out = t => F.withdraw(old, at(t)), fresh = (t, z) => nt('h1', 1, 'NT-new', t, { rev: 1, ...z });
+  const same = A.concat(out('16:00'), fresh('16:00')), five = A.concat(out('16:00'), fresh('16:00:05'));
+  ok('ZF5B', '同一刻撤回舊的、換上新的：舊對帳不算，回到待對帳，不是整條停下；以前的回看照舊相符', () => all({ 換之前: st(same, '15:59') === 'match' && show(same, at('15:59')).recon === 'match', 畫面上: show(same, at('16:01')).recon === 'await', 換的那一刻: st(same, '16:00') === 'await' || st(same, '16:00'), 之後: st(same, '16:01') === 'await', 沒有整條停: code(same, '16:01') === 'ok' || code(same, '16:01') }));
+  ok('ZF5B', '相隔 5 秒：中間缺、之後待對帳，跟同一刻的結果一致', () => all({ 換好以後: st(five, '16:01') === 'await' || st(five, '16:01'), 中間不寫相符: st(five, '16:00:03') !== 'match', 沒有整條停: code(five, '16:01') === 'ok' }));
+  ok('ZF5B', '紀錄順序打散（同一刻的先後對調、整份倒過來）：每一刻的結果都相同', () => { const ts = ['15:59', '16:00', '16:01', '16:20'], k = l => ts.map(t => dig(l, at(t))).join(); return all({ 對調: k(A.concat(fresh('16:00'), out('16:00'))) === k(same), 倒過來: k(same.slice().reverse()) === k(same), 五秒倒過來: k(five.slice().reverse()) === k(five) }); });
+  ok('ZF5B', '換過以後重新核對：重新寫相符；對帳早於換證明的不算', () => { const b = rec(same, '16:05'), b5 = rec(five, '16:05'); return all({ 核對前: st(same.concat(b), '16:04') === 'await', 核對後: st(same.concat(b), '16:06') === 'match', 五秒版: st(five.concat(b5), '16:06') === 'match', 舊回看: st(same.concat(b), '15:30') === 'match' }); });
+  ok('ZF5B', '換兩次：第一次核對過、第二次再換，又要重新核對', () => { const f1 = fresh('16:00'), x = same.concat(rec(same, '16:05')), y = x.concat(F.withdraw(f1, at('16:30')), nt('h1', 1, 'NT-3', '16:30', { rev: 2 })); return all({ 第一次: st(y, '16:29') === 'match', 第二次: st(y, '16:31') === 'await' || st(y, '16:31'), 再核對: st(y.concat(rec(y, '16:35')), '16:36') === 'match' }); });
+  ok('ZF5B', '只撤回、沒有補新證明：不寫相符，也不當成沒成交', () => { const x = A.concat(out('16:00')); return st(x, '16:01') !== 'match' && show(x, at('16:01')).raw.h.sn.code === 'pending'; });
+  ok('ZF5B', '同一根多來一筆獨立的無成交證明、舊的沒撤：證據變了，一樣要重新核對', () => { const x = A.concat(nt('h1', 1, 'NT-2nd', '16:00')); return all({ 之前: st(x, '15:59') === 'match', 之後: st(x, '16:01') === 'await' || st(x, '16:01') }); });
+  ok('ZF5B', '兩筆證明都有效、核對過，之後撤回其中一筆：還是沒成交，但證據少了一筆，要重新核對；兩筆到達先後不影響', () => { const two = nt('h1', 1, 'NT-2nd', '13:42', { rev: 1 }), x0 = r.concat(two), x = x0.concat(rec(x0, '15:10')), y = x.concat(F.withdraw(two, at('16:00'))), v = [two].concat(r); return all({ 之前: st(y, '15:59') === 'match', 之後: st(y, '16:01') === 'await' || st(y, '16:01'), 仍沒成交: code(y, '16:01') === 'ok' || code(y, '16:01'), 先後: st(v.concat(rec(x0, '15:10')), '15:59') === 'match' }); });
+  ok('ZF5B', '對帳只看當時已知的紀錄：手上多了之後才到的撤回和新證明，站在 15:10 產生的對帳紀錄一個字都不變', () => { const x = r.concat(out('16:00'), fresh('16:00'), F.session(T, { symbol: F.SYM, id: 'DL', close: '13:30', known: at('16:30') })); return Q.stable(rec(x, '15:10')) === Q.stable(rec(r, '15:10')); });
+  // 已經有衝突的那一天
+  const d = bar(r, 'd1', T, 0), fix = F.sign({ ...d, id: 'Dfix', rev: 1, known: at('15:30'), rows: [{ ...d.rows[0], h: '120' }], proof: F.proof('d1', T, at('15:30')) }), hit = A.concat(fix), swapped = hit.concat(out('16:00'), fresh('16:00')), back = swapped.concat(F.withdraw(fix, at('16:10')));
+  ok('ZF5B', '已經有衝突：同一刻換無成交證明不會解除；數字後來一致也要等新的核對', () => { const b = rec(back, '16:15'); return all({ 真的有衝突: code(hit, '15:31') === 'recon', 換證明後: code(swapped, '16:01') === 'recon', 拿舊的證據再對一次: code(swapped.concat(rec(swapped, '16:05')), '16:06') === 'recon', 官方改回後: code(back, '16:11') === 'recon', 核對前: code(back.concat(b), '16:14') === 'recon', 核對後: code(back.concat(b), '16:16') === 'ok' && st(back.concat(b), '16:16') === 'match' }); });
+  // 對照：不相關的變動不應該讓對帳失效
+  ok('ZF5B', '對照：別檔股票、別天、已經被撤掉的那一筆再更動，都不影響這一天的相符', () => { const other = nt('h1', 1, 'OTHER', '16:00', { symbol: '9999' }), day2 = slots(Y, 'h1')[1]; return all({ 別天: st(A.concat(F.sign({ ...nt('h1', 1, 'DAY2', '16:00'), day: Y, start: day2.start, proof: F.proof('h1', Y, at('16:00')) })), '16:01') === 'match', 什麼都沒動: st(A, '16:01') === 'match', 別檔: (v => v === 'match' || v)(st(A.concat(other), '16:01')) }); });
+  ok('ZF5B', '對照：有價格的那一根同一刻換一筆，數字一樣也要重新核對（原本就有的規則）', () => { const b = bar(r, 'h1', T, 2), x = A.concat(F.withdraw(b, at('16:00')), F.sign({ ...b, id: 'H-new', rev: 1, known: at('16:00'), proof: F.proof('h1', T, at('16:00')) })); return st(x, '15:59') === 'match' && st(x, '16:01') !== 'match'; });
+  ok('ZF5B', '15 分的無成交、整天日線的無成交：換證明也一樣', () => {
+    const m0 = base(true), o15 = [4, 5, 6, 7].map(i => nt('m15', i, `Q15-${i}`, '13:41')), x0 = drop(m0, v => v.type === 'bars' && v.day === T && ((v.tf === 'm15' && [4, 5, 6, 7].some(i => v === bar(m0, 'm15', T, i))) || v === bar(m0, 'h1', T, 1))).concat(o15, old), x = x0.concat(rec(x0, '15:10')), y = x.concat(F.withdraw(o15[2], at('16:00')), nt('m15', 6, 'Q15-new', '16:00', { rev: 1 }));
+    const e = r0.filter(v => !(v.type === 'bars' && v.day === T)), dq = nt('d1', 0, 'QD', '13:41'), z0 = e.concat(slots(T, 'h1').map((s, i) => nt('h1', i, `Q60-${i}`, '13:41')), dq), z = z0.concat(rec(z0, '15:10')), w = z.concat(F.withdraw(dq, at('16:00')), nt('d1', 0, 'QD2', '16:00', { rev: 1 }));
+    return all({ 十五分前: st(y, '15:59') === 'match' || st(y, '15:59'), 十五分後: st(y, '16:01') === 'await' || st(y, '16:01'), 日線前: st(w, '15:59') === 'match' || st(w, '15:59'), 日線後: st(w, '16:01') === 'await' || st(w, '16:01'), 日線核對後: st(w.concat(rec(w, '16:05')), '16:06') === 'match' });
+  });
+  ok('ZF5B', '帶原錨重新開啟：每一輪發布的結果逐字重現，換證明那一輪仍是待對帳', () => {
+    const recs = byTime(same.concat(rec(same, '16:05'))), ts = ['15:30', '16:01', '16:06'].map(t => at(t)), l = EV.ledger(sha, F), say = []; let i = 0;
+    ts.forEach((t, k) => { while (i < recs.length && recs[i].known <= t) l.append(recs[i++]); const p = l.publish({ sel, now: t, code: 'c', opt: OPT, base: k }); if (!p.ok) throw new Error(p.why); say.push((p.card || show(l.recs || recs.slice(0, i), t)).recon); });
+    const o = EV.reopen(sha, F, l.dump(), 'c', l.anchor); return all({ 三輪: say.join() === 'match,await,match' || say.join(), 重開: o.status === 'verified' && EV.stable(o.ledger.cur.reg) === EV.stable(l.cur.reg) && EV.stable(o.ledger.anchor) === EV.stable(l.anchor) || o.why });
+  });
+});
+
+// ── 30zf-2 確認單列名的收據，每一張都要合格 ──
+part('ZF2', () => {
+  const ds = ['2026-12-10', '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'], L = make(D0.concat(mk(new Array(12).fill(103), 0.5)), D0.concat(mk([102, 103], 0.5)), { raw: true }), sl = slots(ds[0], 'd1')[0], rest = drop(L, x => x === bar(L, 'd1', ds[0], 0)), g = (i, z, dt) => F.receipt('d1', ds[0], sl.start, sl.end, at('18:00', ds[i]) + (dt || 0), z), three = [1, 2, 3].map(i => g(i)), early = z => g(2, { id: 'BAD', ...z }, -10000);
+  const say2 = (l, z) => F.sign({ type: 'lost', id: 'LOST', market: 'TWSE', symbol: F.SYM, tf: 'd1', day: ds[0], start: sl.start, known: at('19:00', ds[5]), by: 'Manson', tries: l.map(x => x.id), ...z }), lost = (l, t) => asm(rest.concat(l), t || at('11:06')).inp.d1.lost[sl.start] != null, named = x => lost(three.concat(x, say2(three.concat(x)))), apart = x => lost(three.concat(x, say2(three)));
+  ok('ZF2', '正例：三張、四張、五張都合格，成立', () => all({ 三張: lost(three.concat(say2(three))), 四張: named(g(4)), 五張: lost(three.concat(g(4), g(5), say2(three.concat(g(4), g(5))))) }));
+  ok('ZF2', '三張合格再列一張不合格的：當時異常、範圍沒蓋到、收棒以前抓的、種類不對，整張確認單都不成立', () => all({ 異常: !named(early({ healthy: false })), 沒寫狀態: !named(early({ healthy: undefined })), 範圍太短: !named(early({ to: sl.end - 60000 })), 範圍太晚: !named(early({ from: sl.start + 60000 })), 收棒前: !named(F.receipt('d1', ds[0], sl.start, sl.end, sl.end - 60000, { id: 'BAD' })), 抓到資料: !named(early({ kind: 'data', hit: true })), 查無此紀錄: !lost(three.concat(say2(three.concat({ id: 'NOPE' })))) }));
+  ok('ZF2', '列名的那張在五日觀察期以外：不成立；同一張沒列名：不影響', () => { const x = g(6, { id: 'LATE' }, -9 * 3600000), k = { known: at('19:00', ds[6]) }; return all({ 列名: !lost(three.concat(x, say2(three.concat(x), k))), 不列名對照: lost(three.concat(g(4), say2(three.concat(g(4)), k))) }); });
+  ok('ZF2', '早先異常、之後重抓正常、沒有列名：仍成立；排列順序無關', () => { const b = early({ healthy: false }); return all({ 後面: apart(b), 前面: lost([b].concat(three, say2(three))) }); });
+  ok('ZF2', '沒列名的反證照樣要查：抓到過資料、最後一次異常，都不成立', () => all({ 抓到資料: !apart(early({ kind: 'data', hit: true })), 最後異常: !apart(g(4, { id: 'BAD', healthy: false })) }));
+  ok('ZF2', '先前確認單列錯、後來補一張只列合格收據的：從新的那張起成立', () => { const b = early({ healthy: false }), l = three.concat(b, say2(three.concat(b)), say2(three, { id: 'LOST2', known: at('10:30') })); return all({ 之前: !lost(l, at('10:29')), 之後: lost(l, at('10:31')) }); });
+  ok('ZF2', '直接問規則：列四張一張異常不行；只列三張、第四張放在全部收據裡可以', () => { const row = (i, z) => ({ kind: 'empty', healthy: true, from: sl.start, to: sl.end, at: at('18:00', ds[i]), ...z }), b = row(2, { healthy: false, at: at('17:00', ds[2]) }), l = [row(1), row(2), row(3)]; return all({ 列名: !R.lostReady(sl, l.concat(b), ds, at('19:00', ds[5])).ok, 不列名: R.lostReady(sl, l, ds, at('19:00', ds[5]), null, l.concat(b)).ok }); });
+});
+
+// ── 效能調整不能改變答案 ──
+part('ZFP', () => {
+  const old = need('fake.js'), scenes = D.SCENES.map(s => ({ id: s.id, ...s.make() }));
+  ok('ZFP', '合併成一次組裝：卡片和警戒輸入，跟分開兩次算的逐字相同（十二個情境）', () => all(Object.fromEntries(scenes.map(m => { const o = { ...m.opt, now: m.now }, x = old.examine(m.recs, sel, m.now, o), deep = v => JSON.stringify(v, (k, q) => (q instanceof Map ? [...q] : typeof q === 'function' ? undefined : q)); return [m.id, deep(x.card) === deep(old.diagnose(m.recs, sel, m.now, o)) && deep(x.inp) === deep(old.assemble(m.recs, sel, o).inp)]; }))));
+  ok('ZFP', '中止門檻沒有放寬：仍是 5 秒', () => need('guard.js').LIMIT.hardMs === 5000);
+});
+console.log(`\nZF 補充（30zf）：${n} 項，錯誤 ${bad} 項，測具中斷 ${crash} 項`); process.exitCode = bad || crash ? 1 : 0;

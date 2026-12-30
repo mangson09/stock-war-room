@@ -54,6 +54,7 @@ def verify(B,b,cohorts,P,five,paid=lambda x,day:None):
                     if z['code']==x and z['kind']=='賣出':
                         if z['status']!='成交' and z.get('to',z['date'])==(cal[i-1] if i else None): z['to']=cal[i]; return z
                         break
+            if not v and f.get('value') is not None: r.update(value5=f['value'],most5=f['most'])
             if v: r.update(price=round(float(v),3),open=round(float(P.RO[i,P.at[x]]),3),avg5=f.get('avg'),value5=f.get('value'),shares5=f.get('shares'),bar=f.get('bar'),weight=round(float(amt),6))
             B['log'].append(r); return r
         def sell(x,part):                                               # part：賣掉現值的幾成

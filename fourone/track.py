@@ -21,6 +21,12 @@ def js(u,ok,tries=5):
         except Exception as e: print('重試',u[:90],e)
         time.sleep(6*(k+1))
     raise SystemExit('抓不到 '+u)
+def again(f,n=5):
+    for k in range(n):
+        try: return f()
+        except Exception as e:
+            if k==n-1: raise
+            print('重試',e); time.sleep(45*(k+1))
 big=lambda n:lambda j:max([len(j.get('data') or [])]+[len(t.get('data') or []) for t in j.get('tables') or []])>=n
 TS='https://www.twse.com.tw/rwd/zh/'
 def pe_table(d):
@@ -61,7 +67,7 @@ def run():
     names=rd('names.json',{}); mk=rd('market.json',{}); ind=rd('industry.json',{}); R=None
     k=cal.index(D0) if want else None; ma=float(np.mean([tr[d] for d in cal[k-199:k+1]])) if want else None; gate=bool(want and tr[D0]>ma)
     if want:
-        R,nm=base.fetch_rev(py,pm); names.update(nm); prev=[len(rd(f"rev/{q}-{back(py,pm,1)[0]-1911}-{back(py,pm,1)[1]}.json")) for q in('sii','otc')]; print('月營收家數',[len(R[q]) for q in('sii','otc')],'上月',prev)
+        R,nm=again(lambda:base.fetch_rev(py,pm)); names.update(nm); prev=[len(rd(f"rev/{q}-{back(py,pm,1)[0]-1911}-{back(py,pm,1)[1]}.json")) for q in('sii','otc')]; print('月營收家數',[len(R[q]) for q in('sii','otc')],'上月',prev)
         if any(len(R[q])<p*.97 for q,p in zip(('sii','otc'),prev)): raise SystemExit('月營收還不完整，不出名單')
         if not test: [wr(f'rev/{q}-{py-1911}-{pm}.json',R[q]) for q in R]
         mk.update({c:'TW' if q=='sii' else 'TWO' for q in R for c in R[q]})
@@ -121,7 +127,9 @@ def settle(st,P,tr,cal):
     st['taiex']={d:tr[d] for d in cal if C and d>=C[0]['D0']} if not st.get('taiex') else {**st['taiex'],**{d:tr[d] for d in cal if d>=C[0]['D0']}}
 def revised(c):
     """名單存好後營收有沒有更正；只註記，不重排"""
-    q=dict(month=c['month'],list=c['list']['A']); base.revised(q); c['revised'],c['afterwards']=q['revised'],q['afterwards']
+    q=dict(month=c['month'],list=c['list']['A'])
+    try: base.revised(q); c['revised'],c['afterwards']=q['revised'],q['afterwards']; c.pop('revised_wait',None)
+    except Exception as e: c['revised_wait']='營收更正這次沒查到，下次再查'; print(c['revised_wait'],e)
 def seal():
     """推送前最後一步：記完成時間。08:58 以後才完成就算遲到，不進任何一本帳"""
     now=datetime.now(TW)

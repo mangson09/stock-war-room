@@ -6,7 +6,8 @@
  */
 'use strict';
 const assert = require('assert');
-const { parseDaily, updatePos, ymd } = require('./scan.js');
+const { parseDaily, updatePos: up, ymd } = require('./scan.js');
+const updatePos = (p, bars, mDays, halt, exTrd = !bars[bars.length - 1].idle) => up(p, bars, mDays, halt, exTrd);      // 這裡都當作交易所清單跟日線一致（沒確認的情況在 test-batch2.js 測）
 const D = require('./test-data/halts.json');
 const TS = d => Date.parse(d + 'T09:00:00+08:00') / 1000;
 

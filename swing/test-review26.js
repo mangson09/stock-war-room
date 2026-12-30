@@ -60,9 +60,9 @@ const BUY = /可以買|明天買進|恢復買進|照名單買|照單買|限價 �
     ok('盤中存表那一分鐘查不到行情：下一分鐘的舊高點不算，之後真的碰到才提醒', r === 0 && acted(E).length === 1, E.sent);
     E.rows = Q(94, 100, { h: '95', l: '89' }); await ow(E, '11:20');
     ok('存表之後真的碰到第一批：提醒', E.sent.some(x => /到第一批/.test(x)), E.sent);
-    E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q('-', 100, { b: '89_', h: '95', l: '89' }); await ow(E, '13:33');
+    E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q('-', 100, { b: '89_', h: '95', l: '89' }); await ow(E, '13:36');
     ok('收盤總結：只有買價，不能當成收盤跌破', E.sent.length === 1 && /待核/.test(E.sent[0]) && acted(E).length === 0, E.sent);
-    E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q(89, 100, { h: '95', l: '89', tlong: String(at('13:10')) }); await ow(E, '13:33');
+    E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q(89, 100, { h: '95', l: '89', tlong: String(at('13:10')) }); await ow(E, '13:36');
     ok('收盤總結：成交價停在 13:10，不能當成收盤', E.sent.length === 1 && /待核/.test(E.sent[0]) && acted(E).length === 0, E.sent);
     E = mk({ orders: orders({ stopBy: 'close' }) }); E.rows = Q(89, 100, { h: '95', l: '89' }); await ow(E, '13:33'); await ow(E, '13:40');
     ok('收盤總結：真的收在停損下，照常提醒一次', E.sent.length === 1 && /明天照表賣/.test(E.sent[0]), E.sent);

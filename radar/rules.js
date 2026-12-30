@@ -27,6 +27,17 @@ const LEVELS = [
   { min: -Infinity, lvl: 'red', icon: '🔴', label: '防守', mult: 0 },
 ];
 
+// 每一盞燈的名稱（缺資料的燈要叫得出名字）。key = 分量最重的，缺一盞就不下結論
+const LIGHTS = { usd: '美元指數', twd: '新台幣', foreign: '外資現貨', rotation: '美股攻防', sox: '費城半導體', yield: '美債 10 年殖利率', credit: '信用利差',
+  marginTrap: '融資減不夠', marginChase: '融資追價', delever: '融資大減（去槓桿）', maint: '融資維持率（估計）', futures: '外資台指期',
+  diverge: '指數與個股背離', kbar: '紅 K / 黑 K 家數', flush: '破底的量', volume: '量能', trend: '大盤日線＋季線' };
+const isKey = k => W[k] >= 1.5, STALE_DAYS = 6;      // 美股、匯率資料停在 6 天以前（連假最多 4、5 天）= 當作沒有資料
+// 有幾盞燈有資料、缺哪幾盞、缺的加起來最多差幾分。weak = 不能下綜合結論（缺了重要的燈，或缺的分量超過兩成）
+function coverOf(L) {
+  const all = Object.keys(W).filter(k => W[k]), has = new Set(L.map(x => x.k)), miss = all.filter(k => !has.has(k)), sum = A => r1(A.reduce((s, k) => s + W[k], 0));
+  return { total: all.length, n: all.length - miss.length, miss: miss.map(k => ({ k, name: LIGHTS[k], w: W[k], ...(isKey(k) ? { key: true } : {}) })), missW: sum(miss), weak: miss.some(isKey) || sum(miss) > sum(all) * 0.2 };
+}
+
 const r1 = x => Math.round(x * 10) / 10, r2 = x => Math.round(x * 100) / 100;
 const pct = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(1) + '%';
 const fmt = x => x == null ? '—' : Math.round(x).toLocaleString('en-US');
@@ -76,7 +87,7 @@ function evaluate(days, i, P, mode = 'eve') {
   const D = days[i], d = D.date, incl = mode === 'morn';
   const L = [];
   const add = (k, g, name, v, why) => L.push({ k, g, name, v, w: W[k], why });
-  const us = k => { const a = P.mk[k] || []; return { a, j: asOf(a, d, incl) }; };
+  const us = k => { const a = P.mk[k] || [], j = asOf(a, d, incl); return { a, j: j >= 0 && (Date.parse(d) - Date.parse(a[j].d)) / 86400000 > STALE_DAYS ? -1 : j }; };
   const ago = n => days[i - n] || null;
   const sumF = (n, f) => { let s = 0; for (let k = Math.max(0, i - n + 1); k <= i; k++) s += f(days[k]) || 0; return s; };
   const mTot = x => x ? (x.mLots || 0) + (x.oLots || 0) : null;
@@ -200,7 +211,7 @@ function evaluate(days, i, P, mode = 'eve') {
   const st = LEVELS.find(x => score >= x.min);
   // 止跌訊號：大方向偏空，但出現「融資大減」或「帶量破底翻紅」→ 可以小量試單、等日線翻多
   const bottom = st.mult <= 0.25 && L.some(x => (x.k === 'delever' || x.k === 'flush') && x.v > 0);
-  return { date: d, mode, score, state: { ...st }, bottom, lights: L, tt: tt ? { trend: tt.trend, upper: tt.upper, lower: tt.lower } : null };
+  return { date: d, mode, cover: coverOf(L), score, state: { ...st }, bottom, lights: L, tt: tt ? { trend: tt.trend, upper: tt.upper, lower: tt.lower } : null };
 }
 
 /*
@@ -229,4 +240,4 @@ function levels(P, d, ttNow) {
   return { close: Math.round(c), up: merge(up), down: merge(dn) };
 }
 
-module.exports = { evaluate, levels, prep, asOf, smaAt, chg, W, LEVELS, pct, fmt, r1, r2 };
+module.exports = { LIGHTS, coverOf, evaluate, levels, prep, asOf, smaAt, chg, W, LEVELS, pct, fmt, r1, r2 };

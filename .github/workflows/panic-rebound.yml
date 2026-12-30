@@ -1,0 +1,46 @@
+# 恐慌反彈買點：每個交易日收盤後檢查，四個條件都到齊才發一則通知（規則與說明在 panic/README.md）
+# 草稿：下面的排程是關著的，也沒有開推播，合併這個檔不會自動跑、不會發任何通知。上線步驟在 panic/README.md
+name: 恐慌反彈買點
+on:
+  # schedule:
+  #   - cron: '10 7 * * 1-5'      # 台北 15:10（GitHub 排程常晚好幾個小時，所以排三次；送過的不會重送）
+  #   - cron: '30 11 * * 1-5'     # 台北 19:30（備援）
+  #   - cron: '30 14 * * 1-5'     # 台北 22:30（備援）
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['panic/*.js', '.github/workflows/panic-rebound.yml']
+permissions:
+  contents: read
+concurrency: panic-rebound-${{ github.ref }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 測試規則
+        run: node panic/test.js
+      - name: 拿出送過的紀錄
+        uses: actions/cache/restore@v4
+        with:
+          path: panic-state
+          key: panic-sent-${{ github.run_id }}
+          restore-keys: panic-sent-
+      - name: 檢查
+        env:
+          # 要同時符合「main 分支」和「倉庫變數 PANIC_PUSH = 1」才會真的送出
+          PUSH: ${{ github.ref == 'refs/heads/main' && vars.PANIC_PUSH == '1' && '1' || '0' }}
+          BOT_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.BOT_TOKEN || '' }}
+          CHAT_ID: ${{ github.ref == 'refs/heads/main' && secrets.CHAT_ID || '' }}
+          STATE: panic-state/sent.json
+        run: node panic/run.js
+      - name: 存下送過的紀錄
+        if: hashFiles('panic-state/sent.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: panic-state
+          key: panic-sent-${{ github.run_id }}

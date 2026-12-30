@@ -3,7 +3,7 @@
 const fs=require('fs'),path=require('path'),zlib=require('zlib'),OUT=path.join(__dirname,'out');fs.mkdirSync(OUT,{recursive:true});
 const UA={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},sleep=ms=>new Promise(r=>setTimeout(r,ms)),D=JSON.parse(fs.readFileSync(path.join(__dirname,'days.json'))),fail=[];
 const n=d=>d.replace(/-/g,''),s=d=>encodeURIComponent(d.replace(/-/g,'/')),T=u=>`https://www.twse.com.tw/rwd/zh/${u}&response=json`,P=u=>`https://www.tpex.org.tw/www/zh-tw/${u}&response=json`;
-const J={'twse-qfii':[D.d0,d=>T(`fund/MI_QFIIS?date=${n(d)}&selectType=ALLBUT0999`)],'twse-margin':[D.d0,d=>T(`marginTrading/MI_MARGN?date=${n(d)}&selectType=ALL`)],'twse-week':[D.week.filter(d=>d>='2012-05-07'),d=>T(`fund/TWT54U?date=${n(d)}&selectType=ALLBUT0999`)],
+const J={'twse-qfii':[D.d0,d=>T(`fund/MI_QFIIS?date=${n(d)}&selectType=ALLBUT0999`)],'twse-margin':[D.d0,d=>T(`marginTrading/MI_MARGN?date=${n(d)}&selectType=ALL`)],'twse-week':[D.wtwse,d=>T(`fund/TWT54U?date=${n(d)}&selectType=ALLBUT0999`)],
 'tpex-qfii':[D.d0.filter(d=>d>='2007-07'),d=>P(`insti/qfii?date=${s(d)}`)],'tpex-margin':[D.d0.filter(d=>d>='2007-01'),d=>P(`margin/balance?date=${s(d)}`)],'tpex-week':[D.week,d=>P(`insti/dailyTrade?type=Weekly&sect=AL&date=${s(d)}`)]};
 const G={a:['twse-qfii','twse-margin'],b:['twse-week'],c:['tpex-qfii','tpex-margin','fm'],d:['tpex-week']}[process.argv[2]];
 const get=async(u,t=40000)=>{let e;for(let k=0;k<4;k++){try{const r=await fetch(u,{headers:UA,signal:AbortSignal.timeout(t)});if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}catch(x){e=x;await sleep(8000*(k+1))}}throw e};

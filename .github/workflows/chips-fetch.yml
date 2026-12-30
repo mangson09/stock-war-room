@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        g: [a, b, c, d]
+        g: [b]
     steps:
       - uses: actions/checkout@v4
       - run: node chips/fetch.js ${{ matrix.g }}

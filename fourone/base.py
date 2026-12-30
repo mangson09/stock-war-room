@@ -80,7 +80,7 @@ def bars(r):
     m = r['meta']; t = m.get('regularMarketTime'); p = m.get('regularMarketPrice'); v = m.get('regularMarketVolume')
     if t and p and v and day(t) not in o and datetime.fromtimestamp(t, TW).strftime('%H:%M') >= '13:25': o[day(t)] = (None, m.get('regularMarketDayHigh') or p, m.get('regularMarketDayLow') or p, p, p, v)
     return o
-def first5(sym, d, kinds=('1m', '5m')):
+def first5(sym, d, kinds=('1m', '5m'), sec=300):
     """09:00 到未滿 09:05 的成交。先用 1 分線，抓不到再用 5 分線。None＝這天的資料抓不到；avg 是 None＝有資料但這 5 分鐘沒有成交。
     Yahoo 沒有成交金額：均價＝每根（高＋低＋收）÷3 按量加權；value、most＝全用最低價、最高價算的金額下限與上限"""
     t0 = int(datetime.fromisoformat(d).replace(tzinfo=TW).timestamp())
@@ -91,7 +91,7 @@ def first5(sym, d, kinds=('1m', '5m')):
             x = [(ts, *(q[k][i] for k in ('high', 'low', 'close', 'volume'))) for i, ts in enumerate(r.get('timestamp') or []) if day(ts) == d and q['close'][i]]
         except Exception as e: print('分線', iv, sym, d, e); continue
         if not x: print('分線是空的', iv, sym, d, len(r.get('timestamp') or [])); continue
-        w = [y for y in x if 9 * 3600 <= y[0] - t0 < 9 * 3600 + 300 and y[4]]; vol = sum(y[4] for y in w)
+        w = [y for y in x if 9 * 3600 <= y[0] - t0 < 9 * 3600 + sec and y[4]]; vol = sum(y[4] for y in w)
         if not vol: return dict(avg=None, bar=iv, value=0, most=0, shares=0)
         return dict(avg=round(sum((y[1] + y[2] + y[3]) / 3 * y[4] for y in w) / vol, 3), bar=iv, low=round(min(y[2] for y in w), 3), high=round(max(y[1] for y in w), 3), shares=int(vol), value=int(sum(y[2] * y[4] for y in w)), most=int(sum(y[1] * y[4] for y in w)), day_shares=int(sum(y[4] or 0 for y in x)))
 def index_tr(asof, months=16):

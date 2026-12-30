@@ -1,6 +1,6 @@
 """可核對帳（C06 第 5 題）。開盤前就排好買哪些、賣哪些、每檔多少；買不到留現金、賣不掉留在帳上，看到開盤後不補位。
 總資金＝1，每檔目標 4.5%（合計 45%），月中隨市值變動。紙上每檔 10 萬元，只用來判斷成交量夠不夠。
-買價取開盤與前 5 分鐘均價較高者，賣價取較低者。每日淨值只往後加，不回頭改。"""
+買價取開盤與前 30 分鐘均價較高者，賣價取較低者。每日淨值只往後加，不回頭改。"""
 import numpy as np
 from base import BUY,SELL,limit_up,limit_dn
 W,N,NEED=.045,10,2_000_000; EB,ES=.001925,.002925
@@ -42,9 +42,9 @@ def verify(B,b,cohorts,P,five,paid=lambda x,day:None):
             """回傳 (成交價, 狀態, 原因)"""
             w=block(x); f=F.get(x) or {}; o=P.RO[i,P.at[x]] if x in P.at else None
             if w: return None,'待核' if w=='抓不到股價' else '未成交',w
-            if not f: return None,'待核','沒有前 5 分鐘資料'
-            if not f.get('avg'): return None,'未成交','前 5 分鐘沒有成交'
-            if f['value']<NEED: return None,'未成交' if f['most']<NEED else '待核','前 5 分鐘成交金額不到 200 萬元' if f['most']<NEED else '前 5 分鐘成交金額在 200 萬元上下'
+            if not f: return None,'待核','沒有前 30 分鐘資料'
+            if not f.get('avg'): return None,'未成交','前 30 分鐘沒有成交'
+            if f['value']<NEED: return None,'未成交' if f['most']<NEED else '待核','前 30 分鐘成交金額不到 200 萬元' if f['most']<NEED else '前 30 分鐘成交金額在 200 萬元上下'
             return (max if side[x]=='買' else min)(o,f['avg']),'成交',''
         def note(x,kind,st,why='',v=None,amt=None):
             f=F.get(x) or {}; r=dict(date=cal[i],code=x,kind=kind,status=st)
@@ -54,8 +54,8 @@ def verify(B,b,cohorts,P,five,paid=lambda x,day:None):
                     if z['code']==x and z['kind']=='賣出':
                         if z['status']!='成交' and z.get('to',z['date'])==(cal[i-1] if i else None): z['to']=cal[i]; return z
                         break
-            if not v and f.get('value') is not None: r.update(value5=f['value'],most5=f['most'])
-            if v: r.update(price=round(float(v),3),open=round(float(P.RO[i,P.at[x]]),3),avg5=f.get('avg'),value5=f.get('value'),shares5=f.get('shares'),bar=f.get('bar'),weight=round(float(amt),6))
+            if not v and f.get('value') is not None: r.update(value30=f['value'],most30=f['most'])
+            if v: r.update(price=round(float(v),3),open=round(float(P.RO[i,P.at[x]]),3),avg30=f.get('avg'),value30=f.get('value'),shares30=f.get('shares'),bar=f.get('bar'),weight=round(float(amt),6))
             B['log'].append(r); return r
         def sell(x,part):                                               # part：賣掉現值的幾成
             v,s,why=price(x); q=pos[x]; kind='賣出' if part==1 else '調低'

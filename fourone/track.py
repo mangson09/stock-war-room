@@ -79,7 +79,7 @@ def run():
         with ThreadPoolExecutor(6) as ex: got={c:b for c,b in ex.map(one,todo) if b}
         print('股價',len(got),'/',len(todo))
         if len(got)<len(todo)*.95: raise SystemExit('股價缺太多，不更新')
-    P=base.Px(cal,got); five=lambda x,d:base.first5(f'{x}.{mk[x]}',d)
+    P=base.Px(cal,got); five=lambda x,d:base.first5(f'{x}.{mk[x]}',d,sec=1800)
     if want:
         fresh=np.mean([D0 in got[c] for c in got]); print('D0 有股價',round(fresh,3))
         if fresh<.9: raise SystemExit('D0 的股價還沒到齊')
@@ -149,7 +149,7 @@ def seal1(f,now):
 def report(st,test):
     p=lambda v:f'{v*100:+.1f}%'; o=['# 四合一每月選股：記帳'+('（試跑，不計入成績）' if test else ''),'',f"更新：{st['updated']}　只記錄，不下單、不推播。",'']; C=st['cohorts']
     for b,B in st.get('book',{}).items():
-        k=book.stats(B,C,st['taiex']); a,n=k['fill']; o+=[f"## 可核對帳：{NAME[b]}",'','開盤前排好，買不到留現金，賣不掉留在帳上；買賣價取開盤與前 5 分鐘均價較差的一邊。','',f"- {B['nav'][0][0]} 到 {B['date']}：{p(k['ret'])}，最大回落 {p(k['dd'])}",f"- 主要比較對象（45% 含息大盤＋55% 現金）：{p(k['mkt'])}，最大回落 {p(k['mdd'])}；大盤全部投入：{p(k['full'])}",f"- 新買 {n} 格，成交 {a} 格"+(f"（{a/n:.0%}），待核 {k['wait']} 格" if n else '')+f"；已出清 {k['closed']} 檔"+(f"，平均 {p(k['avg'])}" if k['closed'] else ''),f"- 現在持有 {len(B['pos'])} 檔，現金 {B['cash']/B['nav'][-1][1]:.0%}"]
+        k=book.stats(B,C,st['taiex']); a,n=k['fill']; o+=[f"## 可核對帳：{NAME[b]}",'','開盤前排好，買不到留現金，賣不掉留在帳上；買賣價取開盤與前 30 分鐘均價較差的一邊。','',f"- {B['nav'][0][0]} 到 {B['date']}：{p(k['ret'])}，最大回落 {p(k['dd'])}",f"- 主要比較對象（45% 含息大盤＋55% 現金）：{p(k['mkt'])}，最大回落 {p(k['mdd'])}；大盤全部投入：{p(k['full'])}",f"- 新買 {n} 格，成交 {a} 格"+(f"（{a/n:.0%}），待核 {k['wait']} 格" if n else '')+f"；已出清 {k['closed']} 檔"+(f"，平均 {p(k['avg'])}" if k['closed'] else ''),f"- 現在持有 {len(B['pos'])} 檔，現金 {B['cash']/B['nav'][-1][1]:.0%}"]
         w=[r for r in B['log'] if r['status']!='成交']; nm={x['code']:x['name'] for c in C for x in c['list'][b]}; o+=[f"- {r['date']} {nm.get(r['code'],'')} {r['code']} {r['kind']}：{r['status']}"+(f"（{r['why']}）" if r.get('why') else '') for r in w[-20:]]+([f"- 還停在 {B['date']}：{B['wait']}，下次補"] if B.get('wait') else [])+['']
     o+=['## 模型帳（和回測同算法，買不到會換下一名，偏理想）','']
     for b in BOOK:

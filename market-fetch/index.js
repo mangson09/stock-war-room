@@ -9,3 +9,4 @@ const get = async u => { try { const r = await fetch(u, { headers: { 'User-Agent
   for (const d of ['20261222', '20261223', '20261224', '20261228', '20261229', '20261230']) { o.m5[d] = await get('https://www.twse.com.tw/exchangeReport/MI_5MINS?response=json&date=' + d); await new Promise(r => setTimeout(r, 3000)); }
   fs.writeFileSync(process.argv[2], JSON.stringify(o));
 })();
+// 12/30 收盤後

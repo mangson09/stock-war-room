@@ -18,6 +18,8 @@ jobs:
       - run: pip install -q numpy scipy
       - run: |
           T=$(sed -n 's/^test //p' fourone/request.txt | head -1)
+          K=$(sed -n 's/^peek //p' fourone/request.txt | head -1)
+          if [ -n "$K" ]; then python fourone/peek.py $K; exit; fi
           python fourone/track.py run ${T:+--test $T}
       - run: |
           git config user.name "github-actions[bot]"

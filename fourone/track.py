@@ -80,7 +80,7 @@ def run():
         c=dict(month=month,D0=D0,made=now.strftime('%Y-%m-%d %H:%M'),gate=gate,index=tr[D0],ma200=round(ma,2),list={},version=os.environ.get('GITHUB_SHA','')[:7]); c['late']=not test and base.is_late(D0,now,cal[-1]); X,ok,c['pe_date']=make(P,tr,cal,D0,month,R); al=[ind.get(x,'?'+x) for x in P.codes]
         last=st['cohorts'][-1] if st['cohorts'] else {}
         for b,fams in BOOK.items():
-            s,A=core.score(X,ok,fams); prev=[P.at[x] for x in last.get('pos',{}).get(b,[]) if x in P.at]; _,rk=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); od=[int(j) for j in np.argsort(rk) if ok[j] and np.isfinite(s[j])][:60]; plan,_=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); c['list'][b]=[dict(code=P.codes[j],name=names.get(P.codes[j],P.codes[j]),ind=al[j],rank=int(rk[j])+1,score=round(float(s[j]),4),close=float(P.RAW[k,j]),plan=j in plan,**{f:int(A[f][j]*100) for f in fams}) for j in od]
+            s,A=core.score(X,ok,fams); prev=[P.at[x] for x in last.get('pos',{}).get(b,[]) if x in P.at]; _,rk=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); od=[int(j) for j in np.argsort(rk) if ok[j] and np.isfinite(s[j])][:60]; plan,_=core.choose(s,ok,prev,al,np.ones(len(ok),bool)); c['list'][b]=[dict(code=P.codes[j],name=names.get(P.codes[j],P.codes[j]),ind=al[j],rank=int(rk[j])+1,score=round(float(s[j]),4),close=float(P.RAW[k,j]),plan=j in plan,**{f:int(A[f][j]*100) if np.isfinite(A[f][j]) else None for f in fams}) for j in od]
             if not gate: [x.update(plan=False) for x in c['list'][b]]
         st['cohorts'].append(c)
     settle(st,P,tr,cal); st['updated']=now.strftime('%Y-%m-%d %H:%M'); wr(sf,st); wr('names.json',names); wr('market.json',mk); t=report(st,bool(test)); open(f"{HERE}/{'試跑' if test else '紀錄'}.md",'w').write(t); print(t)

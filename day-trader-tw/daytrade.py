@@ -171,7 +171,7 @@ def analyse(doc, code, upto, r, disc, max_loss):
     last = b[seen - 1][3]
     x.update(or_high=hi, or_low=lo, last=last, last_at=hm(seen), lag=5 * (upto - seen), value=sum(q[3] * q[4] for q in b[:seen] if q))
     if k is None: return dict(x, state="今天不再找新的（過了 11:30 沒突破）" if seen >= CUT else "等：還差 %.1f%%" % (100 * (hi / last - 1)) if last < hi else "等：碰到但沒站上")
-    age = 5 * (seen - k - 1); en = b[k][3]
+    age = 5 * (upto - k - 1); en = b[k][3]
     x.update(state="剛觸發" if age < 5 else "已過 %d 分鐘" % age, at=hm(k + 1), k=k, over=round(100 * (last / en - 1), 2), plan=plan(en, hi, lo, r, S.limit_up(row["c"]), disc, max_loss))
     if seen < have or seen >= SLOTS: x["after"] = b[k + 1:]            # 事後看：只有重播過去時才有
     x["D"] = D

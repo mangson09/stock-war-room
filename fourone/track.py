@@ -65,7 +65,7 @@ def run():
         if any(len(R[q])<p*.97 for q,p in zip(('sii','otc'),prev)): raise SystemExit('月營收還不完整，不出名單')
         if not test: [wr(f'rev/{q}-{py-1911}-{pm}.json',R[q]) for q in R]
         mk.update({c:'TW' if q=='sii' else 'TWO' for q in R for c in R[q]})
-    held={c for co in st['cohorts'][-2:] for b in BOOK for c in co.get('pos',{}).get(b,[])+[x['code'] for x in co['list'].get(b,[])]}; todo=sorted(set().union(*R.values()) if want else held); got={}
+    held={c for co in st['cohorts'][-2:] for b in BOOK for c in co.get('pos',{}).get(b,[])+[x['code'] for x in co['list'].get(b,[])]}; todo=sorted(set().union(held,*R.values()) if want else held); got={}
     if todo:
         def one(c):
             try: r=base.yahoo(f'{c}.{mk[c]}'); return c,base.bars(r) if r else {}
@@ -102,7 +102,7 @@ def settle(st,P,tr,cal):
                     for x in keep+[x['code'] for x in lst if x['code'] not in keep and can(x['code'])]:
                         if len(new)<N and ct.get(ind[x],0)<3: new.append(x); ct[ind[x]]=ct.get(ind[x],0)+1
                     c['pos'][b]=new
-                c['open']={**c.get('open',{}),**{x:float(P.RO[e,at(x)]) for x in c['pos'][b] if P.RO[e,at(x)]>0}}
+                c['open']={**c.get('open',{}),**{x:round(float(P.RO[e,at(x)]),2) for x in c['pos'][b] if P.RO[e,at(x)]>0}}
             # 從這批開盤重新估值：前一批的終值 × 換股成本
             v0=last.get('book',{}).get(b,{}).get('end',1.) if q else 1.; w0=last.get('book',{}).get(b,{}).get('endw',{}) if q else {}; new=c['pos'][b]; w={x:1/N for x in new}; cost=sum(max(w.get(x,0)-w0.get(x,0),0)*BUY+max(w0.get(x,0)-w.get(x,0),0)*SELL for x in set(w)|set(w0)); v0*=1-cost; F=core.ffill(P.C) if new else None; stop=c['book'].get(b,{}).get('stop',{}); nav=[]
             base_=lambda x:P.O[e,at(x)] if P.O[e,at(x)]>0 else F[e,at(x)]

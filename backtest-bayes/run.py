@@ -5,7 +5,7 @@ from multiprocessing import Pool
 from numba import njit
 from ind import bayes, exh, rollx
 warnings.simplefilter('ignore')
-PK, SRC, OUT = sys.argv[1:4]; START, HALF, COST = '2023-09-01', '2025-05-01', .0041
+PK, SRC, OUT = sys.argv[1:4] if len(sys.argv) > 3 else ('', os.environ.get('SRC', ''), ''); START, HALF, COST = '2023-09-01', '2025-05-01', .0041
 
 
 @njit(cache=True)

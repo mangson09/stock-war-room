@@ -13,9 +13,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { ref: picks-data, path: pd }
-      - name: 等到 13:57（Yahoo 晚約 20 分鐘）
-        run: |
-          t=$(( $(date -u -d '05:57' +%s) - $(date +%s) )); if [ $t -gt 0 ] && [ $t -lt 2400 ]; then sleep $t; fi
-      - run: node market-fetch/fetch.js pd/market yahoo-close.json.gz
-      - run: gh release create "data-yahoo-close-${{ github.run_id }}" yahoo-close.json.gz --draft --title "Yahoo 收盤行情" --notes "日線與 1 小時線，研究用"
+      - run: node market-fetch/quotes.js
+      - run: gh release create "data-quotes-${{ github.run_id }}" quotes.json --draft --title "盤中報價" --notes "研究用"
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - if: ${{ !contains(github.event.head_commit.message, '[quick]') }}
+        run: node market-fetch/fetch.js pd/market yahoo-close.json.gz
+      - if: ${{ !contains(github.event.head_commit.message, '[quick]') }}
+        run: gh release create "data-yahoo-close-${{ github.run_id }}" yahoo-close.json.gz --draft --title "Yahoo 收盤行情" --notes "日線與 1 小時線，研究用"
         env: { GH_TOKEN: '${{ github.token }}' }

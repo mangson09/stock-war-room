@@ -47,7 +47,7 @@
     <b>買：</b>突破那天收盤價減半天震幅。掛 10 個交易日，沒買到就作廢，不追高。<br>
     <b>下車：</b>買價減 3 天震幅，盤中碰到就賣。<b>目標：</b>買價加 6 天震幅。所以賠 1 塊的機會，換賺 2 塊。<br>
     <b>最久抱 60 個交易日，</b>沒到目標也沒下車就收盤賣。<br>
-    <b>價位寫出去就不再改。</b>只有除權息時，照除息的比例換算。<br>
+    <b>價位寫出去就不再改。</b>只有兩個例外，都是固定算法：開盤比買價還低時，用開盤價買，下車和目標一起往下移同樣的距離；除權息時照比例換算。<br>
     <b>一筆最多賠總資金的 0.25%：</b>每一張單旁邊會寫「最多用總資金的幾 %」，就是這樣算出來的。<br>
     <b>記帳方式：</b>同一天碰到下車和目標，算下車。手續費、交易稅、價差都已扣掉。隔天開盤後才補算出來的單，不列入成績。<br>
     <b>要先知道的事：</b>大約 3 次會有 1 次到目標，連賠十幾次也發生過。成本加倍、或晚一天才買，就輸給同樣風險的大盤。
@@ -85,9 +85,9 @@ async function load() {
 
 // 一張單一行講完。除權息後價位照比例換算（adj）
 function line(o) {
-  const t = o.track || {}, f = t.adj || 1, v = x => W.px(x * f), held = t.status === 'open';
+  const t = o.track || {}, f = t.adj || 1, v = x => W.px(x * f), held = t.status === 'open', q = held ? t : o;
   return `<div class="o"><div class="top"><span>${nm(o)}</span>${held ? `<span class="r">${P(t.ret)}</span>` : `<span class="muted" style="font-size:12px">${W.md(o.date)} 突破</span>`}</div>
-    <div class="plan"><span>${held ? `${v(t.entry)} 買到` : `${v(o.buy)} 買`}</span><i>→</i><span>${v(o.stop)} 下車</span><i>→</i><span>目標 ${v(o.target)}</span></div>
+    <div class="plan"><span>${held ? `${v(t.entry)} 買到` : `${v(o.buy)} 買`}</span><i>→</i><span>${v(q.stop)} 下車</span><i>→</i><span>目標 ${v(q.target)}</span></div>
     <div class="sub">${held ? `第 ${t.day}/60 天・最晚抱到 ${W.md(o.until)}・最近收盤 ${v(t.last)}` : `賠 1 賺 ${((o.target - o.buy) / (o.buy - o.stop)).toFixed(1)}・等到 ${W.md(o.until)}，沒買到就作廢・最多用總資金 ${B.maxPct(o).toFixed(1)}%`}${f !== 1 ? '・價位已照除權息換算' : ''}${o.late ? '・補算，不列入成績' : ''}</div></div>`;
 }
 const list = (L, fn, word) => `<div class="lines">${L.slice(0, TOP).map(fn).join('')}</div>` + (L.length > TOP ? `<details class="more"><summary>看其他 ${L.length - TOP} ${word}</summary><div class="lines">${L.slice(TOP).map(fn).join('')}</div></details>` : '');

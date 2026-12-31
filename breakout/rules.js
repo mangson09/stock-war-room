@@ -1,16 +1,15 @@
 /*
  * 突破拉回單：訊號、掛單、逐日記帳、成績（只負責「算」，網頁和 GitHub 的程式共用這一份）
  * ------------------------------------------------------------
- * 規則＝2026-12-31 回測的「掛單型 K」，參數都沒有改：
- *   唯一的差別：回測在開低買到時，下車和目標會跟著往下移；這裡照 Manson 的要求，價位寫出去就不再改
- *   （用 2019～2026 抽 400 檔、2,325 筆訊號比過：到目標 36.6% → 36.0%，幾乎一樣，沒有比較好看）
+ * 規則＝2026-12-31 回測的「掛單型 K」，一個參數都沒有改：
+ *   （2026-12-31 用 2019～2026 抽 400 檔、2,325 筆訊號逐筆比對，跟回測程式全部對上；正式版另外取到掛得出去的價位）
  *   股票池：20 日平均成交金額 ≥ 2,000 萬、股價 ≥ 10 元、最近 250 個交易日至少成交 200 天
  *   突破：收盤（含息還原）高過前 250 個交易日所有收盤，而且成交股數 ≥ 前 20 天平均的 2 倍
  *   大盤：突破當天，加權「含息報酬指數」要在自己的 200 日均線上，才算買單；不然只記在觀察組
  *   買價＝突破日收盤 − 0.5 × 震幅（震幅＝ATR14，最近 14 天平均一天的高低差），掛 10 個交易日，沒買到就作廢，不追
  *   下車價＝買價 − 3 × 震幅；目標價＝買價 ＋ 6 × 震幅（賺賠比 2:1）；買到後第 60 個交易日還沒到就收盤賣
  * 記帳（全部往不利的方向算）：
- *   最低價碰到買價才算買到，開盤更低就用開盤價；下車和目標在突破當天定死，不跟著實際買價改；同一天碰到下車和目標算下車；買到當天除非是開盤就買到，不算到目標
+ *   最低價碰到買價才算買到，開盤更低就用開盤價，下車和目標一起往下移同樣的距離（只在買到那一刻移一次，之後不再改）；同一天碰到下車和目標算下車；買到當天除非是開盤就買到，不算到目標
  *   跳空跌破用開盤價賣；整天鎖跌停賣不掉就順延。手續費 0.1425%×2、證交稅 0.3%、市價單另扣 0.1% 價差
  * 規則一改，前後的成績就不能混在一起：要改請換 VERSION，重新累積。
  */
@@ -90,9 +89,9 @@
       i = N - 1;
       return { status: 'wait', left: RULE.wait - (N - 1 - i0), adj: g() };
     }
-    const entry = r2(p / k), st = o.stop * k, tg = o.target * k;
+    const entry = r2(p / k), v = p < lim ? levels(entry, o.atr) : o, st = v.stop * k, tg = v.target * k;
     const cost = p * (1 + C.buy + (atOpen ? C.slip : 0)), net = x => r2((x * (1 - C.sell) / cost - 1) * 100);
-    const base = { entryDate: ymd(a.b[e].t), entry };
+    const base = { entryDate: ymd(a.b[e].t), entry, stop: v.stop, target: v.target };
     const end = (status, j, x) => ({ status, ...base, exitDate: ymd(a.b[j].t), exit: r2(x / k), day: j - e + 1, ret: net(x) });
     let sell = false;
     for (i = e; i < N; i++) {
@@ -104,7 +103,7 @@
       if (!first && sell && !dn) return end('time', i, b.o * (1 - C.slip));
       if (!first && b.o <= st * (1 + eps) && !locked) return end('stop', i, b.o * (1 - C.slip));
       if (!first && b.o >= tg * (1 - eps)) return end('target', i, b.o);
-      if (b.l <= st * (1 + eps) && !locked) return end('stop', i, (first ? Math.min(st, p) : st) * (1 - C.slip));      // 開盤就低於下車價：買到馬上賣
+      if (b.l <= st * (1 + eps) && !locked) return end('stop', i, st * (1 - C.slip));
       if (b.h >= tg * (1 - eps) && (atOpen || !first)) return end('target', i, tg);
       if (late) { if (!sell && !dn) return end('time', i, b.c * (1 - C.slip)); sell = true; }
     }

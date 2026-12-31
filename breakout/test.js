@@ -27,11 +27,10 @@ ok('量不到 2 倍、沒有創一年新高、成交金額太小、上市不滿�
 });
 ok('訊號和價位只看當天以前，之後怎麼走都不會變', () => { const a = run([]).od, b = run([[50, 200, 40, 60]]).od; assert.deepEqual(a, b); });
 ok('等成交：價位沒碰到就一直等，第 10 天還沒到就作廢', () => { assert.equal(run(Array(9).fill(up3)).t.status, 'wait'); assert.equal(run(Array(9).fill(up3)).t.left, 1); assert.equal(run(Array(10).fill(up3)).t.status, 'nofill'); assert.equal(run([...Array(9).fill(up3), dip]).t.status, 'open'); assert.equal(run([...Array(10).fill(up3), dip]).t.status, 'nofill'); });
-ok('盤中碰到用掛的價買；開盤更低用開盤價買，下車和目標不改', () => { assert.equal(run([dip]).t.entry, 98); const x = run([[95, 99, 94, 96]]); assert.equal(x.t.entry, 95); assert.deepEqual([x.od.stop, x.od.target], [86, 122]); });
+ok('盤中碰到用掛的價買；開盤更低用開盤價買，下車和目標一起移同樣距離', () => { assert.equal(run([dip]).t.entry, 98); const x = run([[95, 99, 94, 96]]); assert.deepEqual([x.t.entry, x.t.stop, x.t.target], [95, 83, 119]); assert.deepEqual([x.od.stop, x.od.target], [86, 122]); const y = run([dip]).t; assert.deepEqual([y.stop, y.target], [86, 122]); });
 ok('到目標：扣成本後的報酬正確', () => { const t = run([dip, [100, 123, 99, 120]]).t; assert.equal(t.status, 'target'); assert.equal(t.exit, 122); assert.equal(t.ret, 23.76); assert.equal(t.day, 2); });
 ok('買到當天碰到目標不算；同一天兩個都碰到算下車', () => { assert.equal(run([[99, 123, 97, 110]]).t.status, 'open'); assert.equal(run([dip, [100, 123, 85, 100]]).t.status, 'stop'); });
 ok('跌到下車價就賣；跳空跌破用開盤價，賠得更多', () => { const a = run([dip, [95, 96, 85, 90]]).t, b = run([dip, [82, 84, 80, 83]]).t; assert.equal(a.status, 'stop'); assert(a.ret < -12 && a.ret > -13.5); assert.equal(b.exit, 81.92); assert(b.ret < a.ret); });
-ok('買進當天開盤就低於下車價：算買到馬上賠出去，不會變成賺', () => { const t = run([[85, 86, 84, 85]]).t; assert.equal(t.status, 'stop'); assert(t.ret < 0); });
 ok('整天鎖跌停賣不掉，順延到隔天', () => { const t = run([dip, [89.2, 89.3, 89.1, 89.1], [80.2, 80.2, 80.2, 80.2], [78, 80, 77, 79]]).t; assert.equal(t.status, 'stop'); assert.equal(t.exitDate, R.ymd(cal[D + 4])); });
 ok('抱滿 60 天沒到目標就收盤賣', () => { const q = Array(60).fill([99, 101, 97, 99]); assert.equal(run(q.slice(0, 59)).t.status, 'open'); const t = run(q).t; assert.equal(t.status, 'time'); assert.equal(t.day, 60); });
 ok('除息不會被當成跌破，畫面另外給換算後的價位', () => {

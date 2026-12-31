@@ -4,10 +4,12 @@ const { viaProxy } = require('../swing/scan.js');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36' };
 const sleep = ms => new Promise(r => setTimeout(r, ms)), num = s => { const t = String(s == null ? '' : s).replace(/[,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? +t : null; };
 
+// 說明用的資料不是必要的：最多等 45 秒，拿不到就留空，不要拖住記帳
+const quick = u => { let t; return Promise.race([viaProxy(u), new Promise((_, no) => { t = setTimeout(() => no(new Error('等太久')), 45000); })]).finally(() => clearTimeout(t)); };
 async function peTable() {
   const out = {};
   for (const [u, c, p] of [['https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 'Code', 'PEratio'], ['https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', 'SecuritiesCompanyCode', 'PriceEarningRatio']])
-    try { for (const r of await viaProxy(u)) out[String(r[c]).trim()] = num(r[p]) > 0 ? num(r[p]) : 0; } catch (e) { console.log('本益比抓不到', c); }
+    try { for (const r of await quick(u)) out[String(r[c]).trim()] = num(r[p]) > 0 ? num(r[p]) : 0; } catch (e) { console.log('本益比抓不到', c); }
   return out;
 }
 // 跟回測一樣：每月 10 日起才算知道上個月的營收
@@ -59,7 +61,7 @@ async function industries() {
   const out = {};
   for (const [u, c, k] of [['https://openapi.twse.com.tw/v1/opendata/t187ap03_L', '公司代號', '產業別'], ['https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O', 'SecuritiesCompanyCode', 'SecuritiesIndustryCode']]) {
     let n = 0;
-    try { for (const r of await viaProxy(u)) { const v = INDUSTRY[String(r[k]).trim().padStart(2, '0')]; if (v) { out[String(r[c]).trim()] = v; n++; } } } catch (e) { /* 下面會印 */ }
+    try { for (const r of await quick(u)) { const v = INDUSTRY[String(r[k]).trim().padStart(2, '0')]; if (v) { out[String(r[c]).trim()] = v; n++; } } } catch (e) { /* 下面會印 */ }
     console.log('產業別', c, n, '檔'); if (n < 500) return null;      // 兩邊都要完整才用，不跟舊分類混著比
   }
   return out;

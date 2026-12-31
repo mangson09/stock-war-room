@@ -157,5 +157,5 @@ async function main() {
   for (const g of [true, false]) { const s = R.stats(db.orders.filter(o => o.gate === g)); console.log(g ? '買單' : '觀察組', JSON.stringify(s)); }
 }
 
-if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });
 module.exports = { update, nthDay, holidaysOf, dump, KEEP };

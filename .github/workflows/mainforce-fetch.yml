@@ -1,0 +1,19 @@
+name: 抓每週融資餘額（研究用）
+on:
+  push:
+    branches: [claude/project-thread-a36xe6]
+    paths: [mainforce/fetch.js, mainforce/weeks.json]
+permissions: {contents: write}
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: {fail-fast: false, matrix: {k: [0, 1, 2, 3]}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: node mainforce/fetch.js ${{ matrix.k }}
+      - name: 存成草稿版本（不公開）
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          tar -C mainforce -cf margin-week-${{ matrix.k }}.tar out && sha256sum margin-week-${{ matrix.k }}.tar
+          gh release create "data-margin-week-${{ matrix.k }}-${{ github.run_id }}" --draft --title "每週融資餘額 ${{ matrix.k }}（不公開）" --notes "證交所 MI_MARGN，每週最後交易日" margin-week-${{ matrix.k }}.tar

@@ -98,7 +98,7 @@ function update(db, stocks, M, tr, now, { demo = 0, holidays = [] } = {}) {
       console.log(d, why, '這次先不算'); db.pending = { date: d, why }; break;
     }
     delete db.pending;
-    const late = now >= nextOpen(t), L = [];
+    const late = !demo && now >= nextOpen(t), L = [];
     for (const { s, bars, a } of A.values()) {
       const sig = R.signal(a, i);
       if (!sig || busy(s.code, d, g.on)) continue;

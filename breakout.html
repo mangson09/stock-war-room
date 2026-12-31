@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>突破拉回單 · 股市戰情室</title>
+<link rel="stylesheet" href="war.css">
+<style>
+  .lines { background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
+  .o { padding: 11px 14px; border-bottom: 1px solid var(--border); }
+  .o:last-child { border-bottom: 0; }
+  .o .top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .o .plan { font-size: 17px; font-weight: 700; margin: 4px 0 2px; line-height: 1.5; }
+  .o .plan span { white-space: nowrap; }
+  .o .plan i { font-style: normal; color: var(--text3); font-weight: 400; margin: 0 4px; }
+  .o .sub { color: var(--text2); font-size: 12.5px; line-height: 1.6; }
+  .o .r { font-family: var(--mono); white-space: nowrap; }
+  .more { margin-top: 8px; font-size: 13px; }
+  .more summary { cursor: pointer; color: var(--text2); padding: 6px 2px; }
+  .fold { margin-top: 14px; border: 1px solid var(--border2); border-radius: 8px; padding: 0 14px; }
+  .fold summary { cursor: pointer; padding: 12px 0; font-size: 14px; }
+  .fold[open] { padding-bottom: 14px; }
+  .fold .notice { margin-top: 0; }
+  td.l, th.l { text-align: left; }
+</style>
+</head>
+<body>
+<header>
+  <div class="container header-inner">
+    <div class="logo"><span class="logo-badge">紙上</span><h1>突破拉回單</h1></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <span id="war-nav"></span>
+      <button class="btn" onclick="load()">↻ 更新</button>
+    </div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="notice warn">⚠️ <b>這一頁是紙上記帳，不是買進建議。</b>過去的成績贏過隨機選股，但承擔同樣風險，賺得比大盤少一點（2019～2026 一年 10.3%，大盤 11.4%）。買賣決定和風險由你自己負責。</div>
+  <div id="status"></div>
+  <div id="app"></div>
+
+  <details class="fold"><summary>📖 規則 <span class="muted">（固定不變；要改就重新累積成績）</span></summary>
+  <div class="notice">
+    <b>什麼時候開單：</b>收盤價創一年新高，成交量是前 20 天平均的 2 倍以上，而且大盤站在 200 日均線（最近 200 個交易日的平均）上面。<br>
+    <b>一天震幅：</b>最近 14 天平均一天的高低差。<br>
+    <b>買：</b>突破那天收盤價減半天震幅。掛 10 個交易日，沒買到就作廢，不追高。<br>
+    <b>下車：</b>買價減 3 天震幅，盤中碰到就賣。<b>目標：</b>買價加 6 天震幅。所以賠 1 塊的機會，換賺 2 塊。<br>
+    <b>最久抱 60 個交易日，</b>沒到目標也沒下車就收盤賣。<br>
+    <b>價位寫出去就不再改。</b>只有除權息時，照除息的比例換算。<br>
+    <b>一筆最多賠總資金的 0.25%：</b>每一張單旁邊會寫「最多用總資金的幾 %」，就是這樣算出來的。<br>
+    <b>記帳方式：</b>同一天碰到下車和目標，算下車。手續費、交易稅、價差都已扣掉。隔天開盤後才補算出來的單，不列入成績。<br>
+    <b>要先知道的事：</b>大約 3 次會有 1 次到目標，連賠十幾次也發生過。成本加倍、或晚一天才買，就輸給同樣風險的大盤。
+  </div>
+  </details>
+</div>
+<div class="footer">⚠️ 僅供參考，買賣決定和風險由你自己承擔<br>股市戰情室 · 突破拉回單 · 資料：Yahoo Finance 日線、證交所含息報酬指數（交易日收盤後更新）</div>
+
+<script src="states.js"></script>
+<script src="war.js"></script>
+<script src="tt.js"></script>
+<script src="breakout/rules.js"></script>
+<script>
+const $ = id => document.getElementById(id), W = WAR, B = BREAKOUT, TOP = 5;
+const P = (v, d = 1) => `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${W.pct(v, d)}</span>`;
+const nm = o => `<b>${W.esc(o.name)}</b> <span class="code">${W.esc(o.code)}${o.mkt === 'otc' ? ' 上櫃' : ''}</span>`;
+const END = { target: '🎯 到目標', stop: '🛑 下車', time: '⏰ 滿 60 天', nofill: '沒買到，作廢', check: '⚠️ 價格要人工核對' };
+const h2 = (t, sub) => `<h2>${t} <span class="sub">${sub || ''}</span></h2>`;
+const box = ([k, v, x]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${x || ''}</div></div>`;
+let DB = null;
+
+async function load() {
+  $('status').innerHTML = DB ? '' : '<div class="muted" style="margin-top:14px">讀取中…</div>';
+  try {
+    const r = await fetch('breakout/latest.json?t=' + Math.floor(Date.now() / 60000), { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    if (r.status === 404) { $('status').innerHTML = '<div class="notice">還沒有紀錄。啟用後的第一個交易日收盤，就會開始記。</div>'; return; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (!Array.isArray(j.days) || !Array.isArray(j.orders)) throw new Error('內容不完整');
+    DB = j; $('status').innerHTML = ''; render();
+  } catch (e) {
+    $('status').innerHTML = `<div class="notice err">讀不到紀錄（${W.esc(e.name === 'TimeoutError' ? '等太久沒回應' : e.message)}）。請過幾分鐘再按「↻ 更新」。${DB ? '下面是上次讀到的資料。' : ''}</div>`;
+  }
+}
+
+// 一張單一行講完。除權息後價位照比例換算（adj）
+function line(o) {
+  const t = o.track || {}, f = t.adj || 1, v = x => W.px(x * f), held = t.status === 'open';
+  return `<div class="o"><div class="top"><span>${nm(o)}</span>${held ? `<span class="r">${P(t.ret)}</span>` : `<span class="muted" style="font-size:12px">${W.md(o.date)} 突破</span>`}</div>
+    <div class="plan"><span>${held ? `${v(t.entry)} 買到` : `${v(o.buy)} 買`}</span><i>→</i><span>${v(o.stop)} 下車</span><i>→</i><span>目標 ${v(o.target)}</span></div>
+    <div class="sub">${held ? `第 ${t.day}/60 天・最晚抱到 ${W.md(o.until)}・最近收盤 ${v(t.last)}` : `賠 1 賺 ${((o.target - o.buy) / (o.buy - o.stop)).toFixed(1)}・等到 ${W.md(o.until)}，沒買到就作廢・最多用總資金 ${B.maxPct(o).toFixed(1)}%`}${f !== 1 ? '・價位已照除權息換算' : ''}${o.late ? '・補算，不列入成績' : ''}</div></div>`;
+}
+const list = (L, fn, word) => `<div class="lines">${L.slice(0, TOP).map(fn).join('')}</div>` + (L.length > TOP ? `<details class="more"><summary>看其他 ${L.length - TOP} ${word}</summary><div class="lines">${L.slice(TOP).map(fn).join('')}</div></details>` : '');
+
+function results(O, s) {
+  const has = s.n > 0, H = B.HIST;
+  return '<div class="stats">' + [
+    ['到目標的比率', has ? s.hit.toFixed(0) + '%' : '-', `過去要 ${H[0].need.toFixed(0)}% 才打平`],
+    ['平均每筆', has ? P(s.avg) : '-', '已扣成本'],
+    ['結束的單', s.n + ' 筆', has ? `到目標 ${s.target}・下車 ${s.stop}・滿 60 天 ${s.time}` : '還沒有結束的單'],
+    ['沒買到', s.nofill + ' 筆', '不算進比率'],
+  ].map(box).join('') + '</div>';
+}
+function table(L) {
+  return `<div class="table-wrap" style="margin-top:8px"><table><tr><th>突破日</th><th class="l">股票</th><th>買到</th><th>賣掉</th><th class="l">結果</th><th>天數</th><th>報酬</th></tr>${L.map(o => {
+    const t = o.track, d = ['target', 'stop', 'time'].includes(t.status);
+    return `<tr><td>${W.md(o.date)}</td><td class="l">${nm(o)}</td><td>${t.entry ? W.px(t.entry) : '-'}</td><td>${d ? W.px(t.exit) : '-'}</td><td class="l">${END[t.status] || '還抱著'}${o.late ? '（補算）' : ''}</td><td>${t.day || '-'}</td><td>${t.ret != null ? P(t.ret) : '-'}</td></tr>`;
+  }).join('')}</table></div>`;
+}
+
+function render() {
+  const day = DB.days.filter(d => !d.skipped).pop(), m = day && day.market, real = DB.orders.filter(o => o.gate), watch = DB.orders.filter(o => !o.gate), st = (L, s) => L.filter(o => o.track && o.track.status === s);
+  const newest = L => L.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.volX - a.volX));
+  let h = '';
+  if (DB.pending) h += `<div class="notice warn">⏳ ${W.md(DB.pending.date)} 還沒算：${W.esc(DB.pending.why)}。下面是前一次的結果，不能當成今天的。</div>`;
+  if (!day) { $('app').innerHTML = h + '<div class="notice">還沒有紀錄。啟用後的第一個交易日收盤，就會開始記。</div>'; return; }
+  const old = Date.now() - Date.parse(day.date + 'T00:00:00+08:00') > 5 * 864e5;
+  if (old) h += `<div class="notice err">最新資料是 ${W.md(day.date)}，已經超過 5 天。如果不是連假，就是更新出問題，先不要用。</div>`;
+  h += m.on
+    ? `<div class="regime go"><div class="big">大盤過關，可以開紙上買單</div><div class="meta">${W.md(day.date)} 收盤 ${W.idx(m.close)}，站在 200 日均線上面（跌破大約 ${m.need.toLocaleString('en-US')} 就停止開新單）</div></div>`
+    : `<div class="regime stop"><div class="big">今天不買</div><div class="meta">大盤還在 200 日均線下面，所以不開買單，只列觀察。<br>${W.md(day.date)} 收盤 ${W.idx(m.close)}，大約要站上 <b>${m.need.toLocaleString('en-US')}</b> 才開始（還差 ${Math.abs((m.need / m.close - 1) * 100).toFixed(1)}%，均線每天會動）</div></div>`;
+
+  const today = newest(real.filter(o => o.date === day.date && st([o], 'wait').length)), wait = newest(st(real, 'wait').filter(o => o.date !== day.date)), open = newest(st(real, 'open')), chk = st(real, 'check');
+  if (m.on) h += h2('🧾 今天的新單', `${W.md(day.date)} 突破・${today.length} 檔・量放大越多排越前面`) + (today.length ? list(today, line, '檔') : '<div class="muted">今天沒有股票符合。</div>');
+  else {
+    const w = newest(watch.filter(o => o.date === day.date));
+    h += h2('👀 今天突破、只觀察', `${W.md(day.date)}・${w.length} 檔`) + (w.length ? list(w, o => `<div class="o"><div class="top"><span>${nm(o)}</span><span class="r">收 ${W.px(o.close)}</span></div><div class="sub">創一年新高，量是平常的 ${o.volX.toFixed(1)} 倍。大盤沒過關，不給買價；之後大盤過關也不會補開這張單。</div></div>`, '檔') : '<div class="muted">今天沒有股票突破。</div>');
+  }
+  if (wait.length) h += h2('⏳ 等拉回到買價', `${wait.length} 檔`) + list(wait, line, '檔');
+  if (open.length) h += h2('📌 紙上抱著', `${open.length} 檔・到最近收盤，已扣成本`) + list(open, line, '檔');
+  if (chk.length) h += h2('⚠️ 要人工核對', `${chk.length} 檔`) + `<div class="lines">${chk.map(o => `<div class="o">${nm(o)}<div class="sub">${W.esc(o.track.why)}</div></div>`).join('')}</div>`;
+
+  const s = B.stats(real), end = real.filter(o => o.track && END[o.track.status] && o.track.status !== 'check').sort((a, b) => ((a.track.exitDate || a.track.endDate) < (b.track.exitDate || b.track.endDate) ? 1 : -1));
+  h += h2('📊 紙上成績', `從 ${DB.start.replace(/-/g, '/')} 開始・${s.n < 100 ? `結束 ${s.n} 筆，滿 100 筆以前先不要下結論` : `結束 ${s.n} 筆`}`) + results(real, s);
+  h += `<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.7">過去回測：${B.HIST.map(x => `${x.label} 到目標 ${x.hit}%（要 ${x.need}% 才打平），平均每筆 ${W.pct(x.avg, 2)}`).join('；')}。</div>`;
+  if (end.length) h += `<details class="more"><summary>看全部 ${end.length} 筆結束的單（賺的賠的都列，不刪除）</summary>${table(end)}</details>`;
+  const ws = B.stats(watch);
+  if (watch.length) h += `<details class="more"><summary>大盤沒過關時的突破，如果照樣買會怎樣？（對照用，${watch.length} 檔）</summary>${results(watch, ws)}${table(newest(watch.filter(o => o.track && o.track.status !== 'wait')))}</details>`;
+  h += `<div class="muted" style="font-size:12px;margin-top:14px">資料更新 ${new Date(Date.parse(DB.updated) + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ')}</div>`;
+  $('app').innerHTML = h;
+}
+document.addEventListener('DOMContentLoaded', load);
+</script>
+</body>
+</html>

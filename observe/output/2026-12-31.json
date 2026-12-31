@@ -1513,18 +1513,203 @@
      "noBar": 36
     }
    }
+  },
+  {
+   "plan": "15:10",
+   "at": "15:10:00",
+   "tse": {
+    "ask": "15:10:00",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-31 05:20:44",
+    "done": "15:10:01",
+    "rows": 1406,
+    "n": 1095,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 6,
+    "elig": 486,
+    "lowVol": 577,
+    "lowPx": 26,
+    "dates": {
+     "2026-12-30": 1095
+    },
+    "st": "old",
+    "why": [
+     "還是舊日期"
+    ],
+    "base": 1095
+   },
+   "otc": {
+    "ask": "15:10:00",
+    "tries": 3,
+    "http": 525,
+    "lastMod": "2026-12-31 14:00:06",
+    "err": "HTTP 525",
+    "done": "15:11:24",
+    "st": "unknown"
+   },
+   "tseWeb": {
+    "ask": "15:10:01",
+    "tries": 1,
+    "http": 200,
+    "done": "15:10:03",
+    "rows": 1406,
+    "n": 1095,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 0,
+    "elig": 501,
+    "lowVol": 563,
+    "lowPx": 31,
+    "dates": {
+     "2026-12-31": 1095
+    },
+    "st": "full",
+    "why": [],
+    "base": 1095,
+    "vsLast": {
+     "add": 0,
+     "gone": 0,
+     "chg": 0,
+     "chgClose": 0
+    }
+   },
+   "otcWeb": {
+    "ask": "15:11:24",
+    "tries": 2,
+    "http": 200,
+    "err": "逾時",
+    "done": "15:12:26",
+    "st": "unknown"
+   },
+   "halt": {
+    "ask": "15:10:01",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-31 05:23:02",
+    "done": "15:10:01",
+    "rows": 27
+   },
+   "listsDone": "15:12:26",
+   "scan": {
+    "start": "15:12:26",
+    "end": "15:12:36",
+    "secs": 11,
+    "exit": 0,
+    "req": {
+     "query1.finance.yahoo.com": {
+      "req": 722,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 199,
+      "maxBodyMs": 0
+     },
+     "openapi.twse.com.tw": {
+      "req": 1,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 1729,
+      "maxBodyMs": 1992
+     },
+     "www.tpex.org.tw": {
+      "req": 1,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 244,
+      "maxBodyMs": 547
+     }
+    },
+    "idxDate": "2026-12-31",
+    "mk": {
+     "tse": {
+      "date": "2026-12-30",
+      "n": 1095,
+      "want": 487,
+      "fetched": 485,
+      "fresh": 485
+     },
+     "otc": {
+      "date": "2026-12-30",
+      "n": 904,
+      "want": 234,
+      "fetched": 234,
+      "fresh": 234
+     }
+    },
+    "gaps": [
+     "上市清單有 6 檔的成交量或收盤價看不懂",
+     "上市清單是 12/30 的，不是 12/31 的，待核",
+     "上櫃清單是 12/30 的，不是 12/31 的，待核"
+    ]
+   },
+   "index": {
+    "date": "2026-12-31",
+    "hasClose": true,
+    "lastTick": "13:33:15"
+   },
+   "end": "15:12:36",
+   "req": {
+    "openapi.twse.com.tw": {
+     "req": 2,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 1196,
+     "maxBodyMs": 1458
+    },
+    "www.tpex.org.tw": {
+     "req": 5,
+     "retry": 3,
+     "fail": {
+      "內容看不懂": 3,
+      "HTTP 525": 1,
+      "TimeoutError": 1
+     },
+     "maxMs": 30003,
+     "maxBodyMs": 20101
+    },
+    "www.twse.com.tw": {
+     "req": 1,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 1605,
+     "maxBodyMs": 1921
+    }
+   },
+   "bars": {
+    "tse": {
+     "cmp": 452,
+     "sameDay": 452,
+     "closeOk": 452,
+     "volOk": 451,
+     "noBar": 49
+    },
+    "otc": {
+     "cmp": 216,
+     "sameDay": 216,
+     "closeOk": 216,
+     "volOk": 215,
+     "noBar": 36
+    }
+   }
   }
  ],
  "summary": {
   "tseFull": {
-   "from": "15:05:00",
+   "from": "15:10:00",
    "to": null,
    "unknownBetween": []
   },
   "otcFull": {
    "from": "15:05:00",
    "to": null,
-   "unknownBetween": []
+   "unknownBetween": [
+    "15:10:00"
+   ]
   },
   "tseWebFull": {
    "from": null,
@@ -1539,7 +1724,9 @@
   "bothFull": {
    "from": "15:05:00",
    "to": null,
-   "unknownBetween": []
+   "unknownBetween": [
+    "15:10:00"
+   ]
   },
   "barsFinal": {
    "from": null,
@@ -1549,17 +1736,17 @@
    ]
   },
   "scanNoGap": {
-   "from": "15:05:00",
+   "from": "15:10:00",
    "to": null,
    "unknownBetween": []
   },
   "scanNoGapButBlank": {
-   "from": "15:05:00",
+   "from": "15:10:00",
    "to": null,
    "unknownBetween": []
   },
   "ref": {
-   "tseWeb": "15:05:00",
+   "tseWeb": "15:10:00",
    "otcWeb": "15:00:00"
   },
   "scanSecs": [
@@ -1569,9 +1756,10 @@
    220,
    150,
    26,
-   10
+   10,
+   11
   ],
-  "done": 7,
+  "done": 8,
   "planned": 17
  }
 }

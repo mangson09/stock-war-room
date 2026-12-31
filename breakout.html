@@ -93,7 +93,7 @@ const hot = o => !!(o.why && o.why.hot.hot);
 function why(o) {
   if (!o.why) return '';
   const L = CX.words(o.why), N = (o.news || []).filter(n => /^https:\/\//.test(n.u));
-  return `<ul class="why">${L.map(x => `<li>${x.ok == null ? '❔' : x.ok ? '✅' : x.k === 'hot' ? '🔥' : '➖'} ${W.esc(x.t)}</li>`).join('')}${o.news ? (N.length ? N.map(n => `<li>📰 ${W.md(n.d)} <a href="${W.esc(n.u)}" target="_blank" rel="noopener noreferrer">${W.esc(n.t)}</a></li>`).join('') : '<li>📰 最近 7 天沒找到標題提到它的新聞，看不出題材</li>') : ''}</ul>`;
+  return `<ul class="why">${L.map(x => `<li>${x.ok == null ? '❔' : x.ok ? '✅' : x.k === 'hot' ? '🔥' : '➖'} ${W.esc(x.t)}</li>`).join('')}${o.news ? (N.length ? N.map(n => `<li>📰 ${W.md(n.d)} <a href="${W.esc(n.u)}" target="_blank" rel="noopener noreferrer">${W.esc(n.t)}</a></li>`).join('') : '<li>📰 最近 14 天沒找到標題提到它的新聞，看不出題材</li>') : ''}</ul>`;
 }
 // 過熱的收在下面，不混在前面的名單
 function split(L, fn) {

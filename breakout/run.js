@@ -147,8 +147,13 @@ async function main() {
   let rev = fs.existsSync(rf) ? JSON.parse(fs.readFileSync(rf, 'utf8')) : {};
   const miss = months.filter(m => Object.keys(rev[m] || {}).length < 1500);
   if (miss.length) { rev = { ...rev, ...await F.revenue(miss) }; for (const m of Object.keys(rev)) if (!months.includes(m)) delete rev[m]; fs.writeFileSync(rf, JSON.stringify(rev)); }
+  // 產業別很少變，櫃買那邊又常要等好幾分鐘：30 天抓一次
+  const nf = path.join(DATA, 'industry.json'), saved = fs.existsSync(nf) ? JSON.parse(fs.readFileSync(nf, 'utf8')) : null;
+  let ind = saved && saved.map;
+  if (!saved || now - Date.parse(saved.at) > 30 * DAY) { const m = await F.industries(); if (m) { ind = m; fs.writeFileSync(nf, JSON.stringify({ at: new Date(now).toISOString(), map: m })); } }
+  ind = ind || IND;
   const facts = code => ({ pe: pe[code], yoy: F.yoy3(rev, months, code) });
-  db = update(db, got, M, tr, now, { demo: DEMO, holidays, facts, ind: (await F.industries()) || IND });
+  db = update(db, got, M, tr, now, { demo: DEMO, holidays, facts, ind });
   // 題材只附新聞標題、來源連結、日期，給人自己判斷
   let bad = 0;
   await pool(db.orders.filter(o => o.date === db.lastDate && !o.news), 3, async o => { try { o.news = await F.news(o); } catch (e) { bad++; } });

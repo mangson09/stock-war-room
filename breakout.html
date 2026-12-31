@@ -124,7 +124,7 @@ function render() {
   if (m.on) h += h2('🧾 今天的新單', `${W.md(day.date)} 突破・${today.length} 檔・量放大越多排越前面`) + (today.length ? list(today, line, '檔') : '<div class="muted">今天沒有股票符合。</div>');
   else {
     const w = newest(watch.filter(o => o.date === day.date));
-    h += h2('👀 今天突破、只觀察', `${W.md(day.date)}・${w.length} 檔`) + (w.length ? list(w, o => `<div class="o"><div class="top"><span>${nm(o)}</span><span class="r">收 ${W.px(o.close)}</span></div><div class="sub">創一年新高，量是平常的 ${o.volX.toFixed(1)} 倍。大盤沒過關，不給買價；之後大盤過關也不會補開這張單。</div></div>`, '檔') : '<div class="muted">今天沒有股票突破。</div>');
+    h += h2('👀 今天突破、只觀察', `${W.md(day.date)}・${w.length} 檔`) + (w.length ? list(w, o => `<div class="o"><div class="top"><span>${nm(o)}</span><span class="r">收 ${W.px(o.close)}</span></div><div class="sub">創一年新高，量是平常的 ${o.volX.toFixed(1)} 倍</div></div>`, '檔') + '<div class="muted" style="font-size:12px;margin-top:6px">大盤沒過關，所以不給買價。之後大盤過關，也不會補開這幾張單。</div>' : '<div class="muted">今天沒有股票突破。</div>');
   }
   if (wait.length) h += h2('⏳ 等拉回到買價', `${wait.length} 檔`) + list(wait, line, '檔');
   if (open.length) h += h2('📌 紙上抱著', `${open.length} 檔・到最近收盤，已扣成本`) + list(open, line, '檔');

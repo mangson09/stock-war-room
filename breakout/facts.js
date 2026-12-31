@@ -50,6 +50,18 @@ function parseNews(xml, name, day) {
 async function news(o) {
   const r = await fetch(`https://tw.stock.yahoo.com/rss?s=${o.code}.${o.mkt === 'otc' ? 'TWO' : 'TW'}`, { headers: UA, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('HTTP ' + r.status);
-  return parseNews(await r.text(), o.name, o.date);
+  const x = await r.text(); console.log('新聞', o.code, (x.match(/<item>/g) || []).length, '則', [...x.matchAll(/<title>([\s\S]*?)<\/title>[\s\S]*?<pubDate>([^<]*)/g)].slice(1, 4).map(m => m[1].slice(0, 40) + ' ' + m[2]).join(' ｜ '));
+  return parseNews(x, o.name, o.date);
 }
-module.exports = { peTable, revMonths, parseRev, revenue, yoy3, parseNews, news };
+// 官方產業別（代號 → 產業名）。抓不到就用 industry.json 的舊分類
+const INDUSTRY = { '01': '水泥', '02': '食品', '03': '塑膠', '04': '紡織', '05': '電機機械', '06': '電器電纜', '08': '玻璃陶瓷', '09': '造紙', 10: '鋼鐵', 11: '橡膠', 12: '汽車', 14: '建材營造', 15: '航運', 16: '觀光餐旅', 17: '金融保險', 18: '貿易百貨', 21: '化學', 22: '生技醫療', 23: '油電燃氣', 24: '半導體', 25: '電腦及週邊', 26: '光電', 27: '通信網路', 28: '電子零組件', 29: '電子通路', 30: '資訊服務', 31: '其他電子', 32: '文化創意', 33: '農業科技', 34: '電子商務', 35: '綠能環保', 36: '數位雲端', 37: '運動休閒', 38: '居家生活' };
+async function industries() {
+  const out = {};
+  for (const [u, c, k] of [['https://openapi.twse.com.tw/v1/opendata/t187ap03_L', '公司代號', '產業別'], ['https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O', 'SecuritiesCompanyCode', 'SecuritiesIndustryCode']]) {
+    let n = 0;
+    try { for (const r of await viaProxy(u)) { const v = INDUSTRY[String(r[k]).trim().padStart(2, '0')]; if (v) { out[String(r[c]).trim()] = v; n++; } } } catch (e) { /* 下面會印 */ }
+    console.log('產業別', c, n, '檔'); if (n < 500) return null;      // 兩邊都要完整才用，不跟舊分類混著比
+  }
+  return out;
+}
+module.exports = { industries, peTable, revMonths, parseRev, revenue, yoy3, parseNews, news };

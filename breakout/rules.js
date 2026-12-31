@@ -40,11 +40,15 @@
     return { b, cf, n, val, sh };
   }
 
+  // 股票池：流動性、股價、上市夠久
+  function inPool(a, i) {
+    const x = a.b[i], R = RULE;
+    return !!x && i >= R.look && x.raw >= R.minPrice && (a.val[i + 1] - a.val[i - 19]) / 20 >= R.minValue && a.n[i + 1] - a.n[i + 1 - R.look] >= R.minDays;
+  }
   // 第 i 天收盤後有沒有突破訊號。只看第 i 天以前的資料
   function signal(a, i) {
     const x = a.b[i], R = RULE;
-    if (!x || i < R.look || x.raw < R.minPrice) return null;
-    if ((a.val[i + 1] - a.val[i - 19]) / 20 < R.minValue || a.n[i + 1] - a.n[i + 1 - R.look] < R.minDays) return null;
+    if (!inPool(a, i)) return null;
     const avg = (a.sh[i] - a.sh[i - R.volDays]) / R.volDays, volX = avg > 0 ? x.val / x.raw / avg : 0;
     if (!(volX >= R.volX)) return null;
     for (let k = i - R.look; k < i; k++) if (!(x.c > a.cf[k])) return null;      // 前 250 天有缺（上市不滿一年）也不算
@@ -134,7 +138,7 @@
   // 一筆最多賠總資金 0.25% 時，這檔最多用總資金的幾 %（只跟下車距離有關，不需要知道資金多少）
   const maxPct = o => Math.min(10, RULE.risk / (1 - o.stop / o.buy));
 
-  const api = { VERSION, RULE, HIST, ymd, DAY, align, signal, order, track, gate, stats, maxPct, levels };
+  const api = { VERSION, RULE, HIST, ymd, DAY, align, inPool, signal, order, track, gate, stats, maxPct, levels };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BREAKOUT = api;
 })(typeof window !== 'undefined' ? window : this);

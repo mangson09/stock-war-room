@@ -1,0 +1,55 @@
+/* 體質和新聞的資料來源：本益比（證交所、櫃買）、月營收（公開資訊觀測站）、個股新聞（Yahoo 股市 RSS）。抓不到就留空，不猜 */
+'use strict';
+const { viaProxy } = require('../swing/scan.js');
+const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36' };
+const sleep = ms => new Promise(r => setTimeout(r, ms)), num = s => { const t = String(s == null ? '' : s).replace(/[,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? +t : null; };
+
+async function peTable() {
+  const out = {};
+  for (const [u, c, p] of [['https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 'Code', 'PEratio'], ['https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', 'SecuritiesCompanyCode', 'PriceEarningRatio']])
+    try { for (const r of await viaProxy(u)) out[String(r[c]).trim()] = num(r[p]) > 0 ? num(r[p]) : 0; } catch (e) { console.log('本益比抓不到', c); }
+  return out;
+}
+// 跟回測一樣：每月 10 日起才算知道上個月的營收
+function revMonths(day) { let [y, m, d] = day.split('-').map(Number); m -= d >= 10 ? 1 : 2; const L = []; for (let k = 0; k < 3; k++) { let mm = m - k, yy = y; while (mm < 1) { mm += 12; yy--; } L.push(`${yy}-${String(mm).padStart(2, '0')}`); } return L; }
+function parseRev(html) {
+  const o = {};
+  for (const row of html.split(/<tr[\s>]/i).slice(1)) {
+    const c = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)(?=<\/?t[dhr][\s>]|<\/table|$)/gi)].map(x => x[1].replace(/<[^>]+>/g, '').replace(/\s+|&nbsp;/g, ''));
+    if (c.length >= 7 && /^\d{4}$/.test(c[0]) && num(c[2]) != null) o[c[0]] = [num(c[2]), num(c[4])];      // 當月、去年同月（千元）
+  }
+  return o;
+}
+async function revenue(months) {
+  const R = {};
+  for (const ym of months) {
+    const [y, m] = ym.split('-').map(Number); R[ym] = {};
+    for (const mk of ['sii', 'otc']) for (const k of [0, 1])
+      try {
+        const r = await fetch(`https://mopsov.twse.com.tw/nas/t21/${mk}/t21sc03_${y - 1911}_${m}_${k}.html`, { headers: UA, signal: AbortSignal.timeout(30000) });
+        if (r.ok) Object.assign(R[ym], parseRev(new TextDecoder('big5').decode(await r.arrayBuffer())));
+        else console.log('營收', ym, mk, k, r.status);
+        await sleep(1200);
+      } catch (e) { console.log('營收抓不到', ym, mk, k); }
+  }
+  return R;
+}
+function yoy3(R, months, code) {
+  let a = 0, b = 0;
+  for (const m of months) { const x = (R[m] || {})[code]; if (!x || x[1] == null) return undefined; a += x[0]; b += x[1]; }
+  return b > 0 ? Math.round((a / b - 1) * 1000) / 10 : undefined;
+}
+
+const ent = s => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
+// 只留標題有寫到股名、突破日前 7 天到當天的，最多兩則
+function parseNews(xml, name, day) {
+  const to = Date.parse(day + 'T23:59:59+08:00'), key = name.replace(/[-*].*$/, '');
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(m => { const g = t => ent((m[1].match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || ''); return { t: g('title').slice(0, 80), u: g('link'), at: Date.parse(g('pubDate')) }; })
+    .filter(x => x.t.includes(key) && /^https:\/\//.test(x.u) && x.at <= to && x.at > to - 8 * 864e5).sort((a, b) => b.at - a.at).slice(0, 2).map(x => ({ t: x.t, u: x.u, d: new Date(x.at + 8 * 3600e3).toISOString().slice(0, 10) }));
+}
+async function news(o) {
+  const r = await fetch(`https://tw.stock.yahoo.com/rss?s=${o.code}.${o.mkt === 'otc' ? 'TWO' : 'TW'}`, { headers: UA, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return parseNews(await r.text(), o.name, o.date);
+}
+module.exports = { peTable, revMonths, parseRev, revenue, yoy3, parseNews, news };

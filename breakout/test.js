@@ -48,13 +48,31 @@ ok('有效日：跳過週末和休市日；官方表的開始／最後交易日�
   const c = ['2026-12-30', '2026-12-31'].map(d => Date.parse(d + 'T00:00:00+08:00')); assert.equal(nthDay(c, 1, 1, h), '2027-01-04'); assert.equal(nthDay(c, 1, 10, h), '2027-01-15');
 });
 
+// 起漲原因的標示
+const CX = require('./context.js'), F = require('./facts.js');
+const A = (f, len = 40) => { const c = cal.slice(0, len); return R.align(c.map((t, i) => bar(t, ...f(i))), c); };
+ok('過熱：連漲 5 天、5 天漲 20%、離 20 日均線 20%，任一成立', () => {
+  const slow = k => A(i => { const c = 100 + Math.max(0, i - 39 + k) * 0.5; return [c, c + 1, c - 1, c]; });
+  assert.equal(CX.heat(slow(4), 39).streak, 4); assert.equal(CX.heat(slow(4), 39).hot, false); assert.equal(CX.heat(slow(5), 39).hot, true);
+  const jump = A(i => (i < 38 ? [100, 101, 99, 100] : i === 38 ? [100, 115, 99, 115] : [115, 125, 114, 124])), h = CX.heat(jump, 39); assert.equal(h.streak, 2); assert.equal(h.r5, 24); assert.equal(h.hot, true);
+});
+ok('量價：收紅而且收在高點附近才算', () => { const v = x => CX.volPrice(A(i => (i < 39 ? [100, 101, 99, 100] : x)), 39).ok; assert.equal(v([100, 110, 99, 109]), true); assert.equal(v([100, 110, 99, 104]), false); assert.equal(v([110, 110, 99, 109]), false); });
+ok('同類股：六成上漲、贏過全體、扣掉自己；不到 5 檔看不出來', () => {
+  const up = A(i => { const c = 100 + i; return [c, c, c, c]; }), dn = A(i => { const c = 200 - i; return [c, c, c, c]; }), ind = {}, L = [];
+  for (let k = 0; k < 7; k++) { ind['a' + k] = '甲'; L.push({ code: 'a' + k, a: k < 5 ? up : dn }); } for (let k = 0; k < 9; k++) { ind['b' + k] = '乙'; L.push({ code: 'b' + k, a: dn }); } ind.c0 = '丙'; L.push({ code: 'c0', a: up });
+  const m = CX.market(L, 39, ind, () => true); assert.deepEqual([CX.peers(m, 'a0', ind).ok, CX.peers(m, 'a0', ind).n, CX.peers(m, 'a0', ind).up], [true, 6, 4]); assert.equal(CX.peers(m, 'b0', ind).ok, false); assert.equal(CX.peers(m, 'c0', ind).ok, false); assert.equal(CX.peers(m, 'zz', ind), null);
+});
+ok('體質：抓不到就是不知道，不當成好或不好', () => { assert.equal(CX.quality({ pe: 15, yoy: 3 }).ok, true); assert.equal(CX.quality({ pe: 0, yoy: 3 }).ok, false); assert.equal(CX.quality({ pe: undefined, yoy: 3 }), null); });
+ok('營收 10 日起才用上個月的；三個月合計年增', () => { assert.deepEqual(F.revMonths('2027-01-08'), ['2026-11', '2026-10', '2026-09']); assert.deepEqual(F.revMonths('2027-01-11'), ['2026-12', '2026-11', '2026-10']); assert.equal(F.yoy3({ a: { 1: [110, 100] }, b: { 1: [130, 100] } }, ['a', 'b'], '1'), 20); assert.equal(F.yoy3({ a: { 1: [110, 100] } }, ['a', 'b'], '1'), undefined); assert.deepEqual(F.parseRev('<tr><td>1111</td><td>甲</td><td>1,200</td><td>1</td><td>1,000</td><td>1</td><td>20</td></tr>'), { 1111: [1200, 1000] }); });
+ok('新聞只留標題有股名、7 天內、https 的', () => { const it = (t, d, u) => `<item><title><![CDATA[${t}]]></title><link>${u}</link><pubDate>${d}</pubDate></item>`, x = it('甲公司接大單', 'Wed, 30 Dec 2026 02:00:00 GMT', 'https://a.b/1') + it('大盤收黑', 'Wed, 30 Dec 2026 02:00:00 GMT', 'https://a.b/2') + it('甲公司舊聞', 'Tue, 01 Dec 2026 02:00:00 GMT', 'https://a.b/3') + it('甲公司', 'Wed, 30 Dec 2026 02:00:00 GMT', 'javascript:1'); assert.deepEqual(F.parseNews(x, '甲公司', '2026-12-31'), [{ t: '甲公司接大單', u: 'https://a.b/1', d: '2026-12-30' }]); });
+
 // 整個流程
 const mk = (d, after, k = 0) => { const L = [{ s: S, bars: stock(after) }]; for (let i = 0; i < 9; i++) L.push({ s: { code: '9' + i, name: 'x', mkt: 'tse' }, bars: cal.map((t, j) => flat(j)) }); return L.map(x => ({ s: x.s, bars: x.bars.filter(b => b.t <= cal[d]) })); };
 const M = d => cal.slice(0, d + 1).map(t => bar(t, 100, 100, 100, 100)), hr = (d, h) => cal[d] + h * 3600e3, cp = x => JSON.parse(JSON.stringify(x));
 const path = [up3, dip, [100, 104, 99, 103], [104, 123, 103, 121]];
 ok('逐日記帳：價位開出後不改，結束後定案', () => {
   let db = update(null, mk(D, path), M(D), TR(D, 1.01), hr(D, 16)); assert.equal(db.orders.length, 1); const o0 = cp({ ...db.orders[0], track: 0, until: 0 });
-  assert.equal(db.orders[0].gate, true); assert.equal(db.orders[0].until, days[D + 10]);
+  assert.equal(db.orders[0].gate, true); assert.equal(db.orders[0].why.qu, null); assert.equal(db.orders[0].why.vp.ok, true); assert.equal(db.orders[0].until, days[D + 10]);
   for (let d = D + 1; d <= D + 4; d++) db = update(JSON.parse(dump(db)), mk(d, path), M(d), TR(d, 1.01), hr(d, 16));
   assert.deepEqual(cp({ ...db.orders[0], track: 0, until: 0 }), o0); assert.equal(db.orders[0].track.status, 'target'); assert.equal(R.stats(db.orders).hit, 100);
   const end = cp(db.orders); assert.deepEqual(cp(update(cp(db), mk(D + 4, []), M(D + 4), TR(D + 4, 1.01), hr(D + 4, 20)).orders), end);

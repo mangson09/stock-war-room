@@ -14,6 +14,8 @@ const fs = require('fs'), path = require('path');
 const R = require('./rules.js');
 const { yahooDaily, viaProxy, pool } = require('../swing/scan.js');
 const { listOf } = require('../picks/run.js');
+const CX = require('./context.js'), F = require('./facts.js');
+const IND = Object.fromEntries(Object.entries(require('./industry.json')).flatMap(([k, v]) => v.split(' ').map(c => [c, k])));
 const { ymd, DAY } = R;
 
 const DATA = process.env.DATA || path.join(__dirname, 'output'), LISTS = process.env.LISTS || path.join(DATA, 'market');
@@ -67,7 +69,7 @@ const KEEP = 420;      // 往回看幾根：250 天新高＋最長的單（掛 1
  * 掃描＋記帳（不碰網路，方便測試）
  * db = 目前的紀錄；stocks = [{ s, bars }]；M = 加權指數日線；tr = 含息指數；now = 現在時間
  */
-function update(db, stocks, M, tr, now, { demo = 0, holidays = [] } = {}) {
+function update(db, stocks, M, tr, now, { demo = 0, holidays = [], facts = null, ind = IND } = {}) {
   const { cnt, cal } = calOf(stocks, now, KEEP + demo), names = cal.map(ymd), last = cal[cal.length - 1], idx = new Map(M.map(b => [b.t, b.raw]));
   const nextOpen = t => { let x = t; do x += DAY; while ([0, 6].includes(new Date(x + TW).getUTCDay()) || holidays.includes(ymd(x))); return x + 9 * 3600e3; };
   if (!db) db = { version: R.VERSION, rule: R.RULE, start: demo ? names[cal.length - demo] : now < nextOpen(last) ? ymd(last) : ymd(now), days: [], orders: [] };
@@ -99,11 +101,17 @@ function update(db, stocks, M, tr, now, { demo = 0, holidays = [] } = {}) {
     }
     delete db.pending;
     const late = !demo && now >= nextOpen(t), L = [];
+    let mk = null;      // 有訊號才需要算同類股
     for (const { s, bars, a } of A.values()) {
       const sig = R.signal(a, i);
       if (!sig || busy(s.code, d, g.on)) continue;
       const o = R.order(s, a.b[i], sig, g.on);
-      if (o) { if (late) o.late = true; L.push(o); }
+      if (!o) continue;
+      if (late) o.late = true;
+      mk = mk || CX.market([...A.values()].map(x => ({ code: x.s.code, a: x.a })), i, ind, R.inPool);
+      // 起漲原因：只是標示，不影響價位和記帳。開單時就存下來，之後不改
+      o.why = { hot: CX.heat(a, i), vp: CX.volPrice(a, i), qu: CX.quality(facts && facts(s.code, d)), pe: CX.peers(mk, s.code, ind) };
+      L.push(o);
     }
     L.sort((p, q) => q.volX - p.volX || (p.code < q.code ? -1 : 1));
     db.orders.push(...L); L.forEach(settle);
@@ -134,7 +142,17 @@ async function main() {
   const days = calOf(got, now, KEEP + DEMO).cal.map(ymd).slice(-(R.RULE.maDays + 15 + DEMO)), tr = await totalReturn((db && db.tr) || {}, days);
   let holidays = (db && db.holidays) || [];
   try { const h = holidaysOf(await viaProxy('https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule')); if (h.length) holidays = [...new Set([...holidays.filter(d => d >= ymd(now - 7 * DAY)), ...h])].sort(); } catch (e) { console.log('休市日表抓不到，有效日先用平日算'); }
-  db = update(db, got, M, tr, now, { demo: DEMO, holidays });
+  // 體質資料：本益比每次抓，月營收一個月抓一次（存在 revenue.json，不給網頁讀）
+  const rf = path.join(DATA, 'revenue.json'), months = F.revMonths(days[days.length - 1]), pe = await F.peTable();
+  let rev = fs.existsSync(rf) ? JSON.parse(fs.readFileSync(rf, 'utf8')) : {};
+  const miss = months.filter(m => Object.keys(rev[m] || {}).length < 1500);
+  if (miss.length) { rev = { ...rev, ...await F.revenue(miss) }; for (const m of Object.keys(rev)) if (!months.includes(m)) delete rev[m]; fs.writeFileSync(rf, JSON.stringify(rev)); }
+  const facts = code => ({ pe: pe[code], yoy: F.yoy3(rev, months, code) });
+  db = update(db, got, M, tr, now, { demo: DEMO, holidays, facts });
+  // 題材只附新聞標題、來源連結、日期，給人自己判斷
+  let bad = 0;
+  await pool(db.orders.filter(o => o.date === db.lastDate && !o.news), 3, async o => { try { o.news = await F.news(o); } catch (e) { bad++; } });
+  if (bad) console.log('新聞抓不到', bad, '檔');
   fs.writeFileSync(file, dump(db));
   for (const g of [true, false]) { const s = R.stats(db.orders.filter(o => o.gate === g)); console.log(g ? '買單' : '觀察組', JSON.stringify(s)); }
 }

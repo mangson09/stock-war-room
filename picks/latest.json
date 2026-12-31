@@ -434,7 +434,7 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 12.3,
      "track": {
-      "status": "open",
+      "status": "done",
       "entryDate": "2026-12-24",
       "entry": 225,
       "days": [
@@ -469,6 +469,14 @@
         "hi": 6,
         "lo": -2.89,
         "idx": 4.31
+       },
+       {
+        "d": 5,
+        "date": "2026-12-31",
+        "ret": -4.36,
+        "hi": -0.44,
+        "lo": -4.89,
+        "idx": 3.67
        }
       ],
       "first": "stop",
@@ -494,7 +502,7 @@
      "targetFrom": "前波高點",
      "atr": 1.86,
      "track": {
-      "status": "open",
+      "status": "done",
       "entryDate": "2026-12-24",
       "entry": 53.3,
       "days": [
@@ -529,6 +537,14 @@
         "hi": -5.63,
         "lo": -7.5,
         "idx": 4.31
+       },
+       {
+        "d": 5,
+        "date": "2026-12-31",
+        "ret": -3.21,
+        "hi": -1.69,
+        "lo": -6.29,
+        "idx": 3.67
        }
       ],
       "first": "target",
@@ -554,7 +570,7 @@
      "targetFrom": "前波高點",
      "atr": 0.97,
      "track": {
-      "status": "open",
+      "status": "done",
       "entryDate": "2026-12-24",
       "entry": 22.5,
       "days": [
@@ -589,11 +605,19 @@
         "hi": 6.22,
         "lo": -7.78,
         "idx": 4.31
+       },
+       {
+        "d": 5,
+        "date": "2026-12-31",
+        "ret": 6.08,
+        "hi": 7.56,
+        "lo": -0.89,
+        "idx": 3.67
        }
       ],
       "first": "gapup",
       "firstDay": 1,
-      "plan": null
+      "plan": 6.08
      }
     },
     {
@@ -614,7 +638,7 @@
      "targetFrom": "前波高點",
      "atr": 6.47,
      "track": {
-      "status": "open",
+      "status": "done",
       "entryDate": "2026-12-24",
       "entry": 90.4,
       "days": [
@@ -649,6 +673,14 @@
         "hi": 9.73,
         "lo": 6.75,
         "idx": 4.31
+       },
+       {
+        "d": 5,
+        "date": "2026-12-31",
+        "ret": 16.12,
+        "hi": 18.92,
+        "lo": 12.28,
+        "idx": 3.67
        }
       ],
       "first": "target",
@@ -716,6 +748,14 @@
         "hi": -2.22,
         "lo": -12.44,
         "idx": 2.92
+       },
+       {
+        "d": 4,
+        "date": "2026-12-31",
+        "ret": 6.93,
+        "hi": 7.51,
+        "lo": -2.22,
+        "idx": 2.29
        }
       ],
       "first": "target",
@@ -768,6 +808,14 @@
         "hi": 9.41,
         "lo": -2.55,
         "idx": 2.92
+       },
+       {
+        "d": 4,
+        "date": "2026-12-31",
+        "ret": 9.09,
+        "hi": 11.56,
+        "lo": 7.26,
+        "idx": 2.29
        }
       ],
       "first": "target",
@@ -820,6 +868,14 @@
         "hi": 10.45,
         "lo": 0,
         "idx": 2.92
+       },
+       {
+        "d": 4,
+        "date": "2026-12-31",
+        "ret": 10.95,
+        "hi": 14.41,
+        "lo": 6.31,
+        "idx": 2.29
        }
       ],
       "first": "target",
@@ -879,6 +935,14 @@
         "hi": 1.8,
         "lo": -4.58,
         "idx": 2.21
+       },
+       {
+        "d": 3,
+        "date": "2026-12-31",
+        "ret": -2.39,
+        "hi": 1.25,
+        "lo": -2.91,
+        "idx": 1.58
        }
       ],
       "first": null,
@@ -923,6 +987,14 @@
         "hi": 1.34,
         "lo": -2.31,
         "idx": 2.21
+       },
+       {
+        "d": 3,
+        "date": "2026-12-31",
+        "ret": -1.44,
+        "hi": 3.89,
+        "lo": -1.46,
+        "idx": 1.58
        }
       ],
       "first": null,
@@ -967,11 +1039,19 @@
         "hi": 1.07,
         "lo": -4.95,
         "idx": 2.21
+       },
+       {
+        "d": 3,
+        "date": "2026-12-31",
+        "ret": -1.52,
+        "hi": 4.02,
+        "lo": -4.82,
+        "idx": 1.58
        }
       ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "first": "target",
+      "firstDay": 3,
+      "plan": 3.03
      }
     },
     {
@@ -1011,6 +1091,14 @@
         "hi": 6.49,
         "lo": -0.13,
         "idx": 2.21
+       },
+       {
+        "d": 3,
+        "date": "2026-12-31",
+        "ret": 11.5,
+        "hi": 12.09,
+        "lo": 7.12,
+        "idx": 1.58
        }
       ],
       "first": "target",
@@ -1055,6 +1143,14 @@
         "hi": 5.9,
         "lo": 0.64,
         "idx": 2.21
+       },
+       {
+        "d": 3,
+        "date": "2026-12-31",
+        "ret": 0.69,
+        "hi": 6.86,
+        "lo": 0.48,
+        "idx": 1.58
        }
       ],
       "first": null,
@@ -1106,11 +1202,19 @@
         "hi": 0.81,
         "lo": -5.48,
         "idx": 0.92
+       },
+       {
+        "d": 2,
+        "date": "2026-12-31",
+        "ret": -7.04,
+        "hi": -5.32,
+        "lo": -10,
+        "idx": 0.3
        }
       ],
-      "first": null,
-      "firstDay": null,
-      "plan": null
+      "first": "stop",
+      "firstDay": 2,
+      "plan": -10.59
      }
     },
     {
@@ -1142,6 +1246,14 @@
         "hi": 7.34,
         "lo": -1.22,
         "idx": 0.92
+       },
+       {
+        "d": 2,
+        "date": "2026-12-31",
+        "ret": 1.86,
+        "hi": 8.26,
+        "lo": -1.22,
+        "idx": 0.3
        }
       ],
       "first": "target",
@@ -1178,6 +1290,14 @@
         "hi": 0.44,
         "lo": -14.91,
         "idx": 0.92
+       },
+       {
+        "d": 2,
+        "date": "2026-12-31",
+        "ret": -13.3,
+        "hi": -10.09,
+        "lo": -17.21,
+        "idx": 0.3
        }
       ],
       "first": "stop",
@@ -1218,8 +1338,22 @@
      "targetFrom": "前波高點",
      "atr": 1.67,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 26.2,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 4.19,
+        "hi": 7.25,
+        "lo": -1.34,
+        "idx": -0.18
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 4.19
      }
     },
     {
@@ -1240,8 +1374,22 @@
      "targetFrom": "前波高點",
      "atr": 4.64,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 82.2,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 1.6,
+        "hi": 2.55,
+        "lo": -0.97,
+        "idx": -0.18
+       }
+      ],
+      "first": null,
+      "firstDay": null,
+      "plan": null
      }
     },
     {
@@ -1262,8 +1410,22 @@
      "targetFrom": "前波高點",
      "atr": 1.28,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 28.1,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 10.62,
+        "hi": 11.21,
+        "lo": 0,
+        "idx": -0.18
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 8.31
      }
     },
     {
@@ -1284,8 +1446,22 @@
      "targetFrom": "前波高點",
      "atr": 0.18,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 10.95,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 5.35,
+        "hi": 10.5,
+        "lo": -8.68,
+        "idx": -0.18
+       }
+      ],
+      "first": "stop",
+      "firstDay": 1,
+      "plan": -7.89
      }
     },
     {
@@ -1306,8 +1482,22 @@
      "targetFrom": "前波高點",
      "atr": 1.84,
      "track": {
-      "status": "wait",
-      "days": []
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 38.7,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 5.23,
+        "hi": 7.11,
+        "lo": -2.84,
+        "idx": -0.18
+       }
+      ],
+      "first": "stop",
+      "firstDay": 1,
+      "plan": -0.59
      }
     },
     {
@@ -1328,6 +1518,167 @@
      "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
      "atr": 5.62,
      "track": {
+      "status": "open",
+      "entryDate": "2026-12-31",
+      "entry": 149,
+      "days": [
+       {
+        "d": 1,
+        "date": "2026-12-31",
+        "ret": 5.79,
+        "hi": 8.72,
+        "lo": -2.68,
+        "idx": -0.18
+       }
+      ],
+      "first": "target",
+      "firstDay": 1,
+      "plan": 6.46
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-31",
+   "made": "2026-12-31T07:24:19.226Z",
+   "late": false,
+   "matched": {
+    "a": 5,
+    "b": 17
+   },
+   "market": {
+    "close": 38835.27,
+    "trend": 1
+   },
+   "picks": [
+    {
+     "id": "2026-12-31-1319",
+     "date": "2026-12-31",
+     "group": "a",
+     "rank": 1,
+     "code": "1319",
+     "name": "東陽",
+     "mkt": "tse",
+     "close": 79.7,
+     "pct": 5.28,
+     "lots": 3688,
+     "volX": 3.57,
+     "tt": 1,
+     "stop": 75.6,
+     "target": 82,
+     "targetFrom": "前波高點",
+     "atr": 2.47,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-31-1476",
+     "date": "2026-12-31",
+     "group": "a",
+     "rank": 2,
+     "code": "1476",
+     "name": "儒鴻",
+     "mkt": "tse",
+     "close": 388,
+     "pct": 3.6,
+     "lots": 2679,
+     "volX": 3.32,
+     "tt": 1,
+     "stop": 369,
+     "target": 400.5,
+     "targetFrom": "前波高點",
+     "atr": 14.18,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-31-2610",
+     "date": "2026-12-31",
+     "group": "a",
+     "rank": 3,
+     "code": "2610",
+     "name": "華航",
+     "mkt": "tse",
+     "close": 22.1,
+     "pct": 4.49,
+     "lots": 46604,
+     "volX": 2.84,
+     "tt": 1,
+     "stop": 20.9,
+     "target": 22.85,
+     "targetFrom": "前波高點",
+     "atr": 0.76,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-31-7723",
+     "date": "2026-12-31",
+     "group": "b",
+     "rank": 1,
+     "code": "7723",
+     "name": "築間",
+     "mkt": "otc",
+     "close": 18.45,
+     "pct": 9.82,
+     "lots": 975,
+     "volX": 9.72,
+     "tt": 1,
+     "stop": 17.3,
+     "target": 18.85,
+     "targetFrom": "前波高點",
+     "atr": 0.87,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-31-3338",
+     "date": "2026-12-31",
+     "group": "b",
+     "rank": 2,
+     "code": "3338",
+     "name": "泰碩",
+     "mkt": "tse",
+     "close": 43.8,
+     "pct": 9.91,
+     "lots": 1155,
+     "volX": 7.98,
+     "tt": 1,
+     "stop": 39.8,
+     "target": 46.5,
+     "targetFrom": "前波高點",
+     "atr": 2.14,
+     "track": {
+      "status": "wait",
+      "days": []
+     }
+    },
+    {
+     "id": "2026-12-31-2480",
+     "date": "2026-12-31",
+     "group": "b",
+     "rank": 3,
+     "code": "2480",
+     "name": "敦陽科",
+     "mkt": "tse",
+     "close": 255.5,
+     "pct": 9.89,
+     "lots": 16468,
+     "volX": 7.66,
+     "tt": 1,
+     "stop": 230.5,
+     "target": 281.5,
+     "targetFrom": "上方沒有前波高點，用收盤＋2×ATR",
+     "atr": 13.25,
+     "track": {
       "status": "wait",
       "days": []
      }
@@ -1335,6 +1686,6 @@
    ]
   }
  ],
- "updated": "2026-12-31T03:52:25.423Z",
- "lastDate": "2026-12-30"
+ "updated": "2026-12-31T07:24:19.226Z",
+ "lastDate": "2026-12-31"
 }

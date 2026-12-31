@@ -150,7 +150,7 @@ async function main() {
   // 產業別很少變，櫃買那邊又常要等好幾分鐘：30 天抓一次
   const nf = path.join(DATA, 'industry.json'), saved = fs.existsSync(nf) ? JSON.parse(fs.readFileSync(nf, 'utf8')) : null;
   let ind = saved && saved.map;
-  if (!saved || now - Date.parse(saved.at) > 30 * DAY) { const m = await F.industries(); if (m && DEMO) console.log('IND_MAP ' + require('zlib').gzipSync(JSON.stringify(m)).toString('base64')); if (m) { ind = m; fs.writeFileSync(nf, JSON.stringify({ at: new Date(now).toISOString(), map: m })); } }
+  if (!saved || now - Date.parse(saved.at) > 30 * DAY) { const m = await F.industries(); if (m) { ind = m; fs.writeFileSync(nf, JSON.stringify({ at: new Date(now).toISOString(), map: m })); } }
   ind = ind || IND;
   const facts = code => ({ pe: pe[code], yoy: F.yoy3(rev, months, code) });
   db = update(db, got, M, tr, now, { demo: DEMO, holidays, facts, ind });

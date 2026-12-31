@@ -2557,16 +2557,233 @@
      "noBar": 252
     }
    }
+  },
+  {
+   "plan": "15:50",
+   "at": "15:50:00",
+   "tse": {
+    "ask": "15:50:00",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-31 05:20:44",
+    "done": "15:50:01",
+    "rows": 1406,
+    "n": 1095,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 6,
+    "elig": 486,
+    "lowVol": 577,
+    "lowPx": 26,
+    "dates": {
+     "2026-12-30": 1095
+    },
+    "st": "old",
+    "why": [
+     "還是舊日期"
+    ],
+    "base": 1095
+   },
+   "otc": {
+    "ask": "15:50:00",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-31 14:00:06",
+    "done": "15:50:10",
+    "rows": 13862,
+    "n": 904,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 0,
+    "elig": 234,
+    "lowVol": 667,
+    "lowPx": 3,
+    "dates": {
+     "2026-12-30": 904
+    },
+    "st": "old",
+    "why": [
+     "還是舊日期"
+    ],
+    "base": 904
+   },
+   "tseWeb": {
+    "ask": "15:50:01",
+    "tries": 1,
+    "http": 200,
+    "done": "15:50:03",
+    "rows": 1406,
+    "n": 1095,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 0,
+    "elig": 501,
+    "lowVol": 563,
+    "lowPx": 31,
+    "dates": {
+     "2026-12-31": 1095
+    },
+    "st": "full",
+    "why": [],
+    "base": 1095,
+    "vsLast": {
+     "add": 0,
+     "gone": 0,
+     "chg": 0,
+     "chgClose": 0
+    }
+   },
+   "otcWeb": {
+    "ask": "15:50:10",
+    "tries": 1,
+    "http": 200,
+    "done": "15:50:20",
+    "rows": 13731,
+    "n": 904,
+    "dup": 0,
+    "conflict": 0,
+    "badType": 0,
+    "odd": 0,
+    "blank": 0,
+    "elig": 252,
+    "lowVol": 648,
+    "lowPx": 4,
+    "dates": {
+     "2026-12-31": 904
+    },
+    "st": "full",
+    "why": [],
+    "base": 904,
+    "vsLast": {
+     "add": 0,
+     "gone": 0,
+     "chg": 0,
+     "chgClose": 0
+    }
+   },
+   "halt": {
+    "ask": "15:50:01",
+    "tries": 1,
+    "http": 200,
+    "lastMod": "2026-12-31 05:23:02",
+    "done": "15:50:01",
+    "rows": 27
+   },
+   "listsDone": "15:50:20",
+   "scan": {
+    "start": "15:50:20",
+    "end": "15:51:41",
+    "secs": 81,
+    "exit": 0,
+    "req": {
+     "query1.finance.yahoo.com": {
+      "req": 722,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 142,
+      "maxBodyMs": 0
+     },
+     "openapi.twse.com.tw": {
+      "req": 1,
+      "retry": 0,
+      "fail": {},
+      "maxMs": 797,
+      "maxBodyMs": 1056
+     },
+     "www.tpex.org.tw": {
+      "req": 2,
+      "retry": 1,
+      "fail": {
+       "內容看不懂": 1
+      },
+      "maxMs": 59222,
+      "maxBodyMs": 11013
+     }
+    },
+    "idxDate": "2026-12-31",
+    "mk": {
+     "tse": {
+      "date": "2026-12-30",
+      "n": 1095,
+      "want": 487,
+      "fetched": 485,
+      "fresh": 485
+     },
+     "otc": {
+      "date": "2026-12-30",
+      "n": 904,
+      "want": 234,
+      "fetched": 234,
+      "fresh": 234
+     }
+    },
+    "gaps": [
+     "上市清單有 6 檔的成交量或收盤價看不懂",
+     "上市清單是 12/30 的，不是 12/31 的，待核",
+     "上櫃清單是 12/30 的，不是 12/31 的，待核"
+    ]
+   },
+   "index": {
+    "date": "2026-12-31",
+    "hasClose": true,
+    "lastTick": "13:33:15"
+   },
+   "end": "15:51:41",
+   "req": {
+    "openapi.twse.com.tw": {
+     "req": 2,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 1374,
+     "maxBodyMs": 1638
+    },
+    "www.tpex.org.tw": {
+     "req": 2,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 765,
+     "maxBodyMs": 10768
+    },
+    "www.twse.com.tw": {
+     "req": 1,
+     "retry": 0,
+     "fail": {},
+     "maxMs": 993,
+     "maxBodyMs": 1308
+    }
+   },
+   "bars": {
+    "tse": {
+     "cmp": 452,
+     "sameDay": 452,
+     "closeOk": 452,
+     "volOk": 451,
+     "noBar": 49
+    },
+    "otc": {
+     "cmp": 216,
+     "sameDay": 216,
+     "closeOk": 216,
+     "volOk": 215,
+     "noBar": 36
+    }
+   }
   }
  ],
  "summary": {
   "tseFull": {
-   "from": "15:40:00",
+   "from": "15:50:00",
    "to": null,
    "unknownBetween": []
   },
   "otcFull": {
-   "from": "15:40:00",
+   "from": "15:50:00",
    "to": null,
    "unknownBetween": []
   },
@@ -2581,7 +2798,7 @@
    "unknownBetween": []
   },
   "bothFull": {
-   "from": "15:40:00",
+   "from": "15:50:00",
    "to": null,
    "unknownBetween": []
   },
@@ -2593,18 +2810,18 @@
    ]
   },
   "scanNoGap": {
-   "from": "15:40:00",
+   "from": "15:50:00",
    "to": null,
    "unknownBetween": []
   },
   "scanNoGapButBlank": {
-   "from": "15:40:00",
+   "from": "15:50:00",
    "to": null,
    "unknownBetween": []
   },
   "ref": {
-   "tseWeb": "15:40:00",
-   "otcWeb": "15:30:00"
+   "tseWeb": "15:50:00",
+   "otcWeb": "15:50:00"
   },
   "scanSecs": [
    161,
@@ -2618,9 +2835,10 @@
    22,
    88,
    37,
-   202
+   202,
+   81
   ],
-  "done": 12,
+  "done": 13,
   "planned": 17
  }
 }

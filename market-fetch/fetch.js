@@ -25,9 +25,9 @@ async function get(yf, interval, range) {
 async function pool(a, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < a.length) await fn(a[i++]); })); }
 (async () => {
   const D = {}, H = {}, miss = [];
-  await pool(list, 8, async s => { const d = await get(s.yf, '1d', '2y'); d ? D[s.code] = { ...s, ...d } : miss.push(s.code); });
-  const hot = Object.values(D).filter(s => { const b = s.bars, n = b.length; const g = n > 1 ? b[n - 1][4] / b[n - 2][4] - 1 : 0; return g >= 0.028 && g < 0.086; });
-  await pool(hot, 6, async s => { const h = await get(s.yf, '60m', '1y'); h ? H[s.code] = h : miss.push(s.code + '/60m'); });
+  await pool(list, 12, async s => { const d = await get(s.yf, '1d', '2y'); d ? D[s.code] = { ...s, ...d } : miss.push(s.code); });
+  const hot = Object.values(D);
+  await pool(hot, 12, async s => { const h = await get(s.yf, '60m', '6mo'); h ? H[s.code] = h : miss.push(s.code + '/60m'); });
   for (const y of ['^TWII', '^TWOII', '^SOX', '^IXIC']) { D[y] = await get(y, '1d', '2y'); H[y] = await get(y, '60m', '1y'); }
   fs.writeFileSync(out, zlib.gzipSync(JSON.stringify({ at: new Date().toISOString(), miss, D, H })));
   console.log('日線', Object.keys(D).length, '1 小時', Object.keys(H).length, '缺', miss.length);

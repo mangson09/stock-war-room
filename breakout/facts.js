@@ -47,7 +47,7 @@ const ent = s => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').rep
 function parseNews(xml, name, day) {
   const to = Date.parse(day + 'T23:59:59+08:00'), key = name.replace(/[-*].*$/, '');
   return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(m => { const g = t => ent((m[1].match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || ''); return { t: g('title').slice(0, 80), u: g('link'), at: Date.parse(g('pubDate')) }; })
-    .filter(x => x.t.includes(key) && /^https:\/\//.test(x.u) && x.at <= to && x.at > to - 15 * 864e5).sort((a, b) => b.at - a.at).slice(0, 3).map(x => ({ t: x.t, u: x.u, d: new Date(x.at + 8 * 3600e3).toISOString().slice(0, 10) }));
+    .filter(x => x.t.includes(key) && !/股價走勢|即時報價|爆料同學會/.test(x.t) && /^https:\/\//.test(x.u) && x.at <= to && x.at > to - 15 * 864e5).sort((a, b) => b.at - a.at).slice(0, 3).map(x => ({ t: x.t, u: x.u, d: new Date(x.at + 8 * 3600e3).toISOString().slice(0, 10) }));
 }
 async function news(o) {
   const src = [`https://tw.stock.yahoo.com/rss?s=${o.code}.${o.mkt === 'otc' ? 'TWO' : 'TW'}`, `https://news.google.com/rss/search?q=${encodeURIComponent(`"${o.name.replace(/[-*].*$/, '')}" 股票 when:14d`)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`];

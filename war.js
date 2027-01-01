@@ -12,6 +12,7 @@
     ['index.html', '🏠 今日戰情'],
     ['swing.html', '📈 波段帳'],
     ['picks.html', '🏆 每日前三名'],
+    ['breakout.html', '🚀 突破拉回單'],
     ['holdings.html', '📦 處理帳'],
     ['daytrade.html', '⚡ 當沖・隔日沖'],
   ];

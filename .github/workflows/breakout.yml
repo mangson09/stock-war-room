@@ -1,0 +1,74 @@
+# 突破拉回單：收盤後掃描、開紙上買單、記輸贏。只是紙上記帳，不下單、不推播、不碰 Worker
+# 正式紀錄存在 breakout-data 分支，每次更新都是一筆 git 紀錄；網頁讀 main 裡的 breakout/latest.json
+name: 突破拉回單
+on:
+  schedule:
+    - cron: '10 8 * * 1-5'      # 台北 16:10
+    - cron: '50 10 * * 1-5'     # 台北 18:50（備援，算過的日子不會重算）
+    - cron: '50 13 * * 1-5'     # 台北 21:50（備援）
+    - cron: '20 22 * * 0-4'     # 台北 06:20（最後一次，開盤前要有結果）
+  workflow_run:                 # GitHub 排程常晚好幾個小時，所以波段掃描跑完也順便更新一次
+    workflows: [波段收盤掃描]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['breakout/*.js', '.github/workflows/breakout.yml']
+permissions:
+  contents: write
+  pages: write
+concurrency: breakout-${{ github.ref }}
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIVE: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node breakout/test.js
+      - name: 拿出之前的紀錄和官方名單存檔
+        run: |
+          git fetch -q --depth=1 origin picks-data && git worktree add --detach /tmp/lists FETCH_HEAD || true
+          [ -n "$LIVE" ] || exit 0
+          rc=0; git ls-remote --exit-code --heads origin breakout-data || rc=$?
+          if [ $rc -eq 0 ]; then
+            git fetch --depth=1 origin breakout-data
+            git worktree add -B breakout-data /tmp/data FETCH_HEAD
+          else
+            [ $rc -eq 2 ] || exit 1      # 2 = 真的還沒有這個分支；其他是連線失敗，停下來，不要蓋掉紀錄
+            git worktree add --detach /tmp/data
+            cd /tmp/data && git checkout --orphan breakout-data && git rm -rfq .
+          fi
+      - name: 掃描與記帳
+        env:
+          WAR_KEY: ${{ github.ref == 'refs/heads/main' && secrets.WAR_KEY || '' }}   # 證交所、櫃買直接連不上時，改走自己的 Worker 代抓公開資料
+          DATA: ${{ github.ref == 'refs/heads/main' && '/tmp/data' || '/tmp/demo' }}
+          LISTS: /tmp/lists/market
+          DEMO_DAYS: ${{ github.ref == 'refs/heads/main' && '0' || '60' }}
+        run: node breakout/run.js
+      - name: 存回紀錄
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cd /tmp/data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898741+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "突破拉回單 $(TZ=Asia/Taipei date +'%Y-%m-%d %H:%M')" || exit 0
+          git push origin HEAD:breakout-data
+      - name: 放一份到網站
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash breakout/publish.sh /tmp/data/breakout.json
+          [ ! -f /tmp/published ] || gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+      # 測試分支：假裝 60 個交易日前就開始，結果印在紀錄裡給預覽用，不會進正式紀錄
+      - name: 印出測試結果
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "DEMO_BEGIN"; gzip -9c /tmp/demo/breakout.json | base64 -w 0; echo; echo "DEMO_END"

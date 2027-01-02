@@ -8,6 +8,20 @@ def new(D0): return dict(date=D0,cash=1.,pos={},nav=[[D0,1.]],log=[])
 def plan(B,target,gate):
     """target：依名次排好的最終 10 檔（續抱優先、同產業上限已套用）"""
     t=target if gate else []; return dict(keep=[x for x in t if x in B['pos']],new=[x for x in t if x not in B['pos']],sell=[x for x in B['pos'] if x not in t],size=round(W*B['nav'][-1][1],6),cash=round(B['cash'],6),asof=B['date'])
+def fell10(nav):
+    """收盤淨值曾經從歷來高點（含期初本金）跌到 10% 以上；用八位小數的整數比，剛好 10% 也算"""
+    hi=0
+    for _,v in nav:
+        x=round(v*10**8); hi=max(hi,x)
+        if 10*x<=9*hi: return True
+    return False
+def batch(V,D0,target,stay,gate):
+    """這一批的盤前計畫。V 會記下暫停日。帳沒更新到 D0＝不知道真正持股：不新買、不調權，原定新買留在 missed 算進成交率分母；
+    舊股只照開盤前就存好的前 20 名（stay）決定去留"""
+    p=plan(V,target,gate); V['paused']=V.get('paused') or (D0 if fell10(V['nav']) else None)
+    if V['paused']: p['new']=[]
+    if V['date']!=D0: s=stay if gate else []; p.update(gap=f"可核對帳只更新到 {V['date']}：{V.get('wait')}",missed=p['new'],new=[],keep=[],stay=s,sell=[x for x in V['pos'] if x not in s])
+    return p
 def verify(B,b,cohorts,P,five,paid=lambda x,day:None):
     cal=P.cal; last=len(cal)-1; by={cal.index(c['D0'])+1:c for c in cohorts if not c.get('late') and c['D0'] in cal and b in c.get('plan',{})}; pos=B['pos']; B.pop('wait',None); mark={}
     adj=lambda i,j,v:P.O[i,j]*v/P.RO[i,j]
@@ -17,7 +31,7 @@ def verify(B,b,cohorts,P,five,paid=lambda x,day:None):
     for i in range(cal.index(B['date'])+1,last+1):
         c=by.get(i); p=c['plan'][b] if c else dict(keep=[],new=[],sell=[],size=0)
         if c:
-            for x in pos: pos[x]['out']=x in p['sell']
+            for x in pos: pos[x]['out']=x not in p['stay'] if p.get('gap') else x in p['sell']
         for x in list(pos):                                             # 下市或長期停牌：滿 20 天沒有成交，有官方換回比例就結清，沒有就留在帳上標待核
             j=P.at.get(x); q=pos[x]; q['idle']=0 if j is None or P.C[i,j]>0 else q.get('idle',0)+1
             if q['idle']>=20 and (g:=paid(x,cal[i])) is not None: got=q['value']*g; B['cash']+=got; B['log'].append(dict(date=cal[i],code=x,kind='賣出',status='成交',why='下市結清',ret=round(float((got+q['back'])/q['cost']-1),4))); del pos[x]; mark.pop(x)
@@ -94,6 +108,7 @@ def bench(B,cohorts,tr):
         if d in re: x=.45*(s+h)-s; h-=x+(x*EB if x>0 else -x*ES); s+=x
         o.append(s*(1-ES)+h); p=d
     return np.array(o)
-def stats(B,cohorts,tr):
+def stats(B,cohorts,tr,b='A'):
     v=np.array([x[1] for x in B['nav']]); m=bench(B,cohorts,tr); dd=lambda x:float((x/np.maximum.accumulate(np.maximum(x,x[0]))-1).min()); t=[r for r in B['log'] if r['kind']=='買進']; ok=[r for r in t if r['status']=='成交']; cl=[r['ret'] for r in B['log'] if 'ret' in r]
-    return dict(ret=float(v[-1]-1),dd=dd(v),mkt=float(m[-1]-1),mdd=dd(m),full=float(tr[B['nav'][-1][0]]/tr[B['nav'][0][0]]*(1-ES)/(1+EB)-1),fill=(len(ok),len(t)),wait=sum(r['status']=='待核' for r in t),closed=len(cl),avg=float(np.mean(cl)) if cl else None)
+    miss=sum(len(c['plan'][b].get('missed',[])) for c in cohorts if not c.get('late') and b in c.get('plan',{}))      # 帳沒跟上的批次：原定新買留在分母，列待核
+    return dict(ret=float(v[-1]-1),dd=dd(v),mkt=float(m[-1]-1),mdd=dd(m),full=float(tr[B['nav'][-1][0]]/tr[B['nav'][0][0]]*(1-ES)/(1+EB)-1),fill=(len(ok),len(t)+miss),missed=miss,wait=sum(r['status']=='待核' for r in t)+miss,closed=len(cl),avg=float(np.mean(cl)) if cl else None)
